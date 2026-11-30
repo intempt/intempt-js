@@ -6,7 +6,6 @@ import {
   FlagDetail,
   FlagError,
   FlagReadOptions,
-  FlagReason,
   GroupParams,
   IdentifyParams,
   IntemptConfig,
@@ -20,10 +19,11 @@ import { IdentifyModel } from './models/identify.model.ts';
 import { GroupModel } from './models/group.model.ts';
 import { TrackModel } from './models/track.model.ts';
 import { RecordModel } from './models/record.model.ts';
-import { detectDevice, dispatchIntemptEvent } from '../shared/shared.utils.ts';
+import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
 import { ChoicesModule } from './modules/choices/choices.module.ts';
+import { FlagsModule } from './modules/flags/flags.module.ts';
 import { ProductModel } from './models/product.model.ts';
 import {
   IntemptEventListenerName,
@@ -38,17 +38,17 @@ import { MetricsSnapshot } from '../shared/logger/metrics.ts';
 
 const log = createLogger('Intempt');
 
-// Beso ruling D3 (INT-7445). Every flag call has a caller default to fall back to, so a stalled
-// choose-api is cut off rather than awaited. Not configurable: no public API for a knob nobody has
-// asked to turn.
-const CHOOSE_API_TIMEOUT_MS = 2000;
-
-type FlagChoice = {
-  name?: string;
-  group?: unknown;
-  body?: unknown;
-  reason?: unknown;
-};
+/** `(key, default)` or `(key, context, default, options?)`; see `IntemptJs.variation`. */
+function flagArgs<T>(
+  rest: unknown[],
+): [FlagContext | undefined, T, FlagReadOptions | undefined] {
+  if (rest.length <= 1) return [undefined, rest[0] as T, undefined];
+  return [
+    rest[0] as FlagContext | undefined,
+    rest[1] as T,
+    rest[2] as FlagReadOptions | undefined,
+  ];
+}
 
 export class IntemptJs extends IntemptJsGuard {
   /** Build-time SDK version. Part of the public contract — see src/shared/version.ts */
@@ -73,6 +73,7 @@ export class IntemptJs extends IntemptJsGuard {
   private readonly _api: string;
   private readonly _autoTracker!: AutoTrackerModule;
   private readonly _choices!: ChoicesModule;
+  private readonly _flags!: FlagsModule;
   private readonly _config: IntemptConfig;
   private _deliveryFailureListener?: IntemptConfig['onDeliveryFailure'] | null;
   private _flagErrorListener?: IntemptConfig['onFlagError'] | null;
@@ -141,7 +142,23 @@ export class IntemptJs extends IntemptJsGuard {
     // A choose-web call sends the profile and session ids and records an exposure, so an
     // opted-out visitor makes none (INT-7457). A later `optIn()` takes effect on the next page
     // load rather than re-running init here: by then the page has already painted.
-    if (this.isUserOptIn()) void this._choices.init();
+    this._flags = new FlagsModule({
+      baseUrl: this._api,
+      organization: config.organization,
+      project: config.project,
+      sourceId: config.sourceId,
+      writeKey: config.writeKey,
+      profileId: () => this._autoTracker.getProfileId(),
+      sessionId: () => this._autoTracker.getSessionId(),
+      optedIn: () => this.isUserOptIn(),
+      onError: (error) => this._config.onFlagError?.(error),
+    });
+
+    // Side by side, never chained (ruling 13): the flags load adds no wait to the page.
+    if (this.isUserOptIn()) {
+      void this._choices.init();
+      this._flags.load();
+    }
   }
 
   /**
@@ -191,6 +208,7 @@ export class IntemptJs extends IntemptJsGuard {
    * */
   optOut() {
     this._autoTracker.doNotTrack = true;
+    this._flags.pause();
   }
 
   /**
@@ -496,285 +514,117 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * The value assigned to this person for `key`, or `defaultValue` if the service did not answer.
+   * The flag's value for `key`, or `defaultValue` when it was not served, not loaded or the load
+   * failed. Flags only (D20): an experiment or personalization reaches the page through choose-web.
    *
-   * This is the CODE path, distinct from the visual-editor path the rest of this SDK serves. The
-   * `ChoicesModule` fetches from `choose-web` and applies changes against the DOM without the
-   * caller branching; `variation` reads `choose-api` and hands back a value the caller branches on.
-   * Both are legitimate and they are not interchangeable — a React component gated on a flag needs
-   * a branch, not a DOM mutation.
+   * Answered from memory (PLAN.md §7 ruling 13): the page loads every served flag with one
+   * `/flags/all` beside choose-web, so a read makes no request of its own. A read before that load
+   * answered waits for it (at most 2 s). A context naming another person loads that person once.
    *
-   * `choose-web` is deliberately untouched by this addition, so the visual editor keeps working
-   * exactly as it does today.
-   *
-   * Ask for a KEY, never a mode. Whether the key names an experiment, a personalization or a flag
-   * is the platform's business: its serving query filters on channel and status and never on mode.
-   *
-   * Gated on `isUserOptIn()` like every other public method that talks to the platform — see
-   * `_choose`. An opted-out visitor gets `defaultValue` and no request is made.
-   *
-   * Throws `TypeError` for an empty key, a key outside `^[a-zA-Z0-9_-]+$` (which `choose-api`
-   * would reject) or a missing `defaultValue`. A service that has not answered within 2000 ms
-   * also yields `defaultValue`.
-   *
-   * A failed request (401/403, other 4xx, 5xx, timeout, network, unparseable body) is told apart
-   * from an unassigned key through `onFlagError` and `variationDetail` (INT-7454); either way the
-   * caller receives the value they nominated, which is what a kill switch needs.
-   *
-   * Records an exposure for the key, unless `options.disableExposure` (INT-7456).
+   * The first read of each served flag per page view records the exposure (`/flags/expose`),
+   * unless `options.disableExposure`. Never throws: `variationDetail` says why the default came
+   * back. Two forms: `(key, defaultValue)` for the page's own visitor, and the cross-SDK
+   * `(key, context, defaultValue, options?)`.
    */
-  async variation<T>(
+  variation<T>(key: string, defaultValue: T): Promise<T>;
+  variation<T>(
     key: string,
-    context: FlagContext,
+    context: FlagContext | undefined,
     defaultValue: T,
     options?: FlagReadOptions,
-  ): Promise<T> {
-    const detail = await this.variationDetail<T>(
-      key,
-      context,
-      defaultValue,
-      options,
-    );
-    return detail.value;
+  ): Promise<T>;
+  async variation<T>(key: string, ...rest: unknown[]): Promise<T> {
+    const [context, defaultValue, options] = flagArgs<T>(rest);
+    return (await this._flags.detail(key, context, defaultValue, options))
+      .value;
   }
 
-  /**
-   * The value and why it was returned (INT-7454, CONTRACT-R2 §S3). `reason: 'error'` with `error`
-   * set when the request failed and the default was returned. A 200 that serves nothing reads
-   * `off`: the platform sends no reason, so "off" and "not targeted" stay merged (INT-7457).
-   *
-   * Records the exposure unless `options.disableExposure` (INT-7456).
-   */
+  /** `variation` plus why: reason, served variation, and the error or error code of a default. */
+  variationDetail<T>(key: string, defaultValue: T): Promise<FlagDetail<T>>;
+  variationDetail<T>(
+    key: string,
+    context: FlagContext | undefined,
+    defaultValue: T,
+    options?: FlagReadOptions,
+  ): Promise<FlagDetail<T>>;
   async variationDetail<T>(
     key: string,
-    context: FlagContext,
+    ...rest: unknown[]
+  ): Promise<FlagDetail<T>> {
+    const [context, defaultValue, options] = flagArgs<T>(rest);
+    return this._flags.detail(key, context, defaultValue, options);
+  }
+
+  /**
+   * Every flag served to this visitor, from the page's `/flags/all`. Records nothing until a key
+   * is read; reading a key records its exposure once, as `variation` does. `Object.keys` and `in`
+   * record nothing; a spread or `JSON.stringify` reads, and so exposes, every key.
+   */
+  async allFlags(context?: FlagContext): Promise<Record<string, unknown>> {
+    return this._flags.all(context);
+  }
+
+  // The typed reads are `variation` with a typed default: a served value of another type answers
+  // the default (TYPE_MISMATCH in the detail) and is never coerced.
+
+  boolVariation(key: string, defaultValue: boolean): Promise<boolean>;
+  boolVariation(
+    key: string,
+    context: FlagContext | undefined,
+    defaultValue: boolean,
+    options?: FlagReadOptions,
+  ): Promise<boolean>;
+  async boolVariation(key: string, ...rest: unknown[]): Promise<boolean> {
+    const [context, defaultValue, options] = flagArgs<boolean>(rest);
+    return this.variation(key, context, defaultValue, options);
+  }
+
+  stringVariation(key: string, defaultValue: string): Promise<string>;
+  stringVariation(
+    key: string,
+    context: FlagContext | undefined,
+    defaultValue: string,
+    options?: FlagReadOptions,
+  ): Promise<string>;
+  async stringVariation(key: string, ...rest: unknown[]): Promise<string> {
+    const [context, defaultValue, options] = flagArgs<string>(rest);
+    return this.variation(key, context, defaultValue, options);
+  }
+
+  numberVariation(key: string, defaultValue: number): Promise<number>;
+  numberVariation(
+    key: string,
+    context: FlagContext | undefined,
+    defaultValue: number,
+    options?: FlagReadOptions,
+  ): Promise<number>;
+  async numberVariation(key: string, ...rest: unknown[]): Promise<number> {
+    const [context, defaultValue, options] = flagArgs<number>(rest);
+    return this.variation(key, context, defaultValue, options);
+  }
+
+  /** Any JSON value. An object or array default accepts either; a null default accepts any type. */
+  jsonVariation<T = unknown>(key: string, defaultValue: T): Promise<T>;
+  jsonVariation<T = unknown>(
+    key: string,
+    context: FlagContext | undefined,
     defaultValue: T,
     options?: FlagReadOptions,
-  ): Promise<FlagDetail<T>> {
-    if (typeof key !== 'string' || !key.trim()) {
-      throw new TypeError('variation: key is required');
-    }
-    // choose-api rejects any other key with a 400 that would surface only as a silent default
-    // (INT-7455). Thrown, like the empty key: both are programming mistakes (Beso ruling D5).
-    if (!/^[a-zA-Z0-9_-]+$/.test(key)) {
-      throw new TypeError('variation: key must match ^[a-zA-Z0-9_-]+$');
-    }
-    if (defaultValue === undefined) {
-      // Required, not optional. A caller who omits it has no answer during an outage, and the
-      // failure surfaces far from here as an undefined branch.
-      throw new TypeError('variation: defaultValue is required');
-    }
-
-    const { choices, error } = await this._choose(
-      context,
-      [key],
-      options?.disableExposure === true,
-    );
-    if (error) return { value: defaultValue, reason: 'error', error };
-    const choice = choices.find((c) => c?.name === key);
-    if (!choice) return { value: defaultValue, reason: 'off' };
-
-    return {
-      value: (choice.body ?? defaultValue) as T,
-      reason: (choice.reason as FlagReason) ?? 'off',
-    };
+  ): Promise<T>;
+  async jsonVariation<T = unknown>(
+    key: string,
+    ...rest: unknown[]
+  ): Promise<T> {
+    const [context, defaultValue, options] = flagArgs<T>(rest);
+    return this.variation(key, context, defaultValue, options);
   }
 
   /**
-   * Every key assigned to this person, in one call. Evaluates only: the request carries
-   * `exposure: false`, so nothing is recorded for experiments the page never renders (INT-7456,
-   * CONTRACT-R2 §S4). Read the value you render with `variation`, which records the exposure.
-   * A backend that predates the `exposure` field ignores it and records as before.
-   *
-   * Gated on `isUserOptIn()` via `_choose`; an opted-out visitor gets `{}`.
-   */
-  async allFlags(context: FlagContext): Promise<Record<string, unknown>> {
-    const out: Record<string, unknown> = {};
-    for (const choice of (await this._choose(context, undefined, true))
-      .choices) {
-      if (typeof choice?.name === 'string' && choice.name)
-        out[choice.name] = choice.body;
-    }
-    return out;
-  }
-
-  async boolVariation(
-    key: string,
-    context: FlagContext,
-    defaultValue: boolean,
-  ): Promise<boolean> {
-    const value = await this.variation<unknown>(key, context, defaultValue);
-    // A served value of the wrong type is a misconfiguration, not something to coerce:
-    // Boolean('false') is true, and a silent coercion is indistinguishable from a real answer.
-    return typeof value === 'boolean' ? value : defaultValue;
-  }
-
-  async stringVariation(
-    key: string,
-    context: FlagContext,
-    defaultValue: string,
-  ): Promise<string> {
-    const value = await this.variation<unknown>(key, context, defaultValue);
-    return typeof value === 'string' ? value : defaultValue;
-  }
-
-  async numberVariation(
-    key: string,
-    context: FlagContext,
-    defaultValue: number,
-  ): Promise<number> {
-    const value = await this.variation<unknown>(key, context, defaultValue);
-    return typeof value === 'number' && Number.isFinite(value)
-      ? value
-      : defaultValue;
-  }
-
-  /**
-   * Resolves immediately.
-   *
-   * Present so the cross-SDK surface is the same everywhere, and so a caller porting from an SDK
-   * that polls a local flag store does not have to remove the call. Evaluation is remote: each
-   * `variation` is a request, so there is no local state to wait for.
-   *
-   * `timeoutMs` is ACCEPTED AND IGNORED, on purpose: it exists so the ported call site compiles
-   * unchanged. There is nothing to time out on, so no value of it can change the outcome. It is
-   * not dropped from the signature because removing it would break exactly the callers this
-   * method exists for.
+   * Resolves when the page's `/flags/all` load answered (at most 2 s), or after `timeoutMs`,
+   * whichever is first. Never rejects: a failed load still resolves, and reads answer defaults.
    */
   async waitForInitialization(timeoutMs?: number): Promise<void> {
-    void timeoutMs;
-  }
-
-  /**
-   * A failed request yields no choices and an `error` rather than throwing (INT-7454).
-   *
-   * This is the entire reason `defaultValue` is required: a network failure, a 5xx or a timeout
-   * must resolve to the value the caller chose. A flag SDK that throws when the service is
-   * unreachable takes the page down with it, which is the opposite of what a kill switch is for.
-   *
-   * THE ONE PLACE the flag surface talks to the platform, which is why the opt-out gate lives
-   * here rather than repeated in five methods.
-   *
-   * AUTH, UNRESOLVED — owner: Sid (decision D4). This authenticates from the browser with the
-   * public `writeKey`, the same credential `choose-web` uses. `EXP-SERVE-004` (Critical) requires
-   * the SDK-surface evaluation endpoint to take a SERVER credential while the browser path stays
-   * on the public key. If that lands as written, every `variation()` call already shipped in a
-   * customer's page starts returning `defaultValue` behind a 401 — silently, because a non-2xx is
-   * absorbed here by design. Either `choose-api` keeps accepting the public key from a browser
-   * origin, or this surface needs a browser-specific route. Not settled in this PR.
-   */
-  private async _choose(
-    context: FlagContext,
-    names: string[] | undefined,
-    evaluateOnly: boolean,
-  ): Promise<{ choices: FlagChoice[]; error?: FlagError }> {
-    // An evaluation reports an exposure (`EXP-SERVE-003`), and this request carries the
-    // visitor's `profileId` and `userId`. Both are tracking, so an opted-out visitor must
-    // produce no request at all — not merely a discarded response. Every caller of this method
-    // already has a caller-nominated default to fall back to.
-    if (!this.isUserOptIn()) return { choices: [] };
-
-    const { organization, sourceId, project, writeKey } = this._config;
-
-    const identification: Record<string, unknown> = { sourceId };
-    // The profile id the SDK already holds, unless the caller supplied one. It is the value that
-    // survives sign-in, so deriving on it keeps a visitor's assignment stable across the moment
-    // they log in.
-    const profileId = context?.profileId ?? this._autoTracker.getProfileId();
-    if (profileId) identification.profileId = profileId;
-    if (context?.userId) identification.userId = context.userId;
-
-    // The real device, not `all`. The serving query filters on it
-    // (`and (device is null or device = 'ALL' or device = '<DEVICE>')`), so `all` matched every
-    // row and a mobile-only experience evaluated true for a desktop visitor here while
-    // `choose-web` correctly withheld it. Same helper as `choose-web`, so the two channels
-    // cannot drift.
-    const body: Record<string, unknown> = {
-      identification,
-      device: detectDevice(),
-    };
-    if (names) body.names = names;
-    // Absent means record, so a backend that predates the field behaves as before (§S4).
-    if (evaluateOnly) body.exposure = false;
-
-    const key = names?.length === 1 ? names[0] : null;
-    let controller: AbortController | undefined;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    try {
-      // Inside the try with the request: this method's contract is that transport-class
-      // failures resolve rather than throw, and `split`/`btoa` are part of building the
-      // request. `btoa` throws `InvalidCharacterError` on a non-Latin1 key, which outside the
-      // try would escape past a caller who was promised a default.
-      const [username, password] = String(writeKey ?? '').split('.');
-      const url = `${this._api}/${organization}/projects/${project}/optimization/choose-api`;
-      // An AbortController and timer rather than `AbortSignal.timeout`, which older Safari lacks
-      // (same pattern as autoTracker.transport.ts). The signal also covers `response.json()`,
-      // so a body that stalls after the headers is cut off too.
-      const abort = new AbortController();
-      controller = abort;
-      timeoutId = setTimeout(() => abort.abort(), CHOOSE_API_TIMEOUT_MS);
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Basic ${btoa(`${username}:${password}`)}`,
-        },
-        body: JSON.stringify(body),
-        signal: abort.signal,
-      });
-      if (!response?.ok) {
-        const status = response?.status;
-        const kind: FlagError['kind'] =
-          status === 401 || status === 403
-            ? 'auth'
-            : status >= 400 && status < 500
-              ? 'bad_request'
-              : 'server';
-        return this._flagError({ key, kind, status });
-      }
-      let parsed: { choices?: unknown } | null;
-      try {
-        parsed = await response.json();
-      } catch (error) {
-        if (controller.signal.aborted) throw error;
-        return this._flagError({ key, kind: 'parse' });
-      }
-      return {
-        choices: Array.isArray(parsed?.choices)
-          ? (parsed.choices as FlagChoice[])
-          : [],
-      };
-    } catch {
-      return this._flagError({
-        key,
-        kind: controller?.signal.aborted ? 'timeout' : 'network',
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  }
-
-  /** Set once the first 401/403 was logged at error level (§S3: once per instance). */
-  private _authErrorLogged = false;
-
-  private _flagError(error: FlagError): {
-    choices: FlagChoice[];
-    error: FlagError;
-  } {
-    if (error.kind === 'auth') {
-      const message = `[intempt] choose-api rejected the write key of source ${this._config.sourceId} (${error.status}); flags return their defaults`;
-      if (this._authErrorLogged) log.debug(message);
-      else log.error(message);
-      this._authErrorLogged = true;
-    } else {
-      log.warn('flag evaluation failed, using defaults', error);
-    }
-    try {
-      this._config.onFlagError?.(error);
-    } catch (hookError) {
-      log.error('onFlagError hook threw', hookError);
-    }
-    return { choices: [], error };
+    return this._flags.ready(timeoutMs);
   }
 
   async recommendation(params: RecommendationParams) {

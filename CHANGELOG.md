@@ -4,6 +4,24 @@
 
 ### Changed (behaviour)
 
+- **BREAKING: flags come from `/flags/*`, not choose-api** (D20, SDK-ALIGN ruling 13). On load the
+  SDK posts `/flags/all` beside choose-web (in parallel, no added wait); `variation`,
+  `variationDetail`, the typed reads, the new `jsonVariation` and `allFlags` answer from that load
+  in memory and make no request of their own. A read before the load answered waits for it (2 s
+  cap). The first read of each served flag per page view sends `/flags/expose` (skipped with
+  `disableExposure`). `/flags/stream` keeps the values live while the page is visible: a
+  `flags_changed` drops the named keys at once and reloads them; the stream closes while the page
+  is hidden and reconnects (backoff 1 s to 60 s) and reloads when it is visible again.
+  `variation(key, defaultValue)` is accepted beside `(key, context, defaultValue, options?)`, and
+  `context` may be `undefined`. Experiments and personalizations are no longer readable through
+  `variation`: they are served through choose-web as before.
+- **BREAKING:** flag reads no longer throw for an empty or invalid key or a missing default
+  (PLAN §3 S11, supersedes D5): they answer the default with `errorCode: 'FLAG_NOT_FOUND'`
+  and warn once. `FlagDetail` gains `variationId`, `valueType`, `rule` and `errorCode`
+  (`FLAG_NOT_FOUND`, `TYPE_MISMATCH`, `TARGETING_KEY_MISSING`); `FlagReason` gains
+  `not_in_rollout`, `not_client_side` and `killed`. A value of another type than the default
+  answers the default with `TYPE_MISMATCH`. `waitForInitialization(timeoutMs?)` now waits for
+  the flag load instead of resolving at once.
 - **BREAKING:** consent records follow the same send-once rules as events. A 503 or 429 gets
   one resend after `Retry-After` (clamped to 1–60 s); every other status the server answers
   drops the record. A record that never reached the server is kept in memory (up to 100) and
@@ -21,9 +39,8 @@
   DNS, connection refused) keeps the batch for the next flush. The exponential backoff, the
   circuit breaker and the 413 batch halving are removed, and a fetch our own timeout aborted is
   no longer resent over XHR. `getDiagnostics().breakerState` now always reads `closed`.
-- `allFlags()` sends `exposure: false`: it evaluates without recording an exposure (INT-7456).
-  Read a value you render with `variation()`, which records it. Needs the audience-service
-  change that reads the field; an older backend ignores it and records as before.
+- `allFlags()` records nothing until a key is read (INT-7456): reading a key from it records that
+  key's exposure once, as `variation()` does.
 
 - A Change On event for a `<select>` or a checkbox/radio carries what the user chose
   (INT-7350). A select sends its selected option value in `targetText` (a `<select multiple>`

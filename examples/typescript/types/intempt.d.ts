@@ -103,43 +103,46 @@ export interface Intempt {
   recommendation(params: RecommendationParams): Promise<unknown>;
 
   /**
-   * Read a flag, experiment or personalization by KEY.
+   * Read a flag by KEY. Flags only: experiments and personalizations reach the page through the
+   * visual editor path (choose-web).
    *
-   * The CODE path, distinct from the visual editor. The editor changes a page without your code
-   * knowing; these hand you a value to branch on, which is what a component needs. Both run on the
-   * same page and neither replaces the other.
-   *
-   * `defaultValue` is required. It is what you receive on a network failure, a timeout, an unknown
-   * key or a malformed response — so choose the behaviour you want during an outage, usually the
-   * one you already have. These reject only for a blank key or a missing default, never for a
-   * service problem.
+   * The page loads every flag served to this visitor once (`/flags/all`, beside choose-web), and
+   * these answer from that load, so a read makes no request. `defaultValue` is what you receive
+   * for an unknown key, a failed or not-yet-answered load, or a value of another type. The first
+   * read of each flag per page records the exposure. Never rejects.
    */
-  variation<T>(key: string, context: FlagContext, defaultValue: T): Promise<T>;
+  variation<T>(key: string, defaultValue: T): Promise<T>;
+  variation<T>(
+    key: string,
+    context: FlagContext | undefined,
+    defaultValue: T,
+    options?: { disableExposure?: boolean },
+  ): Promise<T>;
 
-  /** Every key assigned to this visitor, in one request rather than one per key. */
-  allFlags(context: FlagContext): Promise<Record<string, unknown>>;
+  /** Every flag served to this visitor. Reading a key records its exposure once. */
+  allFlags(context?: FlagContext): Promise<Record<string, unknown>>;
 
+  boolVariation(key: string, defaultValue: boolean): Promise<boolean>;
   boolVariation(
     key: string,
-    context: FlagContext,
+    context: FlagContext | undefined,
     defaultValue: boolean,
   ): Promise<boolean>;
+  stringVariation(key: string, defaultValue: string): Promise<string>;
   stringVariation(
     key: string,
-    context: FlagContext,
+    context: FlagContext | undefined,
     defaultValue: string,
   ): Promise<string>;
+  numberVariation(key: string, defaultValue: number): Promise<number>;
   numberVariation(
     key: string,
-    context: FlagContext,
+    context: FlagContext | undefined,
     defaultValue: number,
   ): Promise<number>;
+  jsonVariation<T = unknown>(key: string, defaultValue: T): Promise<T>;
 
-  /**
-   * Resolves immediately. Present so the surface matches every other Intempt SDK, and so porting
-   * from one that polls a local flag store does not mean deleting the call — evaluation here is
-   * remote, so there is no local state to wait for.
-   */
+  /** Resolves when the page's flag load answered (at most 2 s), or after `timeoutMs`. */
   waitForInitialization(timeoutMs?: number): Promise<void>;
 }
 
