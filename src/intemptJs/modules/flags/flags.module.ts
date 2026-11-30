@@ -8,7 +8,7 @@ import {
 } from '../../types/intemptJs.types.ts';
 import { detectDevice } from '../../../shared/shared.utils.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
-import { FlagStream, openSse } from './flagStream.ts';
+import { FlagStream, openSse } from './flags.stream.ts';
 
 const log = createLogger('Flags');
 
@@ -62,6 +62,8 @@ export type FlagsDeps = {
  * `/flags/expose` on the first read of each served flag per page view, and `/flags/stream` while
  * the page is visible. Imports only core (F33).
  */
+const RELOAD_JITTER_MS = 1_000;
+
 export class FlagsModule {
   private readonly entries = new Map<string, Entry>();
   private readonly exposed = new Set<string>();
@@ -144,7 +146,8 @@ export class FlagsModule {
       );
       return this.coded(defaultValue, 'TYPE_MISMATCH');
     }
-    if (!options?.disableExposure) this.expose(who, key, served);
+    if (!options?.disableExposure && this.deps.optedIn())
+      this.expose(who, key, served);
 
     const detail: FlagDetail<T> = {
       value: served.value as T,
@@ -272,7 +275,7 @@ export class FlagsModule {
   private expose(who: Who, key: string, served: Served): void {
     // `FlagExposeRequest.variationId` is @NotNull: without one there is nothing to record.
     if (served.variationId === undefined) return;
-    const id = `${idOf(who)}|${key}`;
+    const id = `${idOf(who)}|${key}|${served.variationId}`;
     if (this.exposed.has(id)) return;
     this.exposed.add(id);
     const authorization = this.authorization();
@@ -313,16 +316,13 @@ export class FlagsModule {
   private changed(keys: string[]): void {
     for (const entry of this.entries.values()) {
       if (!entry.flags) continue;
-      if (keys.length === 0) {
-        entry.dropped = 'all';
-        entry.flags = new Map();
-      } else {
-        for (const key of keys) {
-          entry.flags.delete(key);
+      // The served values stay readable until the reload answers: dropping them here would turn
+      // every key into its default whenever that reload fails (timeout, 5xx, 401).
+      if (keys.length === 0) entry.dropped = 'all';
+      else
+        for (const key of keys)
           if (entry.dropped !== 'all') entry.dropped.add(key);
-        }
-      }
-      this.refresh(entry);
+      this.reload(entry);
     }
   }
 
@@ -331,8 +331,13 @@ export class FlagsModule {
     for (const entry of this.entries.values()) {
       if (!entry.flags) continue;
       entry.dropped = 'all';
-      this.refresh(entry);
+      this.reload(entry);
     }
+  }
+
+  /** Spread over up to RELOAD_JITTER_MS so one change does not make every page reload at once. */
+  private reload(entry: Entry): void {
+    setTimeout(() => this.refresh(entry), Math.random() * RELOAD_JITTER_MS);
   }
 
   private refresh(entry: Entry): void {
@@ -341,11 +346,7 @@ export class FlagsModule {
     void this.request(entry.who, keys).then((loaded) => {
       if (entry.version !== version) return;
       entry.dropped = new Set();
-      if ('error' in loaded) {
-        // Everything was dropped and nothing came back: let the next read load again.
-        if (entry.flags?.size === 0) entry.flags = null;
-        return;
-      }
+      if ('error' in loaded) return;
       if (!keys || !entry.flags) {
         entry.flags = loaded.flags;
         return;

@@ -141,6 +141,12 @@ export interface Intempt {
     defaultValue: number,
   ): Promise<number>;
   jsonVariation<T = unknown>(key: string, defaultValue: T): Promise<T>;
+  jsonVariation<T = unknown>(
+    key: string,
+    context: FlagContext | undefined,
+    defaultValue: T,
+    options?: { disableExposure?: boolean },
+  ): Promise<T>;
 
   /** Resolves when the page's flag load answered (at most 2 s), or after `timeoutMs`. */
   waitForInitialization(timeoutMs?: number): Promise<void>;

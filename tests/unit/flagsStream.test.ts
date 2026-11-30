@@ -4,7 +4,7 @@ import {
   SSEParser,
   StreamHandlers,
   changedKeys,
-} from '../../src/intemptJs/modules/flags/flagStream.ts';
+} from '../../src/intemptJs/modules/flags/flags.stream.ts';
 import { IntemptJs } from '../../src/intemptJs/intemptJs.ts';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -72,6 +72,7 @@ describe('FlagStream (port of intempt-swift FlagStream.swift)', () => {
       },
       onChange: (keys) => changes.push(keys),
       onState: (connected) => states.push(connected),
+      random: () => 1,
     });
     return { stream, opened, closed, waits, timers, changes, states };
   };
@@ -91,6 +92,24 @@ describe('FlagStream (port of intempt-swift FlagStream.swift)', () => {
     h.opened[8].onClose();
     expect(h.waits.at(-1)).toBe(1000);
     expect(h.states).toEqual([true, false]);
+  });
+
+  it('waits between half and the full backoff, chosen at random', () => {
+    const waits: number[] = [];
+    const opened: StreamHandlers[] = [];
+    const stream = new FlagStream({
+      open: (h) => {
+        opened.push(h);
+        return { close: () => undefined };
+      },
+      schedule: (ms) => waits.push(ms),
+      onChange: () => undefined,
+      onState: () => undefined,
+      random: () => 0,
+    });
+    stream.start();
+    opened[0].onClose();
+    expect(waits).toEqual([500]);
   });
 
   it('start is idempotent while connected or waiting', () => {
@@ -212,6 +231,7 @@ describe('the page stream (ruling 13: live while visible)', () => {
     } as never);
 
   beforeEach(() => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
     visibility = 'visible';
     project++;
     pipes.length = 0;
@@ -248,7 +268,7 @@ describe('the page stream (ruling 13: live while visible)', () => {
     });
   });
 
-  it('flags_changed drops the named keys at once and reloads only them', async () => {
+  it('flags_changed reloads only the named keys and keeps their old value until the reload answers', async () => {
     const client = sdk();
     await client.waitForInitialization();
     await vi.waitFor(() => expect(pipes).toHaveLength(1));
@@ -271,7 +291,7 @@ describe('the page stream (ruling 13: live while visible)', () => {
       'event: flags_changed\ndata: {"reason":"kill","keys":["a"]}\n\n',
     );
     await vi.waitFor(() => expect(loads()).toHaveLength(2));
-    await expect(client.variation('a', 'dflt')).resolves.toBe('dflt');
+    await expect(client.variation('a', 'dflt')).resolves.toBe('a1');
     await expect(client.variation('b', 'dflt')).resolves.toBe('b1');
     expect(loads()[1].keys).toEqual(['a']);
 
@@ -310,7 +330,7 @@ describe('the page stream (ruling 13: live while visible)', () => {
 
     setVisibility('visible');
     await vi.waitFor(() => expect(streams()).toHaveLength(2));
-    expect(loads()).toHaveLength(2);
+    await vi.waitFor(() => expect(loads()).toHaveLength(2));
   });
 
   it('does not open while the page loads hidden, and opens when it becomes visible', async () => {

@@ -390,3 +390,87 @@ describe('exposure: first read of each flag per page (ruling 13)', () => {
     expect(errors).not.toHaveBeenCalled();
   });
 });
+
+describe('review fixes (desktop/web-editor/intempt-js batch round 1)', () => {
+  type Internals = { _flags: { changed(keys: string[]): void } };
+  const changed = (c: IntemptJs, keys: string[]) =>
+    (c as unknown as Internals)._flags.changed(keys);
+
+  it('keeps the served value when the reload after flags_changed fails', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      router({
+        '/flags/all': () => (calls++ === 0 ? ok(SERVED) : { status: 500 }),
+      }),
+    );
+    const client = sdk();
+    await client.variation('banner', 'red');
+
+    changed(client, ['banner']);
+    await flush();
+    await flush();
+
+    expect(calls).toBeGreaterThan(1);
+    await expect(client.variation('banner', 'red')).resolves.toBe('blue');
+  });
+
+  it('records a new exposure when a live change serves another variation', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    let calls = 0;
+    const fetchMock = router({
+      '/flags/all': () =>
+        calls++ === 0
+          ? ok(SERVED)
+          : ok({ flags: [{ key: 'banner', value: 'green', variationId: 99 }] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = sdk();
+    await client.variation('banner', 'red');
+
+    changed(client, ['banner']);
+    await flush();
+    await flush();
+    await client.variation('banner', 'red');
+    await flush();
+
+    expect(
+      callsTo(fetchMock, '/flags/expose').map((c) => c.body.variationId),
+    ).toEqual([12, 99]);
+  });
+
+  it('sends no exposure when the visitor opts out while the read is in flight', async () => {
+    const fetchMock = router({ '/flags/all': ok(SERVED) });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = sdk();
+
+    const pending = client.variation('checkout_v2', false);
+    client.optOut();
+    await pending;
+    await flush();
+
+    expect(callsTo(fetchMock, '/flags/expose')).toHaveLength(0);
+  });
+
+  it('derives mobile from a mobile user agent', async () => {
+    const fetchMock = router({ '/flags/all': ok(SERVED) });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('navigator', {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
+    });
+    sdk();
+
+    expect(callsTo(fetchMock, '/flags/all')[0].body.device).toBe('mobile');
+  });
+
+  it('resolves to the default rather than throwing when the write key cannot be base64-encoded', async () => {
+    vi.stubGlobal('btoa', () => {
+      throw new DOMException('bad char', 'InvalidCharacterError');
+    });
+    vi.stubGlobal('fetch', router({ '/flags/all': ok(SERVED) }));
+
+    await expect(sdk().variation('banner', 'safe')).resolves.toBe('safe');
+  });
+});

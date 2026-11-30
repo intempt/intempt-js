@@ -15,6 +15,8 @@ export type FlagStreamDeps = {
   schedule: (ms: number, fn: () => void) => void;
   onChange: (keys: string[]) => void;
   onState: (connected: boolean) => void;
+  /** [0, 1); injected so tests are deterministic. */
+  random?: () => number;
 };
 
 export const BACKOFF_START_MS = 1_000;
@@ -107,7 +109,10 @@ export class FlagStream {
     if (this.closed) return;
     const token = ++this.generation;
     this.timer = token;
-    const wait = this.delay;
+    // Half to full delay: after a server restart every page would otherwise retry on the same second.
+    const wait = Math.round(
+      this.delay * (0.5 + (this.deps.random ?? Math.random)() / 2),
+    );
     this.delay = Math.min(this.delay * 2, BACKOFF_MAX_MS);
     this.deps.schedule(wait, () => this.fire(token));
   }
