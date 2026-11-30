@@ -416,6 +416,79 @@ describe('review fixes (desktop/web-editor/intempt-js batch round 1)', () => {
     await expect(client.variation('banner', 'red')).resolves.toBe('blue');
   });
 
+  describe('a failed reload after flags_changed', () => {
+    const reload = (answers: Array<() => Reply>) => {
+      let calls = 0;
+      const fetchMock = router({
+        '/flags/all': () => (calls++ === 0 ? ok(SERVED) : answers[calls - 2]()),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      return fetchMock;
+    };
+    const GREEN = () => ok({ flags: [{ key: 'banner', value: 'green' }] });
+
+    beforeEach(() => {
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+
+    it.each([
+      ['a 500', () => ({ status: 500 }), 100],
+      ['a 429', () => ({ status: 429 }), 100],
+      ['a 401', () => ({ status: 401 }), 100],
+      ['a timeout', () => ({ never: true }), 2_100],
+    ])('retries the stale keys after %s', async (_name, failure, failedBy) => {
+      const fetchMock = reload([failure as () => Reply, GREEN]);
+      const client = sdk();
+      await vi.advanceTimersByTimeAsync(0);
+      await client.variation('banner', 'red');
+
+      changed(client, ['banner']);
+      await vi.advanceTimersByTimeAsync(failedBy);
+      await expect(client.variation('banner', 'red')).resolves.toBe('blue');
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      const loads = callsTo(fetchMock, '/flags/all');
+      expect(loads).toHaveLength(3);
+      expect(loads[2].body.keys).toEqual(['banner']);
+      await expect(client.variation('banner', 'red')).resolves.toBe('green');
+    });
+
+    it('gives up after a bounded number of attempts instead of looping', async () => {
+      const fetchMock = router({
+        '/flags/all': (() => {
+          let n = 0;
+          return () => (n++ === 0 ? ok(SERVED) : { status: 500 });
+        })(),
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const client = sdk();
+      await vi.advanceTimersByTimeAsync(0);
+      await client.variation('banner', 'red');
+
+      changed(client, ['banner']);
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+
+      const count = callsTo(fetchMock, '/flags/all').length;
+      expect(count).toBeGreaterThan(2);
+      expect(count).toBeLessThanOrEqual(10);
+    });
+
+    it('stops retrying once the visitor opts out', async () => {
+      const fetchMock = reload([() => ({ status: 500 }), GREEN]);
+      const client = sdk();
+      await vi.advanceTimersByTimeAsync(0);
+      await client.variation('banner', 'red');
+
+      changed(client, ['banner']);
+      await vi.advanceTimersByTimeAsync(100);
+      client.optOut();
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+
+      expect(callsTo(fetchMock, '/flags/all')).toHaveLength(2);
+    });
+  });
+
   it('records a new exposure when a live change serves another variation', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0);
     let calls = 0;

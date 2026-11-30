@@ -371,6 +371,46 @@ describe('the page stream (ruling 13: live while visible)', () => {
     await vi.waitFor(() => expect(loads()).toHaveLength(2));
   });
 
+  it('reloads every flag after the stream drops and reconnects while the page stays visible', async () => {
+    const client = sdk();
+    await client.waitForInitialization();
+    await vi.waitFor(() => expect(streams()).toHaveLength(1));
+    expect(loads()).toHaveLength(1);
+
+    pipes[0].end();
+
+    await vi.waitFor(() => expect(streams()).toHaveLength(2));
+    await vi.waitFor(() => expect(loads()).toHaveLength(2));
+    expect(loads()[1].keys).toBeUndefined();
+  });
+
+  it('does not reload on the first open', async () => {
+    const client = sdk();
+    await client.waitForInitialization();
+    await vi.waitFor(() => expect(streams()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(loads()).toHaveLength(1);
+  });
+
+  it('a visitor who starts opted out and opts in gets the stream paused while hidden', async () => {
+    const optedOut = vi
+      .spyOn(IntemptJs.prototype, 'isUserOptIn')
+      .mockReturnValue(false);
+    const client = sdk();
+    optedOut.mockRestore();
+    expect(loads()).toHaveLength(0);
+
+    client.optIn();
+    await client.variation('a', 'x');
+    await vi.waitFor(() => expect(streams()).toHaveLength(1));
+
+    setVisibility('hidden');
+    expect(streamAborts[0].aborted).toBe(true);
+    setVisibility('visible');
+    await vi.waitFor(() => expect(streams()).toHaveLength(2));
+  });
+
   it('does not open while the page loads hidden, and opens when it becomes visible', async () => {
     visibility = 'hidden';
     const client = sdk();

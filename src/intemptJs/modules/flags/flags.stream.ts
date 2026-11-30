@@ -15,6 +15,8 @@ export type FlagStreamDeps = {
   schedule: (ms: number, fn: () => void) => void;
   onChange: (keys: string[]) => void;
   onState: (connected: boolean) => void;
+  /** An open that follows a drop the SDK did not ask for: events sent in between were missed. */
+  onReconnect?: () => void;
   /** [0, 1); injected so tests are deterministic. */
   random?: () => number;
 };
@@ -46,6 +48,7 @@ export class FlagStream {
   private delay = BACKOFF_START_MS;
   private connected = false;
   private closed = false;
+  private lost = false;
 
   constructor(private readonly deps: FlagStreamDeps) {}
 
@@ -70,6 +73,7 @@ export class FlagStream {
     this.active = null;
     this.timer = null;
     this.connected = false;
+    this.lost = false;
     handle?.close();
     if (was) this.deps.onState(false);
   }
@@ -92,6 +96,10 @@ export class FlagStream {
     const changed = !this.connected;
     this.connected = true;
     if (changed) this.deps.onState(true);
+    if (this.lost) {
+      this.lost = false;
+      this.deps.onReconnect?.();
+    }
   }
 
   private message(gen: number, event: string, data: string): void {
@@ -107,6 +115,7 @@ export class FlagStream {
     this.connected = false;
     if (was) this.deps.onState(false);
     if (this.closed) return;
+    this.lost = true;
     const token = ++this.generation;
     this.timer = token;
     // Half to full delay: after a server restart every page would otherwise retry on the same second.

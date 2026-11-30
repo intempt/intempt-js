@@ -127,18 +127,21 @@ export interface Intempt {
     key: string,
     context: FlagContext | undefined,
     defaultValue: boolean,
+    options?: { disableExposure?: boolean },
   ): Promise<boolean>;
   stringVariation(key: string, defaultValue: string): Promise<string>;
   stringVariation(
     key: string,
     context: FlagContext | undefined,
     defaultValue: string,
+    options?: { disableExposure?: boolean },
   ): Promise<string>;
   numberVariation(key: string, defaultValue: number): Promise<number>;
   numberVariation(
     key: string,
     context: FlagContext | undefined,
     defaultValue: number,
+    options?: { disableExposure?: boolean },
   ): Promise<number>;
   jsonVariation<T = unknown>(key: string, defaultValue: T): Promise<T>;
   jsonVariation<T = unknown>(

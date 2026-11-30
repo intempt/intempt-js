@@ -8,7 +8,12 @@ import {
 } from '../../types/intemptJs.types.ts';
 import { detectDevice } from '../../../shared/shared.utils.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
-import { FlagStream, openSse } from './flags.stream.ts';
+import {
+  BACKOFF_MAX_MS,
+  BACKOFF_START_MS,
+  FlagStream,
+  openSse,
+} from './flags.stream.ts';
 
 const log = createLogger('Flags');
 
@@ -43,6 +48,8 @@ type Entry = {
   dropped: Set<string> | 'all';
   /** Only the newest reload applies, so an older answer cannot bring back a key dropped after it. */
   version: number;
+  /** Consecutive failed reloads; reset by an answer, so the backoff restarts after a recovery. */
+  failures: number;
 };
 
 export type FlagsDeps = {
@@ -57,13 +64,19 @@ export type FlagsDeps = {
   onError: (error: FlagError) => void;
 };
 
+const RELOAD_JITTER_MS = 1_000;
+
+/**
+ * A reload that keeps failing stops after this many retries: the keys stay dropped, so the next
+ * `flags_changed` or the page becoming visible again asks for them once more.
+ */
+const RELOAD_RETRIES_MAX = 5;
+
 /**
  * Flags for the page (PLAN.md §7 ruling 13): one `/flags/all` on load, reads answered from memory,
  * `/flags/expose` on the first read of each served flag per page view, and `/flags/stream` while
  * the page is visible. Imports only core (F33).
  */
-const RELOAD_JITTER_MS = 1_000;
-
 export class FlagsModule {
   private readonly entries = new Map<string, Entry>();
   private readonly exposed = new Set<string>();
@@ -81,13 +94,13 @@ export class FlagsModule {
       },
       onChange: (keys) => this.changed(keys),
       onState: () => undefined,
+      onReconnect: () => this.resume(),
     });
   }
 
   /** The page-load prefetch. Its failure is reported by the reads it fails, not here. */
   load(): void {
     if (!this.deps.optedIn()) return;
-    this.watchVisibility();
     const who = this.who();
     if (this.answerable(who)) void this.read(who);
   }
@@ -197,6 +210,7 @@ export class FlagsModule {
       load: null,
       dropped: new Set(),
       version: 0,
+      failures: 0,
     };
     this.entries.set(id, entry);
     const load = this.request(who).then((loaded) => {
@@ -328,7 +342,10 @@ export class FlagsModule {
     }
   }
 
-  /** Events missed while hidden cannot be replayed, so a page coming back reloads everything. */
+  /**
+   * Events missed while hidden or while the stream was down cannot be replayed (no Last-Event-ID),
+   * so a page coming back, or a stream reconnecting, reloads everything.
+   */
   private resume(): void {
     for (const entry of this.entries.values()) {
       if (!entry.flags) continue;
@@ -349,21 +366,38 @@ export class FlagsModule {
     const keys = entry.dropped === 'all' ? undefined : [...entry.dropped];
     void this.request(entry.who, keys).then((loaded) => {
       if (entry.version !== version) return;
-      entry.dropped = new Set();
-      if ('error' in loaded) return;
+      if ('error' in loaded) return this.retry(entry);
+      entry.failures = 0;
       if (!keys || !entry.flags) {
         entry.flags = loaded.flags;
+        entry.dropped = new Set();
         return;
       }
       for (const key of keys) {
         const served = loaded.flags.get(key);
         if (served) entry.flags.set(key, served);
         else entry.flags.delete(key);
+        if (entry.dropped !== 'all') entry.dropped.delete(key);
       }
     });
   }
 
+  /** The keys stay dropped; backoff with jitter, as the stream's, so a down server is not hammered. */
+  private retry(entry: Entry): void {
+    if (entry.failures >= RELOAD_RETRIES_MAX) return;
+    const delay = Math.min(
+      BACKOFF_START_MS * 2 ** entry.failures++,
+      BACKOFF_MAX_MS,
+    );
+    setTimeout(
+      () => this.refresh(entry),
+      Math.round(delay * (0.5 + Math.random() / 2)),
+    );
+  }
+
   private connect(): void {
+    // A read after `optIn()` is what first opens the stream for a visitor who loaded opted out.
+    this.watchVisibility();
     if (
       this.deps.optedIn() &&
       this.authorization() &&
