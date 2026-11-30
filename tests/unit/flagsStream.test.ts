@@ -302,6 +302,44 @@ describe('the page stream (ruling 13: live while visible)', () => {
     await expect(client.variation('b', 'dflt')).resolves.toBe('b1');
   });
 
+  it('a flags_changed that arrives while an earlier reload is in flight is not lost when that reload answers', async () => {
+    const client = sdk();
+    await client.waitForInitialization();
+    await vi.waitFor(() => expect(pipes).toHaveLength(1));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const original = fetchMock.getMockImplementation()!;
+    let held = false;
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      const body = String(init?.body ?? '');
+      if (held || !mine(url) || !body.includes('"keys":["a"]'))
+        return original(url, init);
+      held = true;
+      await gate;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        body: null,
+        json: async () => ({
+          flags: [{ key: 'a', value: 'a2', variationId: 3 }],
+        }),
+      };
+    });
+
+    pipes[0].push('event: flags_changed\ndata: {"keys":["a"]}\n\n');
+    await vi.waitFor(() => expect(loads()).toHaveLength(2));
+
+    vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    pipes[0].push('event: flags_changed\ndata: {"keys":["c"]}\n\n');
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+
+    await vi.waitFor(() => expect(loads()).toHaveLength(3), { timeout: 3000 });
+    expect(loads()[2].keys).toContain('c');
+    fetchMock.mockImplementation(original);
+  });
+
   it('flags_changed with no keys reloads every flag', async () => {
     const client = sdk();
     await client.waitForInitialization();

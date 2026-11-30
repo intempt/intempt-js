@@ -322,6 +322,8 @@ export class FlagsModule {
       else
         for (const key of keys)
           if (entry.dropped !== 'all') entry.dropped.add(key);
+      // Invalidates a reload already in flight: its answer would clear keys it never asked for.
+      entry.version++;
       this.reload(entry);
     }
   }
@@ -331,6 +333,7 @@ export class FlagsModule {
     for (const entry of this.entries.values()) {
       if (!entry.flags) continue;
       entry.dropped = 'all';
+      entry.version++;
       this.reload(entry);
     }
   }
@@ -341,6 +344,7 @@ export class FlagsModule {
   }
 
   private refresh(entry: Entry): void {
+    if (!this.deps.optedIn()) return;
     const version = ++entry.version;
     const keys = entry.dropped === 'all' ? undefined : [...entry.dropped];
     void this.request(entry.who, keys).then((loaded) => {

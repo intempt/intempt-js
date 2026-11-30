@@ -10,7 +10,7 @@
   in memory and make no request of their own. A read before the load answered waits for it (2 s
   cap). The first read of each served flag per page view sends `/flags/expose` (skipped with
   `disableExposure`). `/flags/stream` keeps the values live while the page is visible: a
-  `flags_changed` drops the named keys at once and reloads them; the stream closes while the page
+  `flags_changed` marks the named keys stale and reloads them (reads keep the served value until the reload answers); the stream closes while the page
   is hidden and reconnects (backoff 1 s to 60 s) and reloads when it is visible again.
   `variation(key, defaultValue)` is accepted beside `(key, context, defaultValue, options?)`, and
   `context` may be `undefined`. Experiments and personalizations are no longer readable through
