@@ -77,7 +77,17 @@ mutates a fixed set, so a green score can be silent about every line a PR adds.
 
 `feature branch` → `staging` → `main`. **Production deploys only from `main`**
 (`.github/workflows/build.yaml`), which uploads `dist/intempt.min.js` to the
-`/v1` CDN path on S3.
+`/v1` CDN path on S3 through `scripts/publish-cdn.sh`, which also writes
+`v1/intempt.min.js.manifest.json` (sha256, size, S3 version ids, commit, run). The
+legacy root `intempt.min.js` is only overwritten by a manual `workflow_dispatch` on
+`main` with `publish-root` ticked.
+
+In production the bucket policy denies writes to `intempt.min.js`, `v1/*` and
+`web-editor/*` for every principal except `GithubActionsIntemptJSDeployer` /
+`GithubActionsWebEditorDeployer`, those roles trust only `main`, and every write
+emails `audit-tamper-alarms` (infra `layers/edge/cdn.intempt.com/sdk-lockdown.tf`,
+`layers/account/cdn-sdk-alerts.tf`). Check the live bundle against the manifest:
+`curl -s https://cdn.intempt.com/v1/intempt.min.js | sha256sum`.
 
 Consequences to respect:
 

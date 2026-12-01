@@ -6,6 +6,15 @@ on:
       - '*'
     paths-ignore:
       - '.github/CODEOWNERS'
+  # Manual re-publish from main. The CDN bucket only accepts writes to intempt.min.js / v1/*
+  # from GithubActionsIntemptJSDeployer, and that role only trusts the main branch
+  # (infra: layers/edge/cdn.intempt.com/sdk-lockdown.tf, layers/account role_trust_overrides).
+  workflow_dispatch:
+    inputs:
+      publish-root:
+        description: 'Also overwrite the legacy root path cdn.intempt.com/intempt.min.js with this build (production only)'
+        type: boolean
+        default: false
 
 jobs:
   Build-and-Test:
@@ -35,6 +44,11 @@ jobs:
 
   Production:
     if: github.ref == 'refs/heads/main'
+    # One CDN publish at a time, never cancelled half way (the root and v1 keys and the manifest
+    # must come from the same build).
+    concurrency:
+      group: cdn-production
+      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
@@ -45,8 +59,6 @@ jobs:
       AWS_REGION: 'us-east-1'
       AWS_S3_BUCKET_NAME: '253548970387.cdn.intempt.com'
       AWS_S3_ROLE_NAME: 'IntemptJSDeployer'
-      INTEMPT_JS_SOURCE: './dist/intempt.min.js'
-      VERSION_KEY: '/v1'
 
     strategy:
       matrix:
@@ -82,12 +94,19 @@ jobs:
           role-to-assume: ${{ env.AWS_DEPLOYER_ROLE }}
           role-session-name: ${{ env.AWS_S3_ROLE_NAME }}
 
-      - name: Upload intempt.min.js to production bucket
-        uses: zdurham/s3-upload-github-action@161dfa6991b9d88a97f02f4aeb5dcd26ea7e03cd # master
-        env:
-          S3_BUCKET: ${{ env.AWS_S3_BUCKET_NAME }}${{env.VERSION_KEY}}
-          AWS_REGION: ${{ env.AWS_REGION }}
-          FILE: ${{ env.INTEMPT_JS_SOURCE }}
+      # Uploads v1/intempt.min.js (and the root intempt.min.js when publish-root is ticked) with
+      # a SHA-256 checksum S3 verifies, then writes v1/intempt.min.js.manifest.json.
+      - name: Upload intempt.min.js and sha256 manifest to production bucket
+        run: scripts/publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}" "${{ inputs.publish-root == true }}"
+
+      - name: Keep the published bundle and manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cdn-production-${{ github.sha }}
+          path: |
+            dist/intempt.min.js
+            dist-manifest/intempt.min.js.manifest.json
+          retention-days: 90
 
       - name: Create invalidation
         run: aws cloudfront create-invalidation --distribution-id "E1E1XM6MRZKA1G" --paths '/*'
@@ -104,8 +123,6 @@ jobs:
       AWS_REGION: 'us-east-1'
       AWS_S3_BUCKET_NAME: '763337247345.cdn.staging.intempt.com'
       AWS_S3_ROLE_NAME: 'IntemptJSDeployer'
-      INTEMPT_JS_SOURCE: './dist/intempt.min.js'
-      VERSION_KEY: '/v1'
 
     strategy:
       matrix:
@@ -141,12 +158,8 @@ jobs:
           role-to-assume: ${{ env.AWS_DEPLOYER_ROLE }}
           role-session-name: ${{ env.AWS_S3_ROLE_NAME }}
 
-      - name: Upload intempt.min.js to production bucket
-        uses: zdurham/s3-upload-github-action@161dfa6991b9d88a97f02f4aeb5dcd26ea7e03cd # master
-        env:
-          S3_BUCKET: ${{ env.AWS_S3_BUCKET_NAME }}${{env.VERSION_KEY}}
-          AWS_REGION: ${{ env.AWS_REGION }}
-          FILE: ${{ env.INTEMPT_JS_SOURCE }}
+      - name: Upload intempt.min.js and sha256 manifest to staging bucket
+        run: scripts/publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}" false
 
       - name: Create invalidation
         run: aws cloudfront create-invalidation --distribution-id "E1M3V1CTHTDI4U" --paths '/*'

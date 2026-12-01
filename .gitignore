@@ -58,3 +58,6 @@ docs/sdk-hardening/
 # repo's own eslint rejects. The example type-checks without it.
 examples/nextjs/.next/
 examples/nextjs/next-env.d.ts
+
+# scripts/publish-cdn.sh output (CI only)
+dist-manifest
