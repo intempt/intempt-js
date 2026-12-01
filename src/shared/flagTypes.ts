@@ -2,6 +2,6 @@
 export interface ServedFlag {
   value: unknown;
   valueType: 'boolean' | 'string' | 'number' | 'json';
-  variationId: string;
+  variationId: string | number;
   variant: string | null;
 }

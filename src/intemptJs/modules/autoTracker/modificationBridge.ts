@@ -71,17 +71,19 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       identification,
       sessionId: ids.sessionId,
       device: detectDevice().toUpperCase(),
-      timestamp: (deps.now ?? Date.now)(),
     };
+    const variationId = detail.flag ? Number(detail.flag.variationId) : NaN;
+    if (detail.flag && !Number.isFinite(variationId)) {
+      log.warn(
+        `flag ${detail.flag.key} has a non-numeric variationId; not sent`,
+      );
+      return;
+    }
     const body = detail.flag
-      ? {
-          ...common,
-          flagKey: detail.flag.key,
-          variationId: detail.flag.variationId,
-          variant: detail.flag.variant,
-        }
+      ? { ...common, key: detail.flag.key, variationId }
       : {
           ...common,
+          timestamp: (deps.now ?? Date.now)(),
           experienceId: detail.experienceId,
           variantId:
             detail.variantKey === null ? null : (detail.variantId ?? null),
