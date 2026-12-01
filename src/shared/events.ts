@@ -10,6 +10,8 @@ export interface ExposureDetail {
   variantKey: string | null;
   variantId?: string;
   source: 'block' | 'flag';
+  /** Set for a served flag: the tracker posts it to `/flags/expose` instead of the experience route. */
+  flag?: { key: string; variationId: string; variant: string | null };
 }
 
 export interface VariantDetail {

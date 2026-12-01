@@ -62,21 +62,34 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       );
       return;
     }
-    const body = {
-      identification: {
-        sourceId: deps.sourceId,
-        profileId: ids.profileId,
-        ...(ids.userId ? { userId: ids.userId } : {}),
-      },
+    const identification = {
+      sourceId: deps.sourceId,
+      profileId: ids.profileId,
+      ...(ids.userId ? { userId: ids.userId } : {}),
+    };
+    const common = {
+      identification,
       sessionId: ids.sessionId,
       device: detectDevice().toUpperCase(),
-      experienceId: detail.experienceId,
-      variantId: detail.variantKey === null ? null : (detail.variantId ?? null),
-      variantKey: detail.variantKey,
       timestamp: (deps.now ?? Date.now)(),
     };
+    const body = detail.flag
+      ? {
+          ...common,
+          flagKey: detail.flag.key,
+          variationId: detail.flag.variationId,
+          variant: detail.flag.variant,
+        }
+      : {
+          ...common,
+          experienceId: detail.experienceId,
+          variantId:
+            detail.variantKey === null ? null : (detail.variantId ?? null),
+          variantKey: detail.variantKey,
+        };
+    const route = detail.flag ? 'flags/expose' : 'optimization/expose';
     void doFetch(
-      `${deps.api}/${deps.organization}/projects/${deps.project}/optimization/expose`,
+      `${deps.api}/${deps.organization}/projects/${deps.project}/${route}`,
       {
         method: 'POST',
         keepalive: true,

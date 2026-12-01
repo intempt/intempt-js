@@ -90,6 +90,29 @@ describe('startExposureSender', () => {
     expect(body.variantKey).toBeNull();
   });
 
+  it('posts a served flag to flags/expose with the same headers', () => {
+    const f = setup();
+    dispatchExposure({
+      experienceId: 'checkout',
+      variantKey: 'on',
+      source: 'flag',
+      flag: { key: 'checkout', variationId: 'v1', variant: 'on' },
+    });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.test/o/projects/pr/flags/expose');
+    expect((init.headers as Record<string, string>)['X-Intempt-Session']).toBe(
+      'sess',
+    );
+    const body = JSON.parse(init.body as string);
+    expect(body).toMatchObject({
+      flagKey: 'checkout',
+      variationId: 'v1',
+      variant: 'on',
+      sessionId: 's',
+    });
+    expect(body.experienceId).toBeUndefined();
+  });
+
   it('sends nothing before the handshake or after opt-out', () => {
     const noHandshake = setup({ handshake: false });
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
