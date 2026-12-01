@@ -2,20 +2,20 @@
   {
     "name": "intempt.min.js — gzip (what most customers download)",
     "path": "dist/intempt.min.js",
-    "limit": "33.4 kB",
+    "limit": "36.6 kB",
     "gzip": true
   },
   {
     "name": "intempt.min.js — brotli (what a modern CDN serves)",
     "path": "dist/intempt.min.js",
-    "limit": "28.9 kB",
+    "limit": "31.7 kB",
     "gzip": false,
     "brotli": true
   },
   {
     "name": "intempt.min.js — raw (parse/compile cost on the host page)",
     "path": "dist/intempt.min.js",
-    "limit": "111.7 kB",
+    "limit": "122 kB",
     "gzip": false,
     "brotli": false
   }

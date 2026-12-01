@@ -202,7 +202,18 @@ export type ProductParams = {
  * answered. These strings are the wire contract, shared with every Intempt SDK.
  */
 export type FlagReason =
-  'targeted' | 'holdout' | 'not_targeted' | 'off' | 'error';
+  | 'targeted'
+  | 'holdout'
+  | 'not_targeted'
+  | 'not_in_rollout'
+  | 'not_client_side'
+  | 'killed'
+  | 'off'
+  | 'error';
+
+/** Why a read answered the default without a failed request (PLAN §3 S11, = intempt-swift/-android). */
+export type FlagErrorCode =
+  'FLAG_NOT_FOUND' | 'TYPE_MISMATCH' | 'TARGETING_KEY_MISSING';
 
 /**
  * Why a flag call fell back to the default (INT-7454). `key` is null for `allFlags`.
@@ -235,12 +246,20 @@ export type FlagContext = {
   profileId?: string;
 };
 
-/** A value and why it was returned. `variant` is absent when nothing was served. */
+/**
+ * A value and why it was returned, field for field the other client SDKs' FlagDetail. The served
+ * fields are absent when nothing was served.
+ */
 export type FlagDetail<T = unknown> = {
   value: T;
   reason: FlagReason;
+  variationId?: number;
+  valueType?: string;
+  rule?: number;
   variant?: string;
-  /** Present when `reason` is `'error'`. */
+  /** Present when `reason` is `'error'` and no request failed. */
+  errorCode?: FlagErrorCode;
+  /** Present when `reason` is `'error'` because the flags request failed. */
   error?: FlagError;
 };
 

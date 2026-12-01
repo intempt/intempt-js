@@ -1,29 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntemptJs } from '../../src/intemptJs/intemptJs.ts';
+import type { FlagError } from '../../src/intemptJs/types/intemptJs.types.ts';
 
-// INT-7454 (CONTRACT-R2 §S3): flag errors reach the caller through onFlagError and
-// variationDetail, while the default is still returned.
-// INT-7456 (CONTRACT-R2 §S4): allFlags evaluates without recording an exposure; a single-flag
-// read records it unless disableExposure is set.
+/**
+ * A failed `/flags/all` load answers every read with its default and tells the caller why
+ * (INT-7454), with the status mapping intempt-swift/-node use: 401/403 auth, 408 timeout,
+ * 429/5xx server, other 4xx bad_request. Moved off choose-api by D20 and ruling 13.
+ */
 
-const CTX = { profileId: 'p-1' };
+const reply = (status: number, json: () => Promise<unknown>) =>
+  vi.fn(async () => ({
+    ok: status < 400,
+    status,
+    headers: { get: () => null },
+    body: null,
+    json,
+  }));
 
-const chooseCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
-  fetchMock.mock.calls.filter(([url]) =>
-    String(url).includes('/optimization/choose-api'),
-  );
-const chooseBody = (fetchMock: ReturnType<typeof vi.fn>) =>
-  JSON.parse((chooseCalls(fetchMock)[0][1] as { body: string }).body);
-
-function sdk(extra: Record<string, unknown> = {}) {
-  return new IntemptJs({
+const sdk = () =>
+  new IntemptJs({
     organization: 'acme',
     project: 'web',
     sourceId: '42',
     writeKey: 'pfx.sec',
-    ...extra,
   } as never);
-}
 
 beforeEach(() => {
   vi.stubGlobal('btoa', (s: string) =>
@@ -41,161 +41,157 @@ describe('flag errors (INT-7454)', () => {
   it.each([
     [401, 'auth'],
     [403, 'auth'],
+    [408, 'timeout'],
+    [429, 'server'],
+    [500, 'server'],
     [400, 'bad_request'],
     [404, 'bad_request'],
-    [500, 'server'],
-    [503, 'server'],
-  ])(
-    'a %i calls onFlagError with kind %s and returns the default',
+  ] as const)(
+    'a %s load answers the default with kind %s',
     async (status, kind) => {
       vi.stubGlobal(
         'fetch',
-        vi
-          .fn()
-          .mockResolvedValue({ ok: false, status, json: async () => ({}) }),
+        reply(status, async () => ({})),
       );
-      const errors: unknown[] = [];
-      const client = sdk({ onFlagError: (e: unknown) => errors.push(e) });
+      const client = sdk();
+      const errors: FlagError[] = [];
+      client.onFlagError((e) => errors.push(e));
 
-      await expect(client.variation('checkout', CTX, 'dflt')).resolves.toBe(
-        'dflt',
-      );
-      expect(errors).toEqual([{ key: 'checkout', kind, status }]);
+      await expect(client.variationDetail('k', 'd')).resolves.toEqual({
+        value: 'd',
+        reason: 'error',
+        error: { key: 'k', kind, status },
+      });
+      expect(errors).toEqual([{ key: 'k', kind, status }]);
     },
   );
 
   it('classifies a thrown fetch as network and an unparseable body as parse', async () => {
-    const errors: Array<{ kind: string }> = [];
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
-    const client = sdk({
-      onFlagError: (e: { kind: string }) => errors.push(e),
+    const offline = sdk();
+    await expect(offline.variationDetail('k', 1)).resolves.toMatchObject({
+      value: 1,
+      reason: 'error',
+      error: { key: 'k', kind: 'network' },
     });
-    await client.variation('a', CTX, 1);
 
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => {
-          throw new SyntaxError('bad json');
-        },
+      reply(200, async () => {
+        throw new SyntaxError('bad json');
       }),
     );
-    await client.variation('a', CTX, 1);
+    await expect(sdk().variationDetail('k', 1)).resolves.toMatchObject({
+      error: { key: 'k', kind: 'parse' },
+    });
 
-    expect(errors.map((e) => e.kind)).toEqual(['network', 'parse']);
+    vi.stubGlobal(
+      'fetch',
+      reply(200, async () => ({ flags: 'nope' })),
+    );
+    await expect(sdk().variationDetail('k', 1)).resolves.toMatchObject({
+      error: { key: 'k', kind: 'parse' },
+    });
   });
 
-  it('classifies the 2 s cut-off as timeout', async () => {
+  it('classifies the 2 s cut-off as timeout and aborts the request', async () => {
     vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(
-        (_u: unknown, init: { signal: AbortSignal }) =>
-          new Promise((_r, reject) =>
-            init.signal.addEventListener('abort', () =>
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            signals.push(init.signal as AbortSignal);
+            init.signal?.addEventListener('abort', () =>
               reject(new DOMException('aborted', 'AbortError')),
-            ),
-          ),
+            );
+          }),
       ),
     );
-    const errors: Array<{ kind: string }> = [];
-    const client = sdk({
-      onFlagError: (e: { kind: string }) => errors.push(e),
-    });
-    const pending = client.variation('a', CTX, 1);
-    await vi.advanceTimersByTimeAsync(2000);
-    await expect(pending).resolves.toBe(1);
-    expect(errors.map((e) => e.kind)).toEqual(['timeout']);
-  });
+    const client = sdk();
+    const read = client.variationDetail('k', 'd');
 
-  it('a hook that throws is swallowed and the default still returned', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }),
-    );
-    const client = sdk({
-      onFlagError: () => {
-        throw new Error('hook bug');
-      },
-    });
-    await expect(client.variation('a', CTX, 'd')).resolves.toBe('d');
-  });
-
-  it('variationDetail is public and says error, with the error attached', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValue({ ok: false, status: 401, json: async () => ({}) }),
-    );
-    await expect(sdk().variationDetail('a', CTX, false)).resolves.toEqual({
-      value: false,
-      reason: 'error',
-      error: { key: 'a', kind: 'auth', status: 401 },
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(signals.some((s) => s?.aborted)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(read).resolves.toMatchObject({
+      value: 'd',
+      error: { key: 'k', kind: 'timeout' },
     });
   });
 
-  it('a 200 with no choice stays reason off, with no error (INT-7457)', async () => {
+  it('a failed load is asked again on the next read rather than kept for the page', async () => {
+    let status = 500;
+    const fetchMock = vi.fn(async () => ({
+      ok: status < 400,
+      status,
+      headers: { get: () => null },
+      body: null,
+      json: async () => ({ flags: [{ key: 'k', value: 'v', variationId: 1 }] }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = sdk();
+
+    await expect(client.variation('k', 'd')).resolves.toBe('d');
+    status = 200;
+    await expect(client.variation('k', 'd')).resolves.toBe('v');
+  });
+
+  it('a hook that throws is swallowed and the default still answered', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ choices: [] }),
-      }),
+      reply(500, async () => ({})),
     );
-    const errors: unknown[] = [];
-    const client = sdk({ onFlagError: (e: unknown) => errors.push(e) });
-    await expect(client.variationDetail('a', CTX, 0)).resolves.toEqual({
-      value: 0,
-      reason: 'off',
+    const client = sdk();
+    client.onFlagError(() => {
+      throw new Error('hook');
     });
-    expect(errors).toEqual([]);
+
+    await expect(client.variation('k', 'd')).resolves.toBe('d');
   });
 
-  it('allFlags reports an error with a null key', async () => {
+  it('allFlags reports a failed load with a null key and answers {}', async () => {
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValue({ ok: false, status: 500, json: async () => ({}) }),
+      reply(503, async () => ({})),
     );
-    const errors: unknown[] = [];
-    await sdk({ onFlagError: (e: unknown) => errors.push(e) }).allFlags(CTX);
-    expect(errors).toEqual([{ key: null, kind: 'server', status: 500 }]);
-  });
-});
+    const client = sdk();
+    const errors: FlagError[] = [];
+    client.onFlagError((e) => errors.push(e));
 
-describe('evaluation vs exposure (INT-7456)', () => {
-  const ok = () =>
-    vi.fn().mockResolvedValue({
+    await expect(client.allFlags()).resolves.toEqual({});
+    expect(errors).toEqual([{ key: null, kind: 'server', status: 503 }]);
+  });
+
+  it('a context without any identifier answers TARGETING_KEY_MISSING with no request', async () => {
+    const fetchMock = vi.fn(async (_url: string) => ({
       ok: true,
       status: 200,
-      json: async () => ({ choices: [{ name: 'a', body: true }] }),
+      headers: { get: () => null },
+      body: null,
+      json: async () => ({ flags: [] }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = sdk();
+    vi.spyOn(
+      (client as unknown as { _autoTracker: { getProfileId(): string } })
+        ._autoTracker,
+      'getProfileId',
+    ).mockReturnValue('');
+    fetchMock.mockClear();
+
+    await expect(
+      client.variationDetail('k', { profileId: '' }, 'd'),
+    ).resolves.toMatchObject({
+      value: 'd',
+      reason: 'error',
+      errorCode: 'TARGETING_KEY_MISSING',
     });
-
-  it('allFlags evaluates only: it sends exposure false', async () => {
-    const fetchMock = ok();
-    vi.stubGlobal('fetch', fetchMock);
-    await sdk().allFlags(CTX);
-    expect(chooseBody(fetchMock).exposure).toBe(false);
-  });
-
-  it('a single-flag read records the exposure: exposure is absent', async () => {
-    const fetchMock = ok();
-    vi.stubGlobal('fetch', fetchMock);
-    await sdk().variation('a', CTX, false);
-    expect(chooseBody(fetchMock)).not.toHaveProperty('exposure');
-  });
-
-  it('disableExposure on a single-flag read sends exposure false', async () => {
-    const fetchMock = ok();
-    vi.stubGlobal('fetch', fetchMock);
-    await sdk().variation('a', CTX, false, { disableExposure: true });
-    expect(chooseBody(fetchMock).exposure).toBe(false);
+    expect(
+      fetchMock.mock.calls.filter(([url]) =>
+        String(url).includes('/flags/all'),
+      ),
+    ).toHaveLength(0);
   });
 });
