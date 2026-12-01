@@ -170,7 +170,7 @@ export function createStore(options: StoreOptions = {}): Store {
     }) as EventListener);
     win.addEventListener('storage', (e: StorageEvent) => {
       if (e.key === null) {
-        listeners.forEach((_, name) => notify(name, null));
+        listeners.forEach((_set, name) => notify(name, null));
         return;
       }
       if (!e.key.startsWith(prefix)) return;

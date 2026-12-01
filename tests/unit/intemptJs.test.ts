@@ -40,6 +40,7 @@ class MockAutoTracker {
   getProfileId = vi.fn(() => 'profile-1');
   getSessionId = vi.fn(() => 'session-1');
   touchSession = vi.fn();
+  publishIds = vi.fn();
   getPageId = vi.fn(() => 'page-1');
   constructor(
     public config: unknown,

@@ -63,7 +63,10 @@ describe('flag exposure', () => {
     };
   };
 
-  beforeEach(() => resetFlagExposureDedupe());
+  beforeEach(() => {
+    resetFlagExposureDedupe();
+    delete (window as unknown as Record<string, unknown>).__intemptRoles;
+  });
 
   it('exposes a served flag once per key and variationId, for both readers', () => {
     const { s, seen, off } = setup();

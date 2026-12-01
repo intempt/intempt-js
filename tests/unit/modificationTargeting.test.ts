@@ -119,7 +119,7 @@ describe('time window in the org timezone', () => {
   // 2026-03-10 is a Tuesday (2).
   it('is evaluated in the org timezone, not UTC', () => {
     const w = { days: [2], from: '08:00', to: '09:00' };
-    const at = new Date('2026-03-10T13:30:00Z'); // 08:30 in New York (EDT, UTC-4 after Mar 8)
+    const at = new Date('2026-03-10T12:30:00Z'); // 08:30 in New York (EDT, UTC-4 after Mar 8)
     expect(inTimeWindow(w, at, 'America/New_York')).toBe(true);
     expect(inTimeWindow(w, at, 'UTC')).toBe(false);
   });

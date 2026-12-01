@@ -9,7 +9,7 @@ const deps = (fetchImpl: typeof fetch) => ({
   project: 'proj',
   sourceId: 'src1',
   clientToken: 'a.b.c',
-  store: createStore({ win: null }),
+  store: createStore(),
   fetchImpl,
   now: () => 1000,
 });
@@ -87,7 +87,7 @@ describe('handshake', () => {
 
 describe('waitForIds', () => {
   it('resolves when the tracker publishes later, and null on timeout', async () => {
-    const store = createStore({ win: null });
+    const store = createStore();
     const pending = waitForIds(store, 50);
     store.set('ids', ids);
     expect(await pending).toEqual(ids);

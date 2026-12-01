@@ -38,7 +38,7 @@ const a = (id: string, key: string | null, vid: string | null) => ({
 
 describe('attachStream', () => {
   it('applies segments with arms, then merges assignments', () => {
-    const store = createStore({ win: null });
+    const store = createStore();
     const s = fakeStream();
     attachStream(s, store, () => 5);
     s.emit('segments', { segments: [1], arms: [a('e1', 'k', 'v1')], ts: 1 });
@@ -66,7 +66,7 @@ describe('attachStream', () => {
   });
 
   it('ignores malformed events', () => {
-    const store = createStore({ win: null });
+    const store = createStore();
     const s = fakeStream();
     attachStream(s, store);
     s.emit('segments', 'not-an-object');
@@ -82,7 +82,7 @@ describe('startSession', () => {
     assignments: [],
   };
   const base = (fetchImpl: typeof fetch, over = {}) => {
-    const store = createStore({ win: null });
+    const store = createStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     const streams: ReturnType<typeof fakeStream>[] = [];
     const timers: Array<{ cb: () => void; ms: number }> = [];

@@ -9,7 +9,7 @@ import { createStore } from '../../src/shared/store.ts';
 
 describe('publishIds', () => {
   it('writes ids, keeps a known userId, and skips unchanged writes', () => {
-    const store = createStore({ win: null });
+    const store = createStore();
     const set = vi.spyOn(store, 'set');
     publishIds(store, { profileId: 'p', sessionId: 's' });
     publishIds(store, { profileId: 'p', sessionId: 's' }, 'u');
@@ -24,7 +24,7 @@ describe('publishIds', () => {
   });
 
   it('writes nothing without both ids', () => {
-    const store = createStore({ win: null });
+    const store = createStore();
     publishIds(store, { profileId: 'p' });
     expect(store.get('ids')).toBeNull();
   });
@@ -35,7 +35,7 @@ describe('startExposureSender', () => {
   afterEach(() => stop?.());
 
   const setup = (opts: { handshake?: boolean; optedIn?: boolean } = {}) => {
-    const store = createStore({ win: null });
+    const store = createStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     if (opts.handshake !== false) {
       store.set('session', {
@@ -144,7 +144,7 @@ describe('createProductViewTracker', () => {
     },
   ];
   const mk = (path: string) => {
-    const store = createStore({ win: null });
+    const store = createStore();
     const emit = vi.fn();
     let loc = { pathname: path, search: '' };
     const t = createProductViewTracker({
