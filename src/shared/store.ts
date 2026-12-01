@@ -244,3 +244,15 @@ export function createStore(options: StoreOptions = {}): Store {
     },
   };
 }
+
+let sharedStore: Store | null = null;
+
+/** One store per bundle; created on first use so importing this module touches nothing (SSR). */
+export function getSharedStore(): Store {
+  return (sharedStore ??= createStore());
+}
+
+/** Tests only: drop the cached instance. */
+export function resetSharedStore(): void {
+  sharedStore = null;
+}
