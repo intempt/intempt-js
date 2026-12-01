@@ -30,7 +30,10 @@ describe('readTokenClaims', () => {
     ['empty segment', `${b64({})}..sig`],
     ['payload not base64 JSON', 'a.!!!.c'],
     ['payload not an object', `a.${b64('text')}.c`],
-    ['numeric source (would be rounded)', tokenWith({ org: 'a', project: 'p', source: 1841503112918048768 })],
+    [
+      'numeric source (would be rounded)',
+      tokenWith({ org: 'a', project: 'p', source: 1841503112918048768 }),
+    ],
     ['missing claim', tokenWith({ org: 'a', project: 'p' })],
     ['empty claim', tokenWith({ org: '', project: 'p', source: '1' })],
   ])('returns null for %s', (_label, token) => {

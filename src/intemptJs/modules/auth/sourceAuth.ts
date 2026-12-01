@@ -14,7 +14,10 @@ export function authorizationHeader(credentials: {
   return basicAuthorization(username, password);
 }
 
-export function basicAuthorization(username: unknown, password: unknown): string {
+export function basicAuthorization(
+  username: unknown,
+  password: unknown,
+): string {
   return `Basic ${btoa(`${username}:${password}`)}`;
 }
 
@@ -34,7 +37,9 @@ export function readTokenClaims(token: string): TokenClaims | null {
     return null;
   }
   try {
-    const base64 = (segments[1] as string).replace(/-/g, '+').replace(/_/g, '/');
+    const base64 = (segments[1] as string)
+      .replace(/-/g, '+')
+      .replace(/_/g, '/');
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
     const payload: unknown = JSON.parse(atob(padded));
     if (payload === null || typeof payload !== 'object') {
