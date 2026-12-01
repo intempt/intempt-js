@@ -35,6 +35,7 @@ import { resolveIngestBaseUrl } from '../shared/privacy/dataResidency.ts';
 import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
+import { authorizationHeader } from './modules/auth/sourceAuth.ts';
 
 const log = createLogger('Intempt');
 
@@ -656,7 +657,7 @@ export class IntemptJs extends IntemptJsGuard {
     // already has a caller-nominated default to fall back to.
     if (!this.isUserOptIn()) return { choices: [] };
 
-    const { organization, sourceId, project, writeKey } = this._config;
+    const { organization, sourceId, project, writeKey, token } = this._config;
 
     const identification: Record<string, unknown> = { sourceId };
     // The profile id the SDK already holds, unless the caller supplied one. It is the value that
@@ -687,7 +688,6 @@ export class IntemptJs extends IntemptJsGuard {
       // failures resolve rather than throw, and `split`/`btoa` are part of building the
       // request. `btoa` throws `InvalidCharacterError` on a non-Latin1 key, which outside the
       // try would escape past a caller who was promised a default.
-      const [username, password] = String(writeKey ?? '').split('.');
       const url = `${this._api}/${organization}/projects/${project}/optimization/choose-api`;
       // An AbortController and timer rather than `AbortSignal.timeout`, which older Safari lacks
       // (same pattern as autoTracker.transport.ts). The signal also covers `response.json()`,
@@ -699,7 +699,7 @@ export class IntemptJs extends IntemptJsGuard {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Basic ${btoa(`${username}:${password}`)}`,
+          Authorization: authorizationHeader({ token, writeKey }),
         },
         body: JSON.stringify(body),
         signal: abort.signal,
@@ -762,10 +762,9 @@ export class IntemptJs extends IntemptJsGuard {
   async recommendation(params: RecommendationParams) {
     if (!this.isUserOptIn()) return null;
 
-    const { organization, sourceId, project, writeKey } = this._config;
+    const { organization, sourceId, project, writeKey, token } = this._config;
     const { id, quantity, fields, userId } = params;
     const url = `${this._api}/${organization}/projects/${project}/feeds/${id}/data`;
-    const [username, password] = writeKey.split('.');
     const productId = localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
@@ -778,13 +777,12 @@ export class IntemptJs extends IntemptJsGuard {
       productId: productId?.toString(),
     };
 
-    const encodedCredentials = btoa(`${username}:${password}`);
     try {
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Basic ${encodedCredentials}`,
+          Authorization: authorizationHeader({ token, writeKey }),
         },
         body: JSON.stringify({ ...body }),
         keepalive: true,

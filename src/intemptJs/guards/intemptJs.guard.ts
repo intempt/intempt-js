@@ -42,9 +42,13 @@ export class IntemptJsGuard {
     // like an empty one, with the same message — an init-time throw naming the
     // problem beats a runtime 401 that does not.
     const config = (params ?? {}) as Record<string, unknown>;
-    const missing = this._requiredConfigFields.some(
-      (field) => typeof config[field] !== 'string' || config[field] === '',
-    );
+    // A token carries org, project and source itself, so it replaces all four fields.
+    const hasToken = typeof config.token === 'string' && config.token !== '';
+    const missing =
+      !hasToken &&
+      this._requiredConfigFields.some(
+        (field) => typeof config[field] !== 'string' || config[field] === '',
+      );
 
     if (missing) {
       throw new Error(

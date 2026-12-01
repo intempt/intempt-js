@@ -55,6 +55,8 @@ export type IntemptConfig = {
   sourceId: string;
   project: string;
   writeKey: string;
+  /** Per-source client token; replaces `writeKey`, `organization`, `project` and `sourceId`. */
+  token?: string;
   shopify: boolean;
   magento: boolean;
 
@@ -156,6 +158,7 @@ export type IntemptVariables = {
   device: string;
   username: string | null;
   password: string | null;
+  token?: string;
   url: string;
 };
 
@@ -285,4 +288,5 @@ export type RecordParams = {
 export type AuthConfig = {
   username: string;
   password: string;
+  token?: string;
 };
