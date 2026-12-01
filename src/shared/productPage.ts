@@ -20,6 +20,7 @@ function matchPath(
   pattern: string,
   pathname: string,
 ): Record<string, string> | null {
+  if (pattern.startsWith('^')) return matchRegex(pattern, pathname);
   const names: string[] = [];
   const source = pattern
     .split('/')
@@ -37,6 +38,27 @@ function matchPath(
   names.forEach((n, i) => {
     out[n] = decodeURIComponent(m[i + 1]);
   });
+  return out;
+}
+
+/**
+ * Lane 7's patterns (C-7.1, 1fbef2293) are anchored regexes over the path. `path:<name>` reads the
+ * named group `(?<name>...)`; without a group, `path:id` is the last path segment.
+ */
+function matchRegex(
+  pattern: string,
+  pathname: string,
+): Record<string, string> | null {
+  const m = new RegExp(pattern).exec(pathname);
+  if (!m) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(m.groups ?? {})) {
+    if (v !== undefined) out[k] = decodeURIComponent(v);
+  }
+  if (out.id === undefined) {
+    const last = pathname.split('/').filter(Boolean).pop();
+    if (last) out.id = decodeURIComponent(last);
+  }
   return out;
 }
 

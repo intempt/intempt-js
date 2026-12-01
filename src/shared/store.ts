@@ -1,4 +1,5 @@
 import { createLogger } from './logger/logger.ts';
+import type { PagePattern } from './productPage.ts';
 
 const log = createLogger('Store');
 
@@ -26,6 +27,10 @@ export interface StoreKeys {
   answers: Record<string, { variantKey: string | null; at: number }>;
   arms: Record<string, string>;
   display: Record<string, { once?: boolean; visit?: string }>;
+  /** Written by modification after the handshake (C-5.2); the tracker sends it on expose. */
+  session: { token: string; expiresAt: string; clientToken: string };
+  /** Written by modification from the domain payload (C-5.1); the tracker reads it for `Product viewed`. */
+  pagePatterns: PagePattern[];
 }
 
 export type StoreKey = keyof StoreKeys;

@@ -1,3 +1,5 @@
+import type { PagePattern } from '../shared/productPage.ts';
+
 /** contracts.md C-5.1 domain payload, as the SDK reads it. */
 export interface TimeWindow {
   /** 0 = Sunday .. 6 = Saturday, in the org timezone. Day of the window's START. */
@@ -38,4 +40,10 @@ export interface DomainPayload {
   orgTimezone: string;
   generatedAt: string;
   experiences: PayloadExperience[];
+  /**
+   * ASSUMPTION (gap for Lanes 5/7): no delivery of Lane 7's `pagePatterns` to the SDK exists
+   * (they sit in the internal RSocket `sources.getSecurity` record); read from the payload when
+   * Lane 5 adds them to C-5.1.
+   */
+  pagePatterns?: PagePattern[];
 }

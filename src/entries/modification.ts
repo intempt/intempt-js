@@ -5,10 +5,13 @@ import { SDK_VERSION } from '../shared/version.ts';
 import { readTokenClaims } from '../intemptJs/modules/auth/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
 import { defineVariantElement } from '../modification/variantElement.ts';
+import { startSession, type SessionHandle } from '../modification/stream.ts';
+import { EnvConfig } from '../shared/envConfig.ts';
 
 const log = createLogger('Modification');
 
 let loaded: DomainPayload | null = null;
+let session: SessionHandle | null = null;
 
 /** The payload the link tag delivered; the handshake step (C-5.2, open) reads it from here. */
 export function getLoadedPayload(): DomainPayload | null {
@@ -32,7 +35,8 @@ function isPayload(value: unknown): value is DomainPayload {
  */
 export async function init({ token }: { token: string }): Promise<void> {
   try {
-    if (!readTokenClaims(token)) {
+    const claims = readTokenClaims(token);
+    if (!claims) {
       log.warn(
         'init needs the per-source client token; modification not started',
       );
@@ -58,7 +62,17 @@ export async function init({ token }: { token: string }): Promise<void> {
       return;
     }
     loaded = body;
+    if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
     defineVariantElement();
+    session?.stop();
+    session = startSession({
+      api: EnvConfig.getApi(),
+      organization: claims.organization,
+      project: claims.project,
+      sourceId: claims.sourceId,
+      clientToken: token,
+      store,
+    });
   } catch (error) {
     log.error('modification failed to start', error);
   }

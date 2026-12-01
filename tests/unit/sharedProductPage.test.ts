@@ -84,3 +84,32 @@ describe('extractProductId', () => {
     ).toBe('5');
   });
 });
+
+describe('extractProductId with an anchored regex pattern (Lane 7, C-7.1)', () => {
+  it('reads path:id as the last segment when the regex has no group', () => {
+    expect(
+      extractProductId(
+        [p('^/products/[^/]+$', 'path:id')],
+        at('/products/sku-9'),
+      ),
+    ).toBe('sku-9');
+  });
+
+  it('reads a named group, and a query param', () => {
+    expect(
+      extractProductId(
+        [p('^/shop/(?<sku>[^/]+)/item$', 'path:sku')],
+        at('/shop/red/item'),
+      ),
+    ).toBe('red');
+    expect(
+      extractProductId([p('^/product$', 'query:x')], at('/product', '?x=42')),
+    ).toBe('42');
+  });
+
+  it('does not match a longer path', () => {
+    expect(
+      extractProductId([p('^/products/[^/]+$')], at('/products/a/reviews')),
+    ).toBeNull();
+  });
+});
