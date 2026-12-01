@@ -1,4 +1,5 @@
 import { createLogger } from './logger/logger.ts';
+import type { ServedFlag } from './flagTypes.ts';
 import type { PagePattern } from './productPage.ts';
 
 const log = createLogger('Store');
@@ -31,6 +32,8 @@ export interface StoreKeys {
   session: { token: string; expiresAt: string; clientToken: string };
   /** Written by modification from the domain payload (C-5.1); the tracker reads it for `Product viewed`. */
   pagePatterns: PagePattern[];
+  /** Written by modification from the handshake and the SSE `flags` event (C-5.2, C-5.3): the full set served to this visitor. */
+  flags: Record<string, ServedFlag>;
 }
 
 export type StoreKey = keyof StoreKeys;

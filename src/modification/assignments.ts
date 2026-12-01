@@ -1,3 +1,4 @@
+import type { ServedFlag } from '../shared/flagTypes.ts';
 import type { Store } from '../shared/store.ts';
 
 /** contracts.md C-5.2 / C-5.3. The SDK stores what the server decided; it never buckets. */
@@ -25,6 +26,7 @@ export interface HandshakeResponse {
   segments: number[];
   assignments: Assignment[];
   frequency?: FrequencySeed[];
+  flags?: Record<string, ServedFlag>;
 }
 
 function writeAssignments(
@@ -55,6 +57,7 @@ export function applyHandshake(
 ): void {
   store.set('segments', { ids: res.segments, at: now });
   writeAssignments(store, res.assignments, { answers: {}, arms: {} }, now);
+  store.set('flags', res.flags ?? {});
   for (const f of res.frequency ?? []) seedDisplay(store, f);
 }
 
