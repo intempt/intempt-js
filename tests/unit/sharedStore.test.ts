@@ -8,8 +8,14 @@ import {
   type Mock,
 } from 'vitest';
 import {
+  configureLogger,
+  resetLogger,
+  type DiagnosticRecord,
+} from '../../src/shared/logger/logger.ts';
+import {
   CONTRACT_VERSION,
   ROLE_REGISTRY_KEY,
+  STORE_BUS_EVENT,
   createStore,
 } from '../../src/shared/store.ts';
 
@@ -25,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetLogger();
   delete (window as unknown as Record<string, unknown>)[ROLE_REGISTRY_KEY];
 });
 
@@ -261,5 +268,190 @@ describe('server side rendering', () => {
     expect(store.hasRole('tracker')).toBe(false);
     expect(() => store.subscribe('ids', () => {})()).not.toThrow();
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+function memStorage(
+  initial: Record<string, string> = {},
+  failOn: Array<'set' | 'remove'> = [],
+): Storage {
+  const m = new Map(Object.entries(initial));
+  return {
+    get length() {
+      return m.size;
+    },
+    key: (i: number) => Array.from(m.keys())[i] ?? null,
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (failOn.includes('set') && !k.endsWith(':contract')) {
+        throw new Error('quota');
+      }
+      m.set(k, v);
+    },
+    removeItem: (k: string) => {
+      if (failOn.includes('remove')) throw new Error('blocked');
+      m.delete(k);
+    },
+    clear: () => m.clear(),
+  };
+}
+
+describe('store contract constants', () => {
+  it('keeps the cross-bundle names', () => {
+    expect(ROLE_REGISTRY_KEY).toBe('__intemptRoles');
+    expect(STORE_BUS_EVENT).toBe('intempt:store');
+  });
+});
+
+describe('store with a newer storage contract present', () => {
+  const newer = (key = 'intempt:v2:contract') =>
+    memStorage({ [key]: '{"v":2}', [K('ids')]: '{"profileId":"p"}' });
+
+  it('stands down, says why, reads null and writes nothing', () => {
+    const storage = newer();
+    const store = make({ storage });
+    expect(store.active).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      `a newer storage contract is present (> v${CONTRACT_VERSION}); this build stands down`,
+    );
+    expect(store.get('ids')).toBeNull();
+    store.set('answers', {});
+    store.remove('ids');
+    expect(storage.getItem(K('answers'))).toBeNull();
+    expect(storage.getItem(K('ids'))).not.toBeNull();
+  });
+
+  it('recognises a multi-digit major', () => {
+    expect(make({ storage: newer('intempt:v12:contract') }).active).toBe(false);
+  });
+
+  it.each([
+    'xintempt:v2:contract',
+    'intempt:v2:contractx',
+    'intempt:vx:contract',
+    'intempt:v1:contract',
+  ])('does not mistake %s for a newer contract', (key) => {
+    expect(make({ storage: memStorage({ [key]: '1' }) }).active).toBe(true);
+  });
+
+  it('does not forward bus events to subscribers of a stood-down store', () => {
+    const idle = make({ storage: newer() });
+    const cb = vi.fn();
+    idle.subscribe('ids', cb);
+    make().set('ids', { profileId: 'p', sessionId: 's' });
+    expect(cb).not.toHaveBeenCalled();
+  });
+});
+
+describe('store with blocked or failing storage', () => {
+  const blockedWindow = () =>
+    ({
+      get localStorage(): Storage {
+        throw new Error('blocked');
+      },
+      addEventListener: () => {},
+      dispatchEvent: () => true,
+    }) as unknown as Window;
+
+  it('stays active when localStorage is unreachable', () => {
+    const store = make({ win: blockedWindow() });
+    expect(store.active).toBe(true);
+    expect(store.get('ids')).toBeNull();
+    expect(() => store.set('ids', {})).not.toThrow();
+    expect(store.claimRole('tracker', '1.0.0')).toBe(true);
+    expect(() => store.releaseRole('tracker')).not.toThrow();
+  });
+
+  it('stays active when listing keys throws', () => {
+    const storage = memStorage();
+    Object.defineProperty(storage, 'length', { get: () => 1 });
+    storage.key = () => {
+      throw new Error('boom');
+    };
+    expect(make({ storage }).active).toBe(true);
+  });
+
+  it('does not announce a write or a removal the storage refused', () => {
+    const store = make({ storage: memStorage({}, ['set', 'remove']) });
+    const cb = vi.fn();
+    store.subscribe('ids', cb);
+    expect(() => store.set('ids', { profileId: 'p' })).not.toThrow();
+    expect(() => store.remove('ids')).not.toThrow();
+    expect(cb).not.toHaveBeenCalled();
+  });
+
+  it('an inert store owns no role and does not throw asking', () => {
+    const inert = make({ win: null });
+    expect(inert.ownsRole('tracker')).toBe(false);
+    expect(inert.hasRole('tracker')).toBe(false);
+  });
+});
+
+describe('store subscribers and roles', () => {
+  it('notifies every subscriber of a key', () => {
+    const store = make();
+    const a = vi.fn();
+    const b = vi.fn();
+    store.subscribe('ids', a);
+    store.subscribe('ids', b);
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).toHaveBeenCalledTimes(1);
+  });
+
+  it('a throwing subscriber is reported and does not stop the others', () => {
+    const store = make();
+    const boom = new Error('bad subscriber');
+    const after = vi.fn();
+    store.subscribe('ids', () => {
+      throw boom;
+    });
+    store.subscribe('ids', after);
+    expect(() =>
+      store.set('ids', { profileId: 'p', sessionId: 's' }),
+    ).not.toThrow();
+    expect(warn).toHaveBeenCalledWith('subscriber threw', boom);
+    expect(after).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports through the Store logger scope by default', () => {
+    const records: DiagnosticRecord[] = [];
+    configureLogger({ sink: (r) => records.push(r) });
+    const store = createStore();
+    store.subscribe('ids', () => {
+      throw new Error('x');
+    });
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      scope: 'Store',
+      message: 'subscriber threw',
+    });
+  });
+
+  it('names the role when a second instance claims it', () => {
+    expect(make().claimRole('tracker', '1.0.0')).toBe(true);
+    expect(make().claimRole('tracker', '1.0.0')).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      'role "tracker" is already owned on this page; standing down',
+    );
+  });
+
+  it('records the claim in storage and removes it on release', () => {
+    const storage = memStorage();
+    const store = make({ storage });
+    store.claimRole('tracker', '1.0.0');
+    const saved = JSON.parse(storage.getItem(K('role:tracker'))!);
+    expect(saved.version).toBe('1.0.0');
+    expect(saved.instance).toMatch(/^[0-9a-z]+-[0-9a-z]{1,8}$/);
+    store.releaseRole('tracker');
+    expect(storage.getItem(K('role:tracker'))).toBeNull();
+  });
+
+  it('release survives a storage that refuses removal', () => {
+    const store = make({ storage: memStorage({}, ['remove']) });
+    store.claimRole('tracker', '1.0.0');
+    expect(() => store.releaseRole('tracker')).not.toThrow();
+    expect(store.hasRole('tracker')).toBe(false);
   });
 });
