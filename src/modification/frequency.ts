@@ -1,4 +1,4 @@
-import type { Store } from '../shared/store.ts';
+import type { Store } from './shared/store.ts';
 import type { PayloadExperience } from './payload.types.ts';
 
 type Mode = PayloadExperience['display'];

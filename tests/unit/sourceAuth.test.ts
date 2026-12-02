@@ -1,76 +1,75 @@
 import { describe, expect, it } from 'vitest';
 import {
   authorizationHeader,
+  basicAuthorization,
   readTokenClaims,
-} from '../../src/intemptJs/modules/auth/sourceAuth.ts';
-import { IntemptJsGuard } from '../../src/intemptJs/guards/intemptJs.guard.ts';
+} from '../../src/modification/sourceAuth.ts';
 
-const b64 = (value: unknown): string =>
-  btoa(JSON.stringify(value))
+const b64 = (v: unknown) =>
+  btoa(JSON.stringify(v))
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '');
-const tokenWith = (claims: unknown): string =>
-  `${b64({ alg: 'ES256' })}.${b64(claims)}.sig`;
-const SOURCE = '1841503112918048768';
-const TOKEN = tokenWith({ org: 'acme', project: 'shop', source: SOURCE });
+const tok = (payload: unknown) => `${b64({ alg: 'x' })}.${b64(payload)}.sig`;
+
+describe('authorizationHeader', () => {
+  it('prefers the client token over the write key', () => {
+    expect(authorizationHeader({ token: 'a.b.c', writeKey: 'u.p' })).toBe(
+      'Source a.b.c',
+    );
+  });
+
+  it('falls back to Basic from the prefix.secret write key', () => {
+    expect(authorizationHeader({ writeKey: 'user.secret' })).toBe(
+      `Basic ${btoa('user:secret')}`,
+    );
+    expect(authorizationHeader({ token: null, writeKey: 'user.secret' })).toBe(
+      `Basic ${btoa('user:secret')}`,
+    );
+  });
+
+  it('builds Basic from a missing key as empty text', () => {
+    expect(authorizationHeader({})).toBe(`Basic ${btoa(':undefined')}`);
+    expect(basicAuthorization('a', 'b')).toBe(`Basic ${btoa('a:b')}`);
+  });
+});
 
 describe('readTokenClaims', () => {
-  it('reads org, project and source from the payload', () => {
-    expect(readTokenClaims(TOKEN)).toEqual({
+  const ok = { org: 'acme', project: 'shop', source: '184' };
+
+  it('reads org, project and source', () => {
+    expect(readTokenClaims(tok(ok))).toEqual({
       organization: 'acme',
       project: 'shop',
-      sourceId: SOURCE,
+      sourceId: '184',
     });
   });
 
-  it.each([
-    ['one segment', 'abc'],
-    ['two segments', 'a.b'],
-    ['empty segment', `${b64({})}..sig`],
-    ['payload not base64 JSON', 'a.!!!.c'],
-    ['payload not an object', `a.${b64('text')}.c`],
-    [
-      'numeric source (would be rounded)',
-      tokenWith({ org: 'a', project: 'p', source: 1841503112918048768 }),
-    ],
-    ['missing claim', tokenWith({ org: 'a', project: 'p' })],
-    ['empty claim', tokenWith({ org: '', project: 'p', source: '1' })],
-  ])('returns null for %s', (_label, token) => {
-    expect(readTokenClaims(token)).toBeNull();
-  });
-});
-
-describe('authorizationHeader', () => {
-  it('sends the token as Source and ignores the write key', () => {
-    expect(authorizationHeader({ token: TOKEN, writeKey: 'p.s' })).toBe(
-      `Source ${TOKEN}`,
-    );
+  it('reads base64url with - and _ and unpadded segments', () => {
+    const payload = { org: '>>>???', project: '~~~', source: 's' };
+    expect(readTokenClaims(tok(payload))?.organization).toBe('>>>???');
   });
 
-  it('keeps Basic for a legacy write key', () => {
-    expect(authorizationHeader({ writeKey: 'pfx.sec' })).toBe(
-      `Basic ${btoa('pfx:sec')}`,
-    );
+  it('rejects the wrong segment count or an empty segment', () => {
+    expect(readTokenClaims('a.b')).toBeNull();
+    expect(readTokenClaims('a.b.c.d')).toBeNull();
+    expect(readTokenClaims(`${b64({})}..sig`)).toBeNull();
+    expect(readTokenClaims(`.${b64(ok)}.sig`)).toBeNull();
+    expect(readTokenClaims(`${b64({})}.${b64(ok)}.`)).toBeNull();
   });
 
-  it('keeps Basic when the token is empty', () => {
-    expect(authorizationHeader({ token: '', writeKey: 'pfx.sec' })).toBe(
-      `Basic ${btoa('pfx:sec')}`,
-    );
-  });
-});
-
-describe('IntemptJsGuard.isValidConfig with a token', () => {
-  const guard = new IntemptJsGuard();
-
-  it('accepts a token with no write key, org, project or source', () => {
-    expect(guard.isValidConfig({ token: TOKEN })).toBe(true);
+  it('rejects a payload that is not an object or not valid', () => {
+    expect(readTokenClaims(tok(null))).toBeNull();
+    expect(readTokenClaims(tok('str'))).toBeNull();
+    expect(readTokenClaims('a.@@@.c')).toBeNull();
   });
 
-  it('still requires the four fields without a token', () => {
-    expect(() => guard.isValidConfig({ organization: 'a' })).toThrow(
-      /must be provided/,
-    );
+  it('rejects a missing, empty or non-string claim (a number would round)', () => {
+    for (const k of ['org', 'project', 'source']) {
+      expect(readTokenClaims(tok({ ...ok, [k]: '' }))).toBeNull();
+      expect(readTokenClaims(tok({ ...ok, [k]: 5 }))).toBeNull();
+      const { [k]: _, ...rest } = ok as Record<string, string>;
+      expect(readTokenClaims(tok(rest))).toBeNull();
+    }
   });
 });

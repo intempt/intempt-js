@@ -3,7 +3,10 @@ import {
   markDisplayed,
   shouldDisplay,
 } from '../../src/modification/frequency.ts';
-import { createStore, type Store } from '../../src/shared/store.ts';
+import {
+  createStore,
+  type Store,
+} from '../../src/modification/shared/store.ts';
 
 let store: Store;
 const session = (id: string) =>

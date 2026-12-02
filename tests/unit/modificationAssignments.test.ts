@@ -7,7 +7,10 @@ import {
   type Assignment,
   type HandshakeResponse,
 } from '../../src/modification/assignments.ts';
-import { createStore, type Store } from '../../src/shared/store.ts';
+import {
+  createStore,
+  type Store,
+} from '../../src/modification/shared/store.ts';
 
 const a = (
   id: string,
@@ -120,27 +123,5 @@ describe('applySegments and getAssignment', () => {
 
   it('returns null for an experience with no assignment', () => {
     expect(getAssignment(store, 'nope')).toBeNull();
-  });
-});
-
-describe('applyHandshake flags', () => {
-  it('stores the served flags and replaces an earlier set', () => {
-    const s = createStore({ storage: window.localStorage });
-    const f = {
-      value: true,
-      valueType: 'boolean' as const,
-      variationId: 'v1',
-      variant: null,
-    };
-    applyHandshake(s, res({ flags: { checkout: f } }), 1);
-    expect(s.get('flags')).toEqual({ checkout: f });
-    applyHandshake(s, res({ flags: {} }), 2);
-    expect(s.get('flags')).toEqual({});
-  });
-
-  it('treats a response without flags (bot, older server) as {}', () => {
-    const s = createStore({ storage: window.localStorage });
-    applyHandshake(s, res(), 1);
-    expect(s.get('flags')).toEqual({});
   });
 });

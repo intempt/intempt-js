@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { detectDevice } from '../../src/shared/shared.utils.ts';
+import { modificationDevice } from '../../src/modification/device.ts';
 import {
   isPreviewing,
   previewDevice,
   readPreview,
-} from '../../src/shared/preview.ts';
+} from '../../src/modification/shared/preview.ts';
 
 afterEach(() => {
   delete window.__intemptPreview;
@@ -88,10 +88,10 @@ describe('isPreviewing and device override', () => {
     expect(isPreviewing('e2')).toBe(false);
   });
 
-  it('detectDevice honours the preview device over the user agent', () => {
-    expect(detectDevice()).toBe('desktop');
+  it('modificationDevice honours the preview device over the user agent', () => {
+    expect(modificationDevice()).toBe('desktop');
     window.__intemptPreview = { device: 'mobile' };
     expect(previewDevice()).toBe('mobile');
-    expect(detectDevice()).toBe('mobile');
+    expect(modificationDevice()).toBe('mobile');
   });
 });

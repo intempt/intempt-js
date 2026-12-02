@@ -2,37 +2,13 @@ import {
   EXPOSURE_EVENT,
   listen,
   type ExposureDetail,
-} from '../../../shared/events.ts';
-import { createLogger } from '../../../shared/logger/logger.ts';
-import { extractProductId } from '../../../shared/productPage.ts';
-import { detectDevice } from '../../../shared/shared.utils.ts';
-import type { Store } from '../../../shared/store.ts';
+} from './shared/events.ts';
+import { createLogger } from '../shared/logger/logger.ts';
+import { extractProductId } from './shared/productPage.ts';
+import { modificationDevice } from './device.ts';
+import type { Store } from './shared/store.ts';
 
 const log = createLogger('ModificationBridge');
-
-/** The tracker owns the visitor ids; modification reads them from the shared store (C-6.1). */
-export function publishIds(
-  store: Store,
-  ids: { profileId?: string; sessionId?: string },
-  userId?: string,
-): void {
-  if (!ids.profileId || !ids.sessionId) return;
-  const prev = store.get('ids');
-  const nextUser = userId ?? prev?.userId;
-  if (
-    prev &&
-    prev.profileId === ids.profileId &&
-    prev.sessionId === ids.sessionId &&
-    prev.userId === nextUser
-  ) {
-    return;
-  }
-  store.set('ids', {
-    profileId: ids.profileId,
-    sessionId: ids.sessionId,
-    ...(nextUser ? { userId: nextUser } : {}),
-  });
-}
 
 export interface ExposureSenderDeps {
   store: Store;
@@ -70,28 +46,17 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
     const common = {
       identification,
       sessionId: ids.sessionId,
-      device: detectDevice().toUpperCase(),
+      device: modificationDevice().toUpperCase(),
     };
-    const variationId = detail.flag ? Number(detail.flag.variationId) : NaN;
-    if (detail.flag && !Number.isFinite(variationId)) {
-      log.warn(
-        `flag ${detail.flag.key} has a non-numeric variationId; not sent`,
-      );
-      return;
-    }
-    const body = detail.flag
-      ? { ...common, key: detail.flag.key, variationId }
-      : {
-          ...common,
-          timestamp: (deps.now ?? Date.now)(),
-          experienceId: detail.experienceId,
-          variantId:
-            detail.variantKey === null ? null : (detail.variantId ?? null),
-          variantKey: detail.variantKey,
-        };
-    const route = detail.flag ? 'flags/expose' : 'optimization/expose';
+    const body = {
+      ...common,
+      timestamp: (deps.now ?? Date.now)(),
+      experienceId: detail.experienceId,
+      variantId: detail.variantKey === null ? null : (detail.variantId ?? null),
+      variantKey: detail.variantKey,
+    };
     void doFetch(
-      `${deps.api}/${deps.organization}/projects/${deps.project}/${route}`,
+      `${deps.api}/${deps.organization}/projects/${deps.project}/optimization/expose`,
       {
         method: 'POST',
         keepalive: true,

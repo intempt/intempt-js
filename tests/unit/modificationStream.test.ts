@@ -9,7 +9,7 @@ import {
   resetLogger,
   type DiagnosticRecord,
 } from '../../src/shared/logger/logger.ts';
-import { createStore } from '../../src/shared/store.ts';
+import { createStore } from '../../src/modification/shared/store.ts';
 
 afterEach(() => {
   resetLogger();
@@ -64,23 +64,6 @@ describe('attachStream', () => {
     expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1', 'e2']);
   });
 
-  it('replaces the flag set on a flags event', () => {
-    const s = fakeStream();
-    const store = createStore({ storage: window.localStorage });
-    attachStream(s, store);
-    const f = (value: boolean) => ({
-      value,
-      valueType: 'boolean',
-      variationId: 'v',
-      variant: null,
-    });
-    s.emit('flags', { flags: { a: f(true), b: f(false) } });
-    s.emit('flags', { flags: { b: f(true) } });
-    expect(Object.keys(store.get('flags') ?? {})).toEqual(['b']);
-    s.emit('flags', { flags: {} });
-    expect(store.get('flags')).toEqual({});
-  });
-
   it('ignores malformed events', () => {
     const store = createStore();
     const s = fakeStream();
@@ -95,11 +78,10 @@ describe('attachStream on bad input', () => {
     const store = createStore({ storage: window.localStorage });
     const s = fakeStream();
     attachStream(s, store);
-    for (const type of ['segments', 'flags', 'assignments']) {
+    for (const type of ['segments', 'assignments']) {
       expect(() => s.emitRaw(type, '{nope')).not.toThrow();
     }
     expect(store.get('segments')).toBeNull();
-    expect(store.get('flags')).toBeNull();
     expect(store.get('answers')).toBeNull();
   });
 

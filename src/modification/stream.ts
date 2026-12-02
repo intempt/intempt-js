@@ -1,11 +1,10 @@
 import { createLogger } from '../shared/logger/logger.ts';
-import type { Store } from '../shared/store.ts';
+import type { Store } from './shared/store.ts';
 import {
   applySegments,
   mergeAssignments,
   type Assignment,
 } from './assignments.ts';
-import { applyFlags } from './flags.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
 
 const log = createLogger('Stream');
@@ -42,10 +41,6 @@ export function attachStream(
     if (!d) return;
     if (Array.isArray(d.segments)) applySegments(store, d.segments, now());
     if (Array.isArray(d.arms)) mergeAssignments(store, d.arms, now());
-  });
-  stream.addEventListener('flags', (e) => {
-    const d = parse<{ flags?: unknown }>(e);
-    if (d) applyFlags(store, d.flags);
   });
   stream.addEventListener('assignments', (e) => {
     const d = parse<{ assignments?: Assignment[] }>(e);

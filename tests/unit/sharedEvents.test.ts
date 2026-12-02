@@ -7,7 +7,7 @@ import {
   listen,
   type ExposureDetail,
   type VariantDetail,
-} from '../../src/shared/events.ts';
+} from '../../src/modification/shared/events.ts';
 
 describe('C-6.2 events', () => {
   it('dispatchExposure carries contract 1 and the given fields', () => {
@@ -32,7 +32,7 @@ describe('C-6.2 events', () => {
   it('a control exposure has a null variantKey and no variantId', () => {
     const cb = vi.fn();
     const off = listen<ExposureDetail>(EXPOSURE_EVENT, cb);
-    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'flag' });
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
     off();
     expect(cb.mock.calls[0][0].variantKey).toBeNull();
     expect('variantId' in cb.mock.calls[0][0]).toBe(false);

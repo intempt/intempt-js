@@ -1,48 +1,107 @@
+import { claimTrackerRole } from '../modification/shared/trackerRole.ts';
+import { findExperienceLink } from '../modification/shared/experienceLink.ts';
+import { startIdsSync } from '../modification/shared/coreIds.ts';
+import { getSharedStore } from '../modification/shared/store.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
-import { findExperienceLink } from '../shared/experienceLink.ts';
-import { findSdkScript, readEmbedToken } from '../shared/findSdkScript.ts';
-import { getSdkScriptNonce } from '../shared/cspNonce.ts';
 import { createLogger } from '../shared/logger/logger.ts';
 
 const log = createLogger('Launcher');
 
-const MODIFICATION_BUNDLE = 'modification.min.js';
-
-type ModificationGlobal = { init(args: { token: string }): Promise<void> };
-
 /**
- * An IIFE bundle cannot code-split and a dynamic `import()` needs a module script, so the
- * modification bundle is a sibling file of the launcher's own CDN directory, loaded with an
- * injected `<script src>` (same origin as the launcher, so one CSP allowance).
+ * contracts.md C-7.4: what the per-source file at `cdn.intempt.com/<token>` hands the launcher.
+ * `extra` carries the legacy core switches that live in the embed query (shopify, magento, privacy).
  */
-function modificationUrl(): string {
-  return new URL(MODIFICATION_BUNDLE, EnvConfig.getCdnLink()).href;
+export interface SourceConfig {
+  v: 1;
+  organization: string;
+  project: string;
+  sourceId: string;
+  writeKey: string;
+  token: string;
+  extra?: Record<string, string>;
+}
+
+type ModificationGlobal = {
+  init(args: { token: string; shopify?: boolean }): Promise<void>;
+};
+
+export interface LauncherDeps {
+  cdnLink: string;
+  hasExperienceLink: () => boolean;
+  claimTracker: () => boolean;
+  syncIds: () => void;
+  inject: (src: string, onLoad?: () => void) => void;
+  modification: () => ModificationGlobal | undefined;
+}
+
+export function isSourceConfig(value: unknown): value is SourceConfig {
+  const c = value as Partial<SourceConfig> | null;
+  return (
+    !!c &&
+    typeof c === 'object' &&
+    c.v === 1 &&
+    [c.organization, c.project, c.sourceId, c.writeKey, c.token].every(
+      (f) => typeof f === 'string' && f !== '',
+    )
+  );
 }
 
 /**
- * contracts.md C-6.3: modification starts only when the Studio-inserted experience link tag is in
- * `document.head`. No opt-in. It also needs the token embed: a legacy `?key=` embed has no client
- * token to pass to `init`, so those pages stay tracker-only.
+ * Core reads org/project/source/key from its own script src query (the legacy embed form), so the
+ * launcher rebuilds that URL; core itself stays unchanged. `source` is the param name, not `sourceId`.
  */
-export function startModificationIfLinked(): void {
-  if (!findExperienceLink()) return;
-  const script = findSdkScript();
-  const token = script ? readEmbedToken(script.src) : null;
-  if (!token) {
-    log.debug('experience link present but the embed carries no client token');
+export function coreUrl(cfg: SourceConfig, cdnLink: string): string {
+  const url = new URL(cdnLink);
+  url.searchParams.set('organization', cfg.organization);
+  url.searchParams.set('project', cfg.project);
+  url.searchParams.set('source', cfg.sourceId);
+  url.searchParams.set('key', cfg.writeKey);
+  for (const [k, v] of Object.entries(cfg.extra ?? {})) {
+    url.searchParams.set(k, v);
+  }
+  return url.href;
+}
+
+/**
+ * Claims the tracker role and starts the ids sync BEFORE core so modification sees the first page
+ * event, then loads core. contracts.md C-6.3: modification loads only when the Studio-inserted
+ * experience link tag is in `document.head`. A second launcher on the page stands down.
+ */
+export function runLauncher(cfg: SourceConfig, deps: LauncherDeps): void {
+  if (!deps.claimTracker()) {
+    log.debug('another tracker owns this page; launcher stands down');
     return;
   }
-  const el = document.createElement('script');
-  el.src = modificationUrl();
-  el.async = true;
-  const nonce = getSdkScriptNonce();
-  if (nonce) el.nonce = nonce;
-  el.onload = () => {
-    const mod = (
-      window as Window & { IntemptModification?: ModificationGlobal }
-    ).IntemptModification;
-    void mod?.init({ token });
+  deps.syncIds();
+  deps.inject(coreUrl(cfg, deps.cdnLink));
+  if (!deps.hasExperienceLink()) return;
+  // An IIFE cannot code-split: modification is a sibling file of the launcher's CDN directory.
+  const modUrl = new URL('modification.min.js', deps.cdnLink).href;
+  deps.inject(modUrl, () => {
+    void deps.modification()?.init({
+      token: cfg.token,
+      shopify: Boolean(cfg.extra?.shopify),
+    });
+  });
+}
+
+export function browserDeps(nonce: string | undefined): LauncherDeps {
+  return {
+    cdnLink: EnvConfig.getCdnLink(),
+    hasExperienceLink: () => findExperienceLink() !== null,
+    claimTracker: claimTrackerRole,
+    syncIds: () => void startIdsSync(getSharedStore()),
+    inject: (src, onLoad) => {
+      const el = document.createElement('script');
+      el.src = src;
+      el.async = true;
+      if (nonce) el.nonce = nonce;
+      if (onLoad) el.onload = onLoad;
+      el.onerror = () => log.warn(`script failed to load: ${src}`);
+      document.head.appendChild(el);
+    },
+    modification: () =>
+      (window as Window & { IntemptModification?: ModificationGlobal })
+        .IntemptModification,
   };
-  el.onerror = () => log.warn('modification bundle failed to load');
-  document.head.appendChild(el);
 }

@@ -24,7 +24,7 @@ import {
   listen,
   type ExposureDetail,
   type VariantDetail,
-} from '../../src/shared/events.ts';
+} from '../../src/modification/shared/events.ts';
 import {
   configureLogger,
   resetLogger,
@@ -35,7 +35,7 @@ import {
   getSharedStore,
   resetSharedStore,
   type Store,
-} from '../../src/shared/store.ts';
+} from '../../src/modification/shared/store.ts';
 
 let store: Store;
 let exposures: ExposureDetail[];
