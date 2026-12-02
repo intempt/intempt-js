@@ -8,7 +8,7 @@ import {
   type AutocaptureSetting,
   parseAutocaptureParam,
 } from '../shared/autocaptureFamilies.ts';
-import { readTokenClaims } from '../modification/sourceAuth.ts';
+import { readTokenClaims } from '../modification/shared/sourceAuth.ts';
 import { findSdkScript } from '../shared/findSdkScript.ts';
 export { readBooleanParam };
 

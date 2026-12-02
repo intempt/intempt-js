@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   authorizationHeader,
   readTokenClaims,
-} from '../../src/modification/sourceAuth.ts';
+} from '../../src/modification/shared/sourceAuth.ts';
 import { IntemptJsGuard } from '../../src/intemptJs/guards/intemptJs.guard.ts';
 
 const b64 = (value: unknown): string =>

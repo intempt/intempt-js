@@ -14,7 +14,7 @@ import { detectDevice } from '../../../shared/shared.utils.ts';
 import { EnvConfig } from '../../../shared/envConfig.ts';
 
 import { createLogger } from '../../../shared/logger/logger.ts';
-import { authorizationHeader } from '../auth/sourceAuth.ts';
+import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 
 const log = createLogger('ChoicesService');
 

@@ -3,7 +3,7 @@ import { PersistentStore } from '../../../shared/storage/persistentStore.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../../../shared/logger/metrics.ts';
-import { authorizationHeader } from '../auth/sourceAuth.ts';
+import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { buildTrackUrl } from './autoTracker.url.ts';
 
 const log = createLogger('AutoTracker');

@@ -35,7 +35,7 @@ import { resolveIngestBaseUrl } from '../shared/privacy/dataResidency.ts';
 import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
-import { authorizationHeader } from '../modification/sourceAuth.ts';
+import { authorizationHeader } from '../modification/shared/sourceAuth.ts';
 
 const log = createLogger('Intempt');
 

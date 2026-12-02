@@ -1,4 +1,4 @@
-import { authorizationHeader } from '../auth/sourceAuth.ts';
+import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import {
   loadDoNotTrack,

@@ -3,7 +3,7 @@ import {
   authorizationHeader,
   basicAuthorization,
   readTokenClaims,
-} from '../../src/modification/sourceAuth.ts';
+} from '../../src/modification/shared/sourceAuth.ts';
 
 const b64 = (v: unknown) =>
   btoa(JSON.stringify(v))

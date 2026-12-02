@@ -2,7 +2,7 @@ import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import { debounce } from '../../../shared/shared.utils.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
 import { DeliveryFailure } from '../../../shared/queue/requestBatcher.ts';
-import { authorizationHeader } from '../auth/sourceAuth.ts';
+import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { buildTrackUrl } from './autoTracker.url.ts';
 
 const log = createLogger('AutoTracker');
