@@ -329,7 +329,7 @@ describe('startSession', () => {
     vi.useFakeTimers();
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
-    t.store.set('ids', null);
+    t.store.remove('ids');
     startSession(t.deps);
     await vi.advanceTimersByTimeAsync(5000);
     expect(f).not.toHaveBeenCalled();

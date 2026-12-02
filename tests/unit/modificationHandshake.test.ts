@@ -159,7 +159,7 @@ describe('waitForIds', () => {
   it('ignores an empty ids value and waits for a real one', async () => {
     const store = createStore();
     const pending = waitForIds(store, 200);
-    store.set('ids', null);
+    store.set('ids', null as never);
     store.set('ids', ids);
     expect(await pending).toEqual(ids);
   });

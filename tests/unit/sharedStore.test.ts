@@ -357,7 +357,9 @@ describe('store with blocked or failing storage', () => {
     const store = make({ win: blockedWindow() });
     expect(store.active).toBe(true);
     expect(store.get('ids')).toBeNull();
-    expect(() => store.set('ids', {})).not.toThrow();
+    expect(() =>
+      store.set('ids', { profileId: 'p', sessionId: 's' }),
+    ).not.toThrow();
     expect(store.claimRole('tracker', '1.0.0')).toBe(true);
     expect(() => store.releaseRole('tracker')).not.toThrow();
   });
@@ -375,7 +377,9 @@ describe('store with blocked or failing storage', () => {
     const store = make({ storage: memStorage({}, ['set', 'remove']) });
     const cb = vi.fn();
     store.subscribe('ids', cb);
-    expect(() => store.set('ids', { profileId: 'p' })).not.toThrow();
+    expect(() =>
+      store.set('ids', { profileId: 'p', sessionId: 's' }),
+    ).not.toThrow();
     expect(() => store.remove('ids')).not.toThrow();
     expect(cb).not.toHaveBeenCalled();
   });
