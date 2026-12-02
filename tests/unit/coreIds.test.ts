@@ -15,7 +15,16 @@ function setCookies(profileId: string | null, sessionId: string | null) {
   }
 }
 
-afterEach(() => setCookies(null, null));
+afterEach(() => {
+  setCookies(null, null);
+  delete (window as unknown as Record<string, unknown>).intempt;
+});
+
+function stubCore(ids: { profileId?: string; sessionId?: string }) {
+  (window as unknown as Record<string, unknown>).intempt = {
+    getIds: () => ids,
+  };
+}
 
 describe('readCoreIds', () => {
   it('reads profile and session ids from the core cookies', () => {
@@ -27,6 +36,46 @@ describe('readCoreIds', () => {
     setCookies('p1', null);
     expect(readCoreIds()).toBeNull();
     setCookies(null, 's1');
+    expect(readCoreIds()).toBeNull();
+  });
+});
+
+describe('readCoreIds with window.intempt.getIds()', () => {
+  it('prefers the getter over the cookies', () => {
+    setCookies('cookie-p', 'cookie-s');
+    stubCore({ profileId: 'p9', sessionId: 's9' });
+    expect(readCoreIds()).toEqual({ profileId: 'p9', sessionId: 's9' });
+  });
+
+  it('works with no cookies at all (cookie-blocked page)', () => {
+    setCookies(null, null);
+    stubCore({ profileId: 'p9', sessionId: 's9' });
+    expect(readCoreIds()).toEqual({ profileId: 'p9', sessionId: 's9' });
+  });
+
+  it('is null when the getter returns an incomplete pair, even if cookies exist', () => {
+    setCookies('cookie-p', 'cookie-s');
+    stubCore({ profileId: 'p9', sessionId: '' });
+    expect(readCoreIds()).toBeNull();
+    stubCore({ sessionId: 's9' });
+    expect(readCoreIds()).toBeNull();
+  });
+
+  it('falls back to the cookies when core has no getter (older core)', () => {
+    setCookies('cookie-p', 'cookie-s');
+    (window as unknown as Record<string, unknown>).intempt = {};
+    expect(readCoreIds()).toEqual({
+      profileId: 'cookie-p',
+      sessionId: 'cookie-s',
+    });
+  });
+
+  it('is null when the getter throws', () => {
+    (window as unknown as Record<string, unknown>).intempt = {
+      getIds: () => {
+        throw new Error('boom');
+      },
+    };
     expect(readCoreIds()).toBeNull();
   });
 });

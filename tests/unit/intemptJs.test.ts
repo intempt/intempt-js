@@ -231,6 +231,35 @@ describe('IntemptJs — the public API class', () => {
     });
   });
 
+  describe('getIds', () => {
+    it('returns the tracker profile and session ids', () => {
+      expect(sdk.getIds()).toEqual({
+        profileId: 'profile-1',
+        sessionId: 'session-1',
+      });
+    });
+
+    it('re-reads on every call so a session rollover shows up', () => {
+      tracker().getSessionId.mockReturnValueOnce('session-2');
+      expect(sdk.getIds().sessionId).toBe('session-2');
+      expect(sdk.getIds().sessionId).toBe('session-1');
+    });
+
+    it('records no session activity and dispatches no event', () => {
+      sdk.getIds();
+      expect(tracker().touchSession).not.toHaveBeenCalled();
+      expect(capture.seen).toEqual([]);
+    });
+
+    it('still answers for an opted-out visitor (ids are not tracking)', () => {
+      sdk.optOut();
+      expect(sdk.getIds()).toEqual({
+        profileId: 'profile-1',
+        sessionId: 'session-1',
+      });
+    });
+  });
+
   describe('opt-in / opt-out', () => {
     it('optOut sets doNotTrack on the tracker, which is where it gets persisted', () => {
       sdk.optOut();

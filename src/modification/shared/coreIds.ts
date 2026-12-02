@@ -1,14 +1,23 @@
 import { getCookie } from '../../shared/storageHandler.ts';
 import type { Store } from './store.ts';
 
+type CoreWithIds = {
+  getIds?: () => { profileId?: string; sessionId?: string };
+};
+
 /**
- * Core intempt.js exposes no id getter and stays unchanged, so the visitor ids are read from the
- * cookies it persists (`profileId`, `intempt_session`). The cookie-less in-memory fallback of the
- * core is private to its bundle, so a page that blocks cookies publishes no ids and modification
- * stays idle (S23 finding).
+ * Prefers core's public `window.intempt.getIds()`, which also works when the browser blocks cookies
+ * (core then keeps the session id in memory). An older core has no getter, so the visitor ids are
+ * read from the cookies it persists (`profileId`, `intempt_session`); on a cookie-blocking page with
+ * an older core nothing is published and modification stays idle.
  */
 export function readCoreIds(): { profileId: string; sessionId: string } | null {
   try {
+    const core = (window as Window & { intempt?: CoreWithIds }).intempt;
+    if (typeof core?.getIds === 'function') {
+      const { profileId, sessionId } = core.getIds();
+      return profileId && sessionId ? { profileId, sessionId } : null;
+    }
     const profileId = getCookie('profileId')?.profileId ?? '';
     const raw = getCookie('intempt_session')?.intempt_session;
     const sessionId = raw

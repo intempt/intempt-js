@@ -222,6 +222,19 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
+   * The visitor's current profile and session ids, for code on the page that needs the same
+   * identity core sends (the modification bundle). Unlike `_ids` it records no session activity, so
+   * reading never extends or opens a session. On a page that blocks cookies the session id comes
+   * from core's in-memory copy.
+   */
+  getIds(): { profileId: string; sessionId: string } {
+    return {
+      profileId: this._autoTracker.getProfileId(),
+      sessionId: this._autoTracker.getSessionId(),
+    };
+  }
+
+  /**
    * The name every other Intempt SDK and intempt.com/docs use; same value as `isUserOptIn()`.
    * @return { boolean }
    * */
