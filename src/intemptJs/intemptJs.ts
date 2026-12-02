@@ -35,6 +35,7 @@ import { resolveIngestBaseUrl } from '../shared/privacy/dataResidency.ts';
 import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
+import { authorizationHeader } from './modules/auth/sourceAuth.ts';
 
 const log = createLogger('Intempt');
 
@@ -632,10 +633,9 @@ export class IntemptJs extends IntemptJsGuard {
   async recommendation(params: RecommendationParams) {
     if (!this.isUserOptIn()) return null;
 
-    const { organization, sourceId, project, writeKey } = this._config;
+    const { organization, sourceId, project, writeKey, token } = this._config;
     const { id, quantity, fields, userId } = params;
     const url = `${this._api}/${organization}/projects/${project}/feeds/${id}/data`;
-    const [username, password] = writeKey.split('.');
     const productId = localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
@@ -648,13 +648,12 @@ export class IntemptJs extends IntemptJsGuard {
       productId: productId?.toString(),
     };
 
-    const encodedCredentials = btoa(`${username}:${password}`);
     try {
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Basic ${encodedCredentials}`,
+          Authorization: authorizationHeader({ token, writeKey }),
         },
         body: JSON.stringify({ ...body }),
         keepalive: true,

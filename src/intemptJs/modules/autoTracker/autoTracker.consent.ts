@@ -1,3 +1,4 @@
+import { authorizationHeader } from '../auth/sourceAuth.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import {
   loadDoNotTrack,
@@ -200,19 +201,15 @@ export class AutoTrackerConsent {
 
   /** One POST; rejects only when no HTTP answer came back. */
   private _post(data: ConsentRecord): Promise<Response> {
-    const { organization, project, writeKey } = this._config;
+    const { organization, project, writeKey, token } = this._config;
 
     const url = `${this._api}/${organization}/projects/${project}/consents/data`;
-
-    const [username, password] = writeKey.split('.');
-
-    const encodedCredentials = btoa(`${username}:${password}`);
 
     return fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Basic ${encodedCredentials}`,
+        Authorization: authorizationHeader({ token, writeKey }),
       },
       body: JSON.stringify({ ...data }),
       keepalive: true,

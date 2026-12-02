@@ -3,6 +3,7 @@ import { PersistentStore } from '../../../shared/storage/persistentStore.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../../../shared/logger/metrics.ts';
+import { authorizationHeader } from '../auth/sourceAuth.ts';
 import { buildTrackUrl } from './autoTracker.url.ts';
 
 const log = createLogger('AutoTracker');
@@ -243,11 +244,9 @@ export class AutoTrackerTransport {
     data: unknown[],
     options: BatchSendOptions,
   ): Promise<BatchSendResult> {
-    const { writeKey } = this._config;
+    const { writeKey, token } = this._config;
     const url = buildTrackUrl(this._api, this._config);
-    const [username, password] = writeKey.split('.');
-    const encodedCredentials = btoa(`${username}:${password}`);
-    const authHeader = `Basic ${encodedCredentials}`;
+    const authHeader = authorizationHeader({ token, writeKey });
     const body = JSON.stringify({ track: data });
     // For unload scenarios, use shorter timeout to avoid blocking navigation
     const timeout = options.unloading ? 5000 : options.timeout_ms || 90000;

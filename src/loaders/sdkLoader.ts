@@ -8,6 +8,7 @@ import {
   type AutocaptureSetting,
   parseAutocaptureParam,
 } from '../shared/autocaptureFamilies.ts';
+import { readTokenClaims } from '../intemptJs/modules/auth/sourceAuth.ts';
 import { findSdkScript } from '../shared/findSdkScript.ts';
 export { readBooleanParam };
 
@@ -65,6 +66,16 @@ function readAutocapture(
   return setting;
 }
 
+/**
+ * The new embed is `cdn.intempt.com/<token>` (contracts.md C-7.4): the token is the last path
+ * segment. The old `/v1/intempt.min.js?organization=...` form has no three-part last segment, so
+ * it falls through to the query parameters.
+ */
+function readEmbedToken(url: URL): string | null {
+  const last = url.pathname.split('/').filter(Boolean).pop() ?? '';
+  return last.split('.').length === 3 && readTokenClaims(last) ? last : null;
+}
+
 function getIntemptConfig(): IntemptConfig {
   const intemptScript = findSdkScript();
   if (!intemptScript) {
@@ -93,11 +104,15 @@ function getIntemptConfig(): IntemptConfig {
   }
 
   const source = new URL(intemptScript.src);
+  const token = readEmbedToken(source);
+  const claims = token ? readTokenClaims(token) : null;
   return {
-    project: source.searchParams.get('project') ?? '',
+    ...(claims && token ? { token } : {}),
+    project: claims?.project ?? source.searchParams.get('project') ?? '',
     writeKey: source.searchParams.get('key') ?? '',
-    sourceId: source.searchParams.get('source') ?? '',
-    organization: source.searchParams.get('organization') ?? '',
+    sourceId: claims?.sourceId ?? source.searchParams.get('source') ?? '',
+    organization:
+      claims?.organization ?? source.searchParams.get('organization') ?? '',
     shopify: readBooleanParam(source.searchParams, 'shopify') ?? false,
     magento: readBooleanParam(source.searchParams, 'magento') ?? false,
 
