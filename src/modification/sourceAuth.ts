@@ -59,16 +59,3 @@ export function readTokenClaims(token: string): TokenClaims | null {
     return null;
   }
 }
-
-/**
- * The token of a `cdn.intempt.com/<token>` embed (contracts.md C-7.4): the last path segment, when
- * it parses as a token.
- */
-export function readEmbedToken(src: string): string | null {
-  try {
-    const last = new URL(src).pathname.split('/').filter(Boolean).pop() ?? '';
-    return readTokenClaims(last) ? last : null;
-  } catch {
-    return null;
-  }
-}

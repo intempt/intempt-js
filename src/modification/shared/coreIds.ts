@@ -1,5 +1,5 @@
-import { getCookie } from '../shared/storageHandler.ts';
-import type { Store } from './shared/store.ts';
+import { getCookie } from '../../shared/storageHandler.ts';
+import type { Store } from './store.ts';
 
 /**
  * Core intempt.js exposes no id getter and stays unchanged, so the visitor ids are read from the
@@ -11,7 +11,9 @@ export function readCoreIds(): { profileId: string; sessionId: string } | null {
   try {
     const profileId = getCookie('profileId')?.profileId ?? '';
     const raw = getCookie('intempt_session')?.intempt_session;
-    const sessionId = raw ? ((JSON.parse(raw) as { id?: string }).id ?? '') : '';
+    const sessionId = raw
+      ? ((JSON.parse(raw) as { id?: string }).id ?? '')
+      : '';
     return profileId && sessionId ? { profileId, sessionId } : null;
   } catch {
     return null;
@@ -54,8 +56,9 @@ export function startIdsSync(store: Store): () => void {
   const sync = (e?: Event): void => {
     const ids = readCoreIds();
     if (!ids) return;
-    const event = (e as CustomEvent<{ event?: { userId?: unknown } }> | undefined)
-      ?.detail?.event;
+    const event = (
+      e as CustomEvent<{ event?: { userId?: unknown } }> | undefined
+    )?.detail?.event;
     publishIds(
       store,
       ids,

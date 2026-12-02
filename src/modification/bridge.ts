@@ -5,7 +5,7 @@ import {
 } from './shared/events.ts';
 import { createLogger } from '../shared/logger/logger.ts';
 import { extractProductId } from './shared/productPage.ts';
-import { detectDevice } from '../shared/shared.utils.ts';
+import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
 
 const log = createLogger('ModificationBridge');
@@ -46,7 +46,7 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
     const common = {
       identification,
       sessionId: ids.sessionId,
-      device: detectDevice().toUpperCase(),
+      device: modificationDevice().toUpperCase(),
     };
     const body = {
       ...common,

@@ -1,5 +1,5 @@
 import { createLogger } from '../shared/logger/logger.ts';
-import { detectDevice } from '../shared/shared.utils.ts';
+import { modificationDevice } from './device.ts';
 import type { Store, StoreKeys } from './shared/store.ts';
 import { applyHandshake, type HandshakeResponse } from './assignments.ts';
 
@@ -63,7 +63,7 @@ export async function handshake(
       ...(ids.userId ? { userId: ids.userId } : {}),
     },
     sessionId: ids.sessionId,
-    device: detectDevice().toUpperCase(),
+    device: modificationDevice().toUpperCase(),
   };
   try {
     const res = await doFetch(url, {

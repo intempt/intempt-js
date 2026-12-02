@@ -7,7 +7,13 @@ import {
 } from '../../src/modification/shared/store.ts';
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
 import { getLoadedPayload, init } from '../../src/entries/modification.ts';
-import { startModificationIfLinked } from '../../src/entries/launcher.ts';
+import {
+  coreUrl,
+  isSourceConfig,
+  runLauncher,
+  type LauncherDeps,
+  type SourceConfig,
+} from '../../src/entries/launcher.ts';
 
 const b64 = (v: unknown) =>
   btoa(JSON.stringify(v))
@@ -100,47 +106,167 @@ describe('modification init (C-6.3)', () => {
   });
 });
 
-describe('launcher (C-6.3: link tag is the only switch)', () => {
-  function embed(src: string): void {
-    const s = document.createElement('script');
-    s.src = src;
-    document.body.appendChild(s);
-  }
-  const injected = () =>
-    Array.from(document.head.querySelectorAll('script')).map((s) => s.src);
+const CFG: SourceConfig = {
+  v: 1,
+  organization: 'acme',
+  project: 'shop',
+  sourceId: '1841503112918048768',
+  writeKey: 'pk.secret',
+  token: TOKEN,
+};
 
-  it('injects the sibling modification bundle when link + token embed exist', () => {
-    embed(`https://cdn.example.com/${TOKEN}`);
-    addLink();
-    startModificationIfLinked();
-    expect(injected()).toEqual([
+function deps(over: Partial<LauncherDeps> = {}) {
+  const injected: string[] = [];
+  const loads: Array<(() => void) | undefined> = [];
+  const d: LauncherDeps = {
+    cdnLink: CDN_LINK,
+    hasExperienceLink: () => false,
+    claimTracker: () => true,
+    syncIds: vi.fn(),
+    inject: (src, onLoad) => {
+      injected.push(src);
+      loads.push(onLoad);
+    },
+    modification: () => undefined,
+    ...over,
+  };
+  return { d, injected, loads };
+}
+
+describe('launcher (C-6.3: link tag is the only switch)', () => {
+  it('builds the legacy core url with `source` (not sourceId) and extras', () => {
+    const url = new URL(
+      coreUrl({ ...CFG, extra: { shopify: 'true' } }, CDN_LINK),
+    );
+    expect(url.origin + url.pathname).toBe(CDN_LINK);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      organization: 'acme',
+      project: 'shop',
+      source: '1841503112918048768',
+      key: 'pk.secret',
+      shopify: 'true',
+    });
+  });
+
+  it('claims the tracker role, syncs ids, then injects core only without a link tag', () => {
+    const order: string[] = [];
+    const { d, injected } = deps({
+      claimTracker: () => (order.push('claim'), true),
+      syncIds: () => void order.push('sync'),
+      inject: (src) => (order.push('inject'), void injected.push(src)),
+    });
+    runLauncher(CFG, d);
+    expect(order).toEqual(['claim', 'sync', 'inject']);
+    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
+  });
+
+  it('stands down when another tracker owns the page', () => {
+    const { d, injected } = deps({ claimTracker: () => false });
+    runLauncher(CFG, d);
+    expect(injected).toEqual([]);
+    expect(d.syncIds).not.toHaveBeenCalled();
+  });
+
+  it('injects the sibling modification bundle when the link tag exists', () => {
+    const { d, injected } = deps({ hasExperienceLink: () => true });
+    runLauncher(CFG, d);
+    expect(injected).toEqual([
+      coreUrl(CFG, CDN_LINK),
       'https://cdn.example.com/v1/modification.min.js',
     ]);
   });
 
-  it('loads nothing without the link tag', () => {
-    embed(`https://cdn.example.com/${TOKEN}`);
-    startModificationIfLinked();
-    expect(injected()).toEqual([]);
+  it('calls modification init with the token once the bundle loads', () => {
+    const init = vi.fn(async () => {});
+    const { d, loads } = deps({
+      hasExperienceLink: () => true,
+      modification: () => ({ init }),
+    });
+    runLauncher({ ...CFG, extra: { shopify: 'true' } }, d);
+    loads[1]?.();
+    expect(init).toHaveBeenCalledWith({ token: TOKEN, shopify: true });
   });
 
-  it('loads nothing for a legacy ?key= embed even with the link', () => {
-    embed(`${CDN_LINK}?organization=acme&key=a.b`);
-    addLink();
-    startModificationIfLinked();
-    expect(injected()).toEqual([]);
+  it('passes shopify false when the source is not a Shopify embed', () => {
+    const init = vi.fn(async () => {});
+    const { d, loads } = deps({
+      hasExperienceLink: () => true,
+      modification: () => ({ init }),
+    });
+    runLauncher(CFG, d);
+    loads[1]?.();
+    expect(init).toHaveBeenCalledWith({ token: TOKEN, shopify: false });
   });
 
-  it('calls init with the embed token once the bundle loads', () => {
-    embed(`https://cdn.example.com/${TOKEN}`);
+  it('validates the per-source config shape (C-7.4)', () => {
+    expect(isSourceConfig(CFG)).toBe(true);
+    expect(isSourceConfig(null)).toBe(false);
+    expect(isSourceConfig({ ...CFG, v: 2 })).toBe(false);
+    for (const k of [
+      'organization',
+      'project',
+      'sourceId',
+      'writeKey',
+      'token',
+    ]) {
+      expect(isSourceConfig({ ...CFG, [k]: '' })).toBe(false);
+    }
+  });
+});
+
+describe('modification init wiring', () => {
+  const pageEvent = (eventName: string) =>
+    document.dispatchEvent(
+      new CustomEvent('intempt:page', { detail: { eventName } }),
+    );
+
+  async function start(shopify: boolean) {
+    claimTrackerRole();
     addLink();
-    const initMock = vi.fn(async () => {});
-    (window as unknown as Record<string, unknown>).IntemptModification = {
-      init: initMock,
+    const productView = vi.fn();
+    (window as unknown as Record<string, unknown>).intempt = {
+      isUserOptIn: () => true,
+      productView,
     };
-    startModificationIfLinked();
-    const el = document.head.querySelector('script') as HTMLScriptElement;
-    el.onload?.(new Event('load'));
-    expect(initMock).toHaveBeenCalledWith({ token: TOKEN });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          ...PAYLOAD,
+          pagePatterns: [
+            {
+              pattern: '^/products/[^/]+$',
+              kind: 'product',
+              idFrom: 'path:id',
+            },
+          ],
+        }),
+      })),
+    );
+    await init({ token: TOKEN, shopify });
+    return productView;
+  }
+
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).intempt;
+  });
+
+  it('sends one product view from the patterns, again on a new page, not on Leave Page', async () => {
+    history.pushState({}, '', '/products/abc');
+    const productView = await start(false);
+    expect(productView).toHaveBeenCalledTimes(1);
+    expect(productView).toHaveBeenCalledWith('abc');
+    pageEvent('Leave Page');
+    expect(productView).toHaveBeenCalledTimes(1);
+    pageEvent('View Page');
+    expect(productView).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not track product views on a Shopify source', async () => {
+    history.pushState({}, '', '/products/abc');
+    const productView = await start(true);
+    pageEvent('View Page');
+    expect(productView).not.toHaveBeenCalled();
   });
 });

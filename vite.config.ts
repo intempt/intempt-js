@@ -8,10 +8,11 @@ const { version } = JSON.parse(readFileSync('./package.json', 'utf-8')) as {
   version: string;
 };
 
-// One config, three builds selected by BUILD_TARGET (an IIFE cannot code-split, so each CDN bundle
-// is its own build): unset = launcher `intempt.min.js`, `modification` = CDN `modification.min.js`,
+// One config, four builds selected by BUILD_TARGET (an IIFE cannot code-split, so each CDN bundle
+// is its own build): unset = core `intempt.min.js` (staging's entry, unchanged), `launcher` =
+// the per-source launcher body `launcher.min.js`, `modification` = `modification.min.js`,
 // `lib` = ES modules for the npm packages `intempt-tracker` and `intempt-modification`.
-const target = process.env.BUILD_TARGET ?? 'launcher';
+const target = process.env.BUILD_TARGET ?? 'core';
 
 const iife = (input: string, file: string, name: string) => ({
   input,
@@ -19,7 +20,12 @@ const iife = (input: string, file: string, name: string) => ({
 });
 
 const rollupByTarget = {
-  launcher: iife('src/main.ts', 'intempt.min.js', 'IntemptSDK'),
+  core: iife('src/main.ts', 'intempt.min.js', 'IntemptSDK'),
+  launcher: iife(
+    'src/entries/launcher.iife.ts',
+    'launcher.min.js',
+    'IntemptLauncher',
+  ),
   modification: iife(
     'src/entries/modification.iife.ts',
     'modification.min.js',
@@ -48,8 +54,8 @@ export default defineConfig({
 
   build: {
     outDir: target === 'lib' ? 'dist/lib/' : 'dist/',
-    // The launcher build runs first and clears dist/; the other two add to it.
-    emptyOutDir: target === 'launcher',
+    // The core build runs first and clears dist/; the others add to it.
+    emptyOutDir: target === 'core',
     minify: 'terser', // Switch to terser for better control
     rollupOptions: {
       ...rollupByTarget,

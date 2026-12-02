@@ -1,6 +1,6 @@
 import { IntemptJs } from '../intemptJs/intemptJs.ts';
 import type { IntemptConfig } from '../intemptJs/types/intemptJs.types.ts';
-import { startIdsSync } from '../modification/coreIds.ts';
+import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
 import { claimTrackerRole } from '../modification/shared/trackerRole.ts';
 

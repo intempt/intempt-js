@@ -151,7 +151,13 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ['**/modification/**', '**/entries/modification*'],
+              // `modification/shared/**` is the neutral contract surface (C-6.1/C-6.2: store, events,
+              // roles, ids) that both packages and the launcher use.
+              group: [
+                '**/modification/*.ts',
+                '**/modification/adapters/**',
+                '**/entries/modification*',
+              ],
               message: 'tracker code must not import modification code.',
             },
           ],

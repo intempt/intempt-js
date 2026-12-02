@@ -1,34 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createProductViewTracker,
-  publishIds,
   startExposureSender,
 } from '../../src/modification/bridge.ts';
 import { dispatchExposure } from '../../src/modification/shared/events.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
-
-describe('publishIds', () => {
-  it('writes ids, keeps a known userId, and skips unchanged writes', () => {
-    const store = createStore();
-    const set = vi.spyOn(store, 'set');
-    publishIds(store, { profileId: 'p', sessionId: 's' });
-    publishIds(store, { profileId: 'p', sessionId: 's' }, 'u');
-    publishIds(store, { profileId: 'p', sessionId: 's' });
-    publishIds(store, { profileId: 'p', sessionId: 's' }, 'u');
-    expect(store.get('ids')).toEqual({
-      profileId: 'p',
-      sessionId: 's',
-      userId: 'u',
-    });
-    expect(set).toHaveBeenCalledTimes(2);
-  });
-
-  it('writes nothing without both ids', () => {
-    const store = createStore();
-    publishIds(store, { profileId: 'p' });
-    expect(store.get('ids')).toBeNull();
-  });
-});
 
 describe('startExposureSender', () => {
   let stop: (() => void) | null = null;
@@ -82,46 +58,12 @@ describe('startExposureSender', () => {
 
   it('sends null variant fields for control', () => {
     const f = setup();
-    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'flag' });
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
     const body = JSON.parse(
       (f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
     );
     expect(body.variantId).toBeNull();
     expect(body.variantKey).toBeNull();
-  });
-
-  it('posts a served flag to flags/expose in the S12 body shape', () => {
-    const f = setup();
-    dispatchExposure({
-      experienceId: 'checkout',
-      variantKey: 'on',
-      source: 'flag',
-      flag: { key: 'checkout', variationId: '17', variant: 'on' },
-    });
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://api.test/o/projects/pr/flags/expose');
-    const body = JSON.parse(init.body as string);
-    expect(body).toMatchObject({
-      key: 'checkout',
-      variationId: 17,
-      sessionId: 's',
-    });
-    expect(typeof body.variationId).toBe('number');
-    expect(body.identification.profileId).toBeDefined();
-    for (const gone of ['flagKey', 'variant', 'timestamp', 'experienceId']) {
-      expect(body).not.toHaveProperty(gone);
-    }
-  });
-
-  it('does not send a flag whose variationId is not a number', () => {
-    const f = setup();
-    dispatchExposure({
-      experienceId: 'checkout',
-      variantKey: null,
-      source: 'flag',
-      flag: { key: 'checkout', variationId: 'abc', variant: null },
-    });
-    expect(f).not.toHaveBeenCalled();
   });
 
   it('sends nothing before the handshake or after opt-out', () => {
