@@ -82,11 +82,12 @@ export async function init({
       log.warn('experience payload missing or not v1; modification idle');
       return;
     }
+    // Before the patterns are set: a live earlier tracker would react to them.
+    session?.stop();
+    stopWiring?.();
     loaded = body;
     if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
     defineVariantElement();
-    session?.stop();
-    stopWiring?.();
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
     const stopExposure = startExposureSender({
@@ -109,6 +110,8 @@ export async function init({
       if (name !== 'Leave Page') views?.onNewPage();
     };
     if (views) document.addEventListener(PAGE_EVENT, onPage);
+    // The page view that loaded this bundle already happened.
+    views?.onPage();
     stopWiring = () => {
       stopIds();
       stopExposure();

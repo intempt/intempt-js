@@ -244,7 +244,7 @@ describe('modification init wiring', () => {
         }),
       })),
     );
-    await init({ token: TOKEN, shopify });
+    await init(shopify ? { token: TOKEN, shopify } : { token: TOKEN });
     return productView;
   }
 
@@ -261,6 +261,52 @@ describe('modification init wiring', () => {
     expect(productView).toHaveBeenCalledTimes(1);
     pageEvent('View Page');
     expect(productView).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports the core opt-in to the exposure sender', async () => {
+    history.pushState({}, '', '/x');
+    await start(false);
+    const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
+    const store = getSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('session', { token: 't', expiresAt: 'x', clientToken: TOKEN });
+    const expose = () =>
+      document.dispatchEvent(
+        new CustomEvent('intempt:exposure', {
+          detail: { contract: 1, experienceId: 'e', variantKey: null },
+        }),
+      );
+    const exposures = () =>
+      fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/expose'));
+    expose();
+    expect(exposures()).toHaveLength(1);
+    (window as unknown as { intempt: { isUserOptIn: () => boolean } }).intempt =
+      { isUserOptIn: () => false };
+    expose();
+    expect(exposures()).toHaveLength(1);
+    delete (window as unknown as Record<string, unknown>).intempt;
+    expose();
+    expect(exposures()).toHaveLength(1);
+  });
+
+  it('fetches the payload without credentials', async () => {
+    history.pushState({}, '', '/x');
+    await start(false);
+    const call = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(call[1]).toEqual({ credentials: 'omit' });
+  });
+
+  it('stays idle on a payload that is not v1 with an experiences list', async () => {
+    claimTrackerRole();
+    addLink();
+    for (const bad of [null, { v: 2, experiences: [] }, { v: 1 }, 'x']) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: true, json: async () => bad })),
+      );
+      await init({ token: TOKEN });
+      expect(getLoadedPayload()).not.toEqual(bad);
+    }
   });
 
   it('does not track product views on a Shopify source', async () => {

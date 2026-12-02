@@ -56,6 +56,44 @@ describe('startExposureSender', () => {
     });
   });
 
+  it('sends POST json keepalive, an uppercase device, and the userId when known', () => {
+    const f = setup();
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'k',
+      variantId: 'v',
+      source: 'block',
+    });
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.method).toBe('POST');
+    expect(init.keepalive).toBe(true);
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe(
+      'application/json',
+    );
+    const body = JSON.parse(init.body as string);
+    expect(body.device).toBe('DESKTOP');
+    expect(body.identification).toEqual({ sourceId: 'src', profileId: 'p' });
+  });
+
+  it('includes the userId once identified', () => {
+    const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    store.set('session', { token: 't', expiresAt: 'x', clientToken: 'a.b.c' });
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    stop = startExposureSender({
+      store,
+      api: 'https://api.test',
+      organization: 'o',
+      project: 'pr',
+      sourceId: 'src',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+    });
+    dispatchExposure({ experienceId: 'e', variantKey: null, source: 'block' });
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string).identification.userId).toBe('u1');
+  });
+
   it('sends null variant fields for control', () => {
     const f = setup();
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
