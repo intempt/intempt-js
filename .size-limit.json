@@ -18,5 +18,11 @@
     "limit": "122 kB",
     "gzip": false,
     "brotli": false
+  },
+  {
+    "name": "modification.min.js — gzip (loaded only on pages with an experience link tag; limit provisional, never measured)",
+    "path": "dist/modification.min.js",
+    "limit": "15 kB",
+    "gzip": true
   }
 ]

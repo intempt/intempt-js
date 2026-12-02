@@ -34,6 +34,13 @@ import {
 import { createLogger } from '../../../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../../../shared/logger/metrics.ts';
 
+import { getSharedStore } from '../../../shared/store.ts';
+import {
+  createProductViewTracker,
+  publishIds,
+  startExposureSender,
+} from './modificationBridge.ts';
+
 const log = createLogger('AutoTracker');
 
 const HTML_EVENT_FAMILY: Record<string, AutocaptureFamily> = {
@@ -89,6 +96,10 @@ export class AutoTrackerModule {
   private readonly _transport: AutoTrackerTransport;
   private _disposed: boolean = false;
   private readonly _autocapture: Set<AutocaptureFamily>;
+
+  private _stopExposure: (() => void) | null = null;
+  private _productViews: ReturnType<typeof createProductViewTracker> | null =
+    null;
 
   private readonly _onShopifyEvent = (event: Event): void => {
     if (!this.isUserOptIn()) return;
@@ -152,6 +163,10 @@ export class AutoTrackerModule {
     } = detail;
 
     this.handleShopifyEvent(eventName);
+    this.publishIds();
+    if (eventName !== IntemptEventName.PAGE_LEAVE) {
+      this._productViews?.onNewPage();
+    }
 
     if (!this._autocapture.has('pageview')) return;
 
@@ -276,6 +291,8 @@ export class AutoTrackerModule {
     );
     document.addEventListener(IntemptEventListenerName.HTML, this._onHtmlEvent);
 
+    this.startModificationBridge();
+
     try {
       this._pagesTrackerModule.start();
     } catch (e) {
@@ -291,6 +308,8 @@ export class AutoTrackerModule {
    */
   dispose(): void {
     if (this._disposed) return;
+    this._stopExposure?.();
+    this._productViews?.dispose();
 
     document.removeEventListener(
       IntemptEventListenerName.EVENT,
@@ -330,6 +349,7 @@ export class AutoTrackerModule {
 
   init() {
     this._pagesTrackerModule.init();
+    this.publishIds();
     // The Leave Page is queued by the transport's own unload handler, right
     // before it flushes, so it lands in the first unload request whatever the
     // listener order (INT-5942). The page tracker keeps its listeners for the
@@ -363,6 +383,40 @@ export class AutoTrackerModule {
    */
   touchSession(eventName: string) {
     this._sessionTrackerModule.touch(eventName);
+  }
+
+  /** Publishes profile/session (and a later identified user) for the modification SDK, C-6.1. */
+  publishIds(userId?: string): void {
+    publishIds(
+      getSharedStore(),
+      { profileId: this.getProfileId(), sessionId: this.getSessionId() },
+      userId,
+    );
+  }
+
+  private startModificationBridge(): void {
+    const store = getSharedStore();
+    const { organization, project, sourceId } = this._config;
+    this._stopExposure = startExposureSender({
+      store,
+      api: this._api,
+      organization,
+      project,
+      sourceId,
+      isOptedIn: () => this.isUserOptIn(),
+    });
+    if (!this._config.shopify) {
+      this._productViews = createProductViewTracker({
+        store,
+        emit: (productId) => {
+          if (!this.isUserOptIn()) return;
+          dispatchIntemptEvent(IntemptEventListenerName.SHOPIFY, {
+            eventName: IntemptEventName.PRODUCT_VIEW,
+            product: { productId },
+          });
+        },
+      });
+    }
   }
 
   getSessionId() {
