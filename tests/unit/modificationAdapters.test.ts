@@ -196,6 +196,8 @@ describe('svelte adapter', () => {
     try {
       const off = variantStore('e1').subscribe((k) => seen.push(k));
       expect(seen).toEqual(['k1']);
+      answer('k2');
+      expect(seen).toEqual(['k1']);
       expect(typeof off).toBe('function');
       expect(() => off()).not.toThrow();
     } finally {
