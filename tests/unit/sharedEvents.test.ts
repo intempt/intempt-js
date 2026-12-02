@@ -71,4 +71,34 @@ describe('C-6.2 events', () => {
     dispatchVariant({ experienceId: 'e1', variantKey: null });
     expect(cb).not.toHaveBeenCalled();
   });
+
+  it('keeps the contract event names', () => {
+    expect(EXPOSURE_EVENT).toBe('intempt:exposure');
+    expect(VARIANT_EVENT).toBe('intempt:variant');
+  });
+
+  it('dispatches a bubbling, cancelable event', () => {
+    let seen: Event | null = null;
+    const grab = (e: Event) => (seen = e);
+    document.addEventListener(VARIANT_EVENT, grab);
+    dispatchVariant({ experienceId: 'e1', variantKey: 'k' });
+    document.removeEventListener(VARIANT_EVENT, grab);
+    expect(seen).not.toBeNull();
+    expect((seen as unknown as Event).bubbles).toBe(true);
+    expect((seen as unknown as Event).cancelable).toBe(true);
+  });
+
+  it('is a no-op without a document (server render)', () => {
+    vi.stubGlobal('document', undefined);
+    try {
+      expect(() =>
+        dispatchVariant({ experienceId: 'e1', variantKey: null }),
+      ).not.toThrow();
+      const off = listen<VariantDetail>(VARIANT_EVENT, vi.fn());
+      expect(typeof off).toBe('function');
+      expect(() => off()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

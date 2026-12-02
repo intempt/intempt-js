@@ -1,6 +1,18 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { handshake, waitForIds } from '../../src/modification/handshake.ts';
+import {
+  configureLogger,
+  resetLogger,
+  type DiagnosticRecord,
+} from '../../src/shared/logger/logger.ts';
 import { createStore } from '../../src/shared/store.ts';
+
+const records: DiagnosticRecord[] = [];
+const captureLogs = () => {
+  records.length = 0;
+  configureLogger({ sink: (r) => records.push(r) });
+};
+afterEach(() => resetLogger());
 
 const ids = { profileId: 'p1', sessionId: 's1' };
 const deps = (fetchImpl: typeof fetch) => ({
@@ -85,7 +97,73 @@ describe('handshake', () => {
   });
 });
 
+describe('handshake request and failure logging', () => {
+  const okBody = {
+    token: 'sess',
+    expiresAt: '2030-01-01T00:00:00Z',
+    segments: [],
+    assignments: [],
+  };
+
+  it('sends a JSON POST with an upper-case device', async () => {
+    const f = reply(200, okBody);
+    await handshake(deps(f as unknown as typeof fetch), ids);
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe(
+      'application/json',
+    );
+    expect(JSON.parse(init.body as string).device).toBe('DESKTOP');
+  });
+
+  it('logs the status of a refused handshake', async () => {
+    captureLogs();
+    const d = deps(reply(401, okBody) as unknown as typeof fetch);
+    expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(d.store.get('session')).toBeNull();
+    expect(records.map((r) => r.message)).toEqual(['handshake answered 401']);
+  });
+
+  it('logs a network failure with its error', async () => {
+    captureLogs();
+    const boom = new Error('offline');
+    const d = deps(
+      vi.fn(async () => {
+        throw boom;
+      }) as unknown as typeof fetch,
+    );
+    expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      message: 'handshake failed',
+      detail: boom,
+    });
+  });
+
+  it.each([
+    ['a null body', null],
+    ['a numeric token', { ...okBody, token: 5 }],
+    ['a missing token', { segments: [], assignments: [] }],
+    ['segments that are not a list', { ...okBody, segments: 'x' }],
+    ['assignments that are not a list', { ...okBody, assignments: {} }],
+  ])('rejects %s as failed without logging or storing', async (_n, body) => {
+    captureLogs();
+    const d = deps(reply(200, body) as unknown as typeof fetch);
+    expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(d.store.get('session')).toBeNull();
+    expect(records).toEqual([]);
+  });
+});
+
 describe('waitForIds', () => {
+  it('ignores an empty ids value and waits for a real one', async () => {
+    const store = createStore();
+    const pending = waitForIds(store, 200);
+    store.set('ids', null);
+    store.set('ids', ids);
+    expect(await pending).toEqual(ids);
+  });
+
   it('resolves when the tracker publishes later, and null on timeout', async () => {
     const store = createStore();
     const pending = waitForIds(store, 50);
