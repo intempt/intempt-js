@@ -1,5 +1,5 @@
 import { EnvConfig } from '../shared/envConfig.ts';
-import { findExperienceLink } from '../shared/experienceLink.ts';
+import { findExperienceLink } from '../modification/shared/experienceLink.ts';
 import { findSdkScript, readEmbedToken } from '../shared/findSdkScript.ts';
 import { getSdkScriptNonce } from '../shared/cspNonce.ts';
 import { createLogger } from '../shared/logger/logger.ts';

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { findExperienceLink } from '../../src/shared/experienceLink.ts';
+import { findExperienceLink } from '../../src/modification/shared/experienceLink.ts';
 
 function addLink(attrs: Record<string, string>): HTMLLinkElement {
   const l = document.createElement('link');

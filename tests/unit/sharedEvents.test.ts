@@ -7,7 +7,7 @@ import {
   listen,
   type ExposureDetail,
   type VariantDetail,
-} from '../../src/shared/events.ts';
+} from '../../src/modification/shared/events.ts';
 
 describe('C-6.2 events', () => {
   it('dispatchExposure carries contract 1 and the given fields', () => {

@@ -1,8 +1,8 @@
 import { createLogger } from '../shared/logger/logger.ts';
-import { findExperienceLink } from '../shared/experienceLink.ts';
-import { getSharedStore } from '../shared/store.ts';
+import { findExperienceLink } from '../modification/shared/experienceLink.ts';
+import { getSharedStore } from '../modification/shared/store.ts';
 import { SDK_VERSION } from '../shared/version.ts';
-import { readTokenClaims } from '../intemptJs/modules/auth/sourceAuth.ts';
+import { readTokenClaims } from '../modification/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
 import { defineVariantElement } from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';

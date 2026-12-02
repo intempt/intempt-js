@@ -4,7 +4,7 @@ import {
   ROLE_REGISTRY_KEY,
   getSharedStore,
   resetSharedStore,
-} from '../../src/shared/store.ts';
+} from '../../src/modification/shared/store.ts';
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
 import { getLoadedPayload, init } from '../../src/entries/modification.ts';
 import { startModificationIfLinked } from '../../src/entries/launcher.ts';

@@ -3,9 +3,9 @@ import {
   createProductViewTracker,
   publishIds,
   startExposureSender,
-} from '../../src/intemptJs/modules/autoTracker/modificationBridge.ts';
-import { dispatchExposure } from '../../src/shared/events.ts';
-import { createStore } from '../../src/shared/store.ts';
+} from '../../src/modification/bridge.ts';
+import { dispatchExposure } from '../../src/modification/shared/events.ts';
+import { createStore } from '../../src/modification/shared/store.ts';
 
 describe('publishIds', () => {
   it('writes ids, keeps a known userId, and skips unchanged writes', () => {

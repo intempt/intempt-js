@@ -7,7 +7,7 @@ import {
   type Assignment,
   type HandshakeResponse,
 } from '../../src/modification/assignments.ts';
-import { createStore, type Store } from '../../src/shared/store.ts';
+import { createStore, type Store } from '../../src/modification/shared/store.ts';
 
 const a = (
   id: string,

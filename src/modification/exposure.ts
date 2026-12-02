@@ -1,7 +1,7 @@
-import { dispatchExposure } from '../shared/events.ts';
+import { dispatchExposure } from './shared/events.ts';
 import { createLogger } from '../shared/logger/logger.ts';
-import { isPreviewing } from '../shared/preview.ts';
-import { getSharedStore, type Store } from '../shared/store.ts';
+import { isPreviewing } from './shared/preview.ts';
+import { getSharedStore, type Store } from './shared/store.ts';
 import { getAssignment } from './assignments.ts';
 
 const log = createLogger('Modification');
@@ -26,7 +26,7 @@ export function resetExposureDedupe(): void {
  */
 export function exposeRendered(
   experienceId: string,
-  source: 'block' | 'flag' = 'block',
+  source: 'block' = 'block',
   store: Store = getSharedStore(),
 ): boolean {
   if (isPreviewing(experienceId)) return false;

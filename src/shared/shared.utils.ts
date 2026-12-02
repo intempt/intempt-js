@@ -1,5 +1,4 @@
 import { IdType } from '../intemptJs/types/intemptJs.types.ts';
-import { previewDevice } from './preview.ts';
 
 const ID_ALPHABET =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
@@ -121,8 +120,6 @@ export function debounce<A extends unknown[]>(
  * This is a device CLASS, not a fingerprint: no entropy is derived from it and nothing is stored.
  */
 export function detectDevice(): 'mobile' | 'desktop' {
-  const forced = previewDevice();
-  if (forced) return forced;
   const ua =
     typeof navigator !== 'undefined' && navigator.userAgent
       ? navigator.userAgent

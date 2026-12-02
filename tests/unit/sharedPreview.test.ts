@@ -4,7 +4,7 @@ import {
   isPreviewing,
   previewDevice,
   readPreview,
-} from '../../src/shared/preview.ts';
+} from '../../src/modification/shared/preview.ts';
 
 afterEach(() => {
   delete window.__intemptPreview;

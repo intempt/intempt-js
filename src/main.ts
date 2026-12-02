@@ -10,8 +10,6 @@ import {
   createCrawlerBotBlockGuard,
 } from './guard/trackingGuard.conditions.ts';
 import { readAllowBotsFlag } from './guard/trackingGuard.flags.ts';
-import { claimTrackerRole } from './entries/tracker.ts';
-import { startModificationIfLinked } from './entries/launcher.ts';
 
 import { createLogger } from './shared/logger/logger.ts';
 
@@ -106,13 +104,6 @@ if (typeof window !== 'undefined') {
     return; // Exit early, don't initialize SDK
   }
 
-  // Another tracker already owns this page (e.g. the npm package): do not start a second one.
-  if (!claimTrackerRole()) {
-    log.info('tracker role already owned on this page; launcher stands down');
-    return;
-  }
-
   // Guard check passed, proceed with initialization
   SDK.init();
-  startModificationIfLinked();
 })();

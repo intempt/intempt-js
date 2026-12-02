@@ -13,8 +13,8 @@ import {
   EXPOSURE_EVENT,
   listen,
   type ExposureDetail,
-} from '../../src/shared/events.ts';
-import { getSharedStore, resetSharedStore } from '../../src/shared/store.ts';
+} from '../../src/modification/shared/events.ts';
+import { getSharedStore, resetSharedStore } from '../../src/modification/shared/store.ts';
 
 const answer = (variantKey: string | null) =>
   getSharedStore().set('answers', { e1: { variantKey, at: 1 } });

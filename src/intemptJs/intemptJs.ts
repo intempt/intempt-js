@@ -320,8 +320,6 @@ export class IntemptJs extends IntemptJsGuard {
       pageId,
     });
 
-    this._autoTracker.publishIds(params.userId);
-
     dispatchIntemptEvent('intempt:identify', {
       eventName: eventData._name,
     });

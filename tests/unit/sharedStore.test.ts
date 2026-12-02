@@ -17,7 +17,7 @@ import {
   ROLE_REGISTRY_KEY,
   STORE_BUS_EVENT,
   createStore,
-} from '../../src/shared/store.ts';
+} from '../../src/modification/shared/store.ts';
 
 const K = (key: string, v = CONTRACT_VERSION) => `intempt:v${v}:${key}`;
 

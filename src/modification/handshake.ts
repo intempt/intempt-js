@@ -1,6 +1,6 @@
 import { createLogger } from '../shared/logger/logger.ts';
 import { detectDevice } from '../shared/shared.utils.ts';
-import type { Store, StoreKeys } from '../shared/store.ts';
+import type { Store, StoreKeys } from './shared/store.ts';
 import { applyHandshake, type HandshakeResponse } from './assignments.ts';
 
 const log = createLogger('Handshake');

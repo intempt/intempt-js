@@ -1,4 +1,4 @@
-import type { PagePattern } from '../shared/productPage.ts';
+import type { PagePattern } from './shared/productPage.ts';
 
 /** contracts.md C-5.1 domain payload, as the SDK reads it. */
 export interface TimeWindow {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   extractProductId,
   type PagePattern,
-} from '../../src/shared/productPage.ts';
+} from '../../src/modification/shared/productPage.ts';
 
 const p = (pattern: string, idFrom?: string): PagePattern => ({
   pattern,

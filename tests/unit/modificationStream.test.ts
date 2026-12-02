@@ -9,7 +9,7 @@ import {
   resetLogger,
   type DiagnosticRecord,
 } from '../../src/shared/logger/logger.ts';
-import { createStore } from '../../src/shared/store.ts';
+import { createStore } from '../../src/modification/shared/store.ts';
 
 afterEach(() => {
   resetLogger();

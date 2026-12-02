@@ -1,7 +1,7 @@
-import { dispatchVariant } from '../shared/events.ts';
+import { dispatchVariant } from './shared/events.ts';
 import { createLogger } from '../shared/logger/logger.ts';
-import { readPreview } from '../shared/preview.ts';
-import { getSharedStore, type Store } from '../shared/store.ts';
+import { readPreview } from './shared/preview.ts';
+import { getSharedStore, type Store } from './shared/store.ts';
 import { exposeRendered } from './exposure.ts';
 
 const log = createLogger('Modification');
