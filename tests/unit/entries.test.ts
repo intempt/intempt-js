@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  configureLogger,
+  resetLogger,
+  type DiagnosticRecord,
+} from '../../src/shared/logger/logger.ts';
 import { EnvConfig } from '../../src/shared/envConfig.ts';
 import {
   ROLE_REGISTRY_KEY,
@@ -314,5 +319,71 @@ describe('modification init wiring', () => {
     const productView = await start(true);
     pageEvent('View Page');
     expect(productView).not.toHaveBeenCalled();
+  });
+
+  describe('diagnostics and missing core api', () => {
+    let records: DiagnosticRecord[];
+    beforeEach(() => {
+      records = [];
+      configureLogger({ sink: (r) => records.push(r), sinkLevel: 'debug' });
+    });
+    afterEach(() => resetLogger());
+    const msgs = () => records.map((r) => r.message).join('|');
+
+    it('warns for a non-token, a missing link and a missing tracker', async () => {
+      await init({ token: 'nope' });
+      expect(msgs()).toContain('per-source client token');
+      records.length = 0;
+      await init({ token: TOKEN });
+      expect(msgs()).toContain('no tracker on this page');
+      expect(msgs()).toContain('no experience link tag');
+    });
+
+    it('does not warn about a tracker when one owns the page', async () => {
+      await start(false);
+      expect(msgs()).not.toContain('no tracker on this page');
+    });
+
+    it('warns on a payload that is not v1 and sets no patterns without any', async () => {
+      claimTrackerRole();
+      addLink();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: true, json: async () => PAYLOAD })),
+      );
+      await init({ token: TOKEN });
+      expect(getSharedStore().get('pagePatterns')).toBeNull();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: true, json: async () => ({ v: 2 }) })),
+      );
+      await init({ token: TOKEN });
+      expect(msgs()).toContain('not v1');
+    });
+
+    it('a Shopify init and re-init never throws into the log', async () => {
+      await start(true);
+      await start(true);
+      expect(records.filter((r) => r.level === 'error')).toEqual([]);
+    });
+
+    it('survives a core without isUserOptIn or productView', async () => {
+      history.pushState({}, '', '/products/abc');
+      await start(false);
+      (window as unknown as Record<string, unknown>).intempt = {};
+      const store = getSharedStore();
+      store.set('ids', { profileId: 'p', sessionId: 's' });
+      store.set('session', { token: 't', expiresAt: 'x', clientToken: TOKEN });
+      document.dispatchEvent(
+        new CustomEvent('intempt:exposure', {
+          detail: { contract: 1, experienceId: 'e', variantKey: null },
+        }),
+      );
+      pageEvent('View Page');
+      expect(records.filter((r) => r.level === 'error')).toEqual([]);
+      delete (window as unknown as Record<string, unknown>).intempt;
+      pageEvent('View Page');
+      expect(records.filter((r) => r.level === 'error')).toEqual([]);
+    });
   });
 });
