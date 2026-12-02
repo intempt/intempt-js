@@ -20,10 +20,22 @@ import {
 } from '../../src/modification/variantElement.ts';
 import {
   EXPOSURE_EVENT,
+  VARIANT_EVENT,
   listen,
   type ExposureDetail,
+  type VariantDetail,
 } from '../../src/shared/events.ts';
-import { createStore, type Store } from '../../src/shared/store.ts';
+import {
+  configureLogger,
+  resetLogger,
+  type DiagnosticRecord,
+} from '../../src/shared/logger/logger.ts';
+import {
+  createStore,
+  getSharedStore,
+  resetSharedStore,
+  type Store,
+} from '../../src/shared/store.ts';
 
 let store: Store;
 let exposures: ExposureDetail[];
@@ -63,6 +75,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetLogger();
   stop();
   vi.useRealTimers();
   delete window.__intemptPreview;
@@ -246,5 +259,161 @@ describe('<intempt-variant>', () => {
     document.body.appendChild(el);
     expect(exposures.map((e) => e.experienceId)).toEqual(['e5']);
     el.remove();
+  });
+});
+
+describe('loadVariant details', () => {
+  const logs: DiagnosticRecord[] = [];
+  const capture = () => {
+    logs.length = 0;
+    configureLogger({ sink: (r) => logs.push(r) });
+  };
+
+  it('keeps every registered key of one experience', async () => {
+    handshake();
+    registerVariant('e1', 'k1', async () => 'one');
+    registerVariant('e1', 'k2', async () => 'two');
+    expect(await loadVariant('e1', { store })).toBe('one');
+  });
+
+  it('falls back to the shared store when none is given', async () => {
+    resetSharedStore();
+    getSharedStore().set('answers', { e1: { variantKey: 'k1', at: 1 } });
+    registerVariant('e1', 'k1', async () => 'shared');
+    expect(await loadVariant('e1')).toBe('shared');
+  });
+
+  it('reports block exposures for control and for a loaded variant', async () => {
+    handshake();
+    await loadVariant('e2', { store });
+    registerVariant('e1', 'k1', async () => 1);
+    await loadVariant('e1', { store });
+    expect(exposures.map((e) => e.source)).toEqual(['block', 'block']);
+  });
+
+  it('announces the loaded variant on the variant event', async () => {
+    handshake();
+    const seen: VariantDetail[] = [];
+    const off = listen<VariantDetail>(VARIANT_EVENT, (d) => seen.push(d));
+    registerVariant('e1', 'k1', async () => 1);
+    await loadVariant('e1', { store });
+    off();
+    expect(seen).toEqual([
+      { contract: 1, experienceId: 'e1', variantKey: 'k1' },
+    ]);
+  });
+
+  it('names the experience and key when no code is registered', async () => {
+    handshake();
+    capture();
+    expect(await loadVariant('e1', { store })).toBeNull();
+    expect(logs.map((r) => r.message)).toEqual([
+      'no variant code registered for e1/k1; rendering control',
+    ]);
+  });
+
+  it('names the experience and key on a timeout, using 3 s by default', async () => {
+    vi.useFakeTimers();
+    handshake();
+    capture();
+    registerVariant('e1', 'k1', () => new Promise(() => {}));
+    let done = false;
+    const p = loadVariant('e1', { store }).then((v) => {
+      done = true;
+      return v;
+    });
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await p).toBeNull();
+    expect(logs.map((r) => r.message)).toEqual([
+      'variant code for e1/k1 did not load in time; rendering control',
+    ]);
+  });
+
+  it('a slow but timely loader still wins against the default timeout', async () => {
+    vi.useFakeTimers();
+    handshake();
+    registerVariant(
+      'e1',
+      'k1',
+      () => new Promise((r) => setTimeout(() => r('late'), 1000)),
+    );
+    const p = loadVariant('e1', { store });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await p).toBe('late');
+  });
+
+  it('logs the loader error and clears the timeout timer', async () => {
+    vi.useFakeTimers();
+    handshake();
+    capture();
+    const boom = new Error('chunk 404');
+    registerVariant('e1', 'k1', async () => {
+      throw boom;
+    });
+    const before = vi.getTimerCount();
+    expect(await loadVariant('e1', { store })).toBeNull();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      message: 'variant code for e1/k1 failed to load',
+      detail: boom,
+    });
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
+  it('clears the timeout timer after a successful load', async () => {
+    vi.useFakeTimers();
+    handshake();
+    registerVariant('e1', 'k1', async () => 1);
+    const before = vi.getTimerCount();
+    await loadVariant('e1', { store });
+    expect(vi.getTimerCount()).toBe(before);
+  });
+});
+
+describe('<intempt-variant> lifecycle', () => {
+  const answer = (id: string, variantKey: string | null) =>
+    getSharedStore().set('answers', { [id]: { variantKey, at: 1 } });
+  const hidden = (el: Element) =>
+    Array.from(el.children).map((c) => (c as HTMLElement).hidden);
+
+  it('does nothing without customElements', () => {
+    vi.stubGlobal('customElements', undefined);
+    try {
+      expect(() => defineVariantElement()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows the visitor child, follows changes and stops after removal', () => {
+    resetSharedStore();
+    defineVariantElement();
+    answer('e6', 'k1');
+    const el = document.createElement('intempt-variant');
+    el.setAttribute('experience-id', 'e6');
+    el.innerHTML = '<p variant="k1"></p><p variant="control"></p>';
+    document.body.appendChild(el);
+    expect(hidden(el)).toEqual([false, true]);
+    expect(exposures.map((e) => e.source)).toEqual(['block']);
+    answer('e6', null);
+    expect(hidden(el)).toEqual([true, false]);
+    el.remove();
+    answer('e6', 'k1');
+    expect(hidden(el)).toEqual([true, false]);
+  });
+
+  it('ignores an element without an experience id, connected or removed', () => {
+    defineVariantElement();
+    const errors: unknown[] = [];
+    const onError = (e: ErrorEvent) => errors.push(e.error);
+    window.addEventListener('error', onError);
+    const el = document.createElement('intempt-variant');
+    document.body.appendChild(el);
+    el.remove();
+    window.removeEventListener('error', onError);
+    expect(exposures).toEqual([]);
+    expect(errors).toEqual([]);
   });
 });
