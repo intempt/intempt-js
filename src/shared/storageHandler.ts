@@ -13,6 +13,15 @@ export const localIntemptSessionCookie = () =>
     ? JSON.parse(appLocalCookie['intempt_session'])
     : null;
 
+/**
+ * The profileId core wrote on this page, for when the browser dropped the cookie: without it every
+ * read of a cookie-blocked visitor would mint a new profile.
+ */
+export const localProfileIdCookie = (): { profileId: string } | null =>
+  appLocalCookie['profileId']
+    ? { profileId: appLocalCookie['profileId'] }
+    : null;
+
 export const localIntemptPageSessionCookie = () =>
   appLocalCookie['page_session']
     ? JSON.parse(appLocalCookie['page_session'])

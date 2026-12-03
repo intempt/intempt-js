@@ -2,6 +2,7 @@ import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import { debounce } from '../../../shared/shared.utils.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
 import { DeliveryFailure } from '../../../shared/queue/requestBatcher.ts';
+import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { buildTrackUrl } from './autoTracker.url.ts';
 
 const log = createLogger('AutoTracker');
@@ -325,19 +326,15 @@ export class AutoTrackerEventPool {
      * */
     const data = JSON.parse(JSON.stringify(events));
 
-    const { writeKey } = this._config;
+    const { writeKey, token } = this._config;
 
     const url = buildTrackUrl(this._api, this._config);
-
-    const [username, password] = writeKey.split('.');
-
-    const encodedCredentials = btoa(`${username}:${password}`);
 
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Basic ${encodedCredentials}`,
+        Authorization: authorizationHeader({ token, writeKey }),
       },
       body: JSON.stringify({ track: data }),
       keepalive,

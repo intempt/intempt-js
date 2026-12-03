@@ -40,9 +40,9 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build --mode production --minify",
-    "build:staging": "tsc && vite build --mode staging --minify false",
-    "build:dev": "tsc && vite build --mode development --minify false",
+    "build": "tsc && vite build --mode production --minify && BUILD_TARGET=launcher vite build --mode production --minify && BUILD_TARGET=modification vite build --mode production --minify && BUILD_TARGET=lib vite build --mode production --minify",
+    "build:staging": "tsc && vite build --mode staging --minify false && BUILD_TARGET=launcher vite build --mode staging --minify false && BUILD_TARGET=modification vite build --mode staging --minify false && BUILD_TARGET=lib vite build --mode staging --minify false",
+    "build:dev": "tsc && vite build --mode development --minify false && BUILD_TARGET=launcher vite build --mode development --minify false && BUILD_TARGET=modification vite build --mode development --minify false && BUILD_TARGET=lib vite build --mode development --minify false",
     "test": "cypress run",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",

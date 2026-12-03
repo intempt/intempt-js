@@ -1,4 +1,8 @@
-import { getCookie, setCookie } from '../../../../../shared/storageHandler.ts';
+import {
+  getCookie,
+  localProfileIdCookie,
+  setCookie,
+} from '../../../../../shared/storageHandler.ts';
 import { generateId } from '../../../../../shared/shared.utils.ts';
 
 type ProfileIdCookie = { profileId: string } | null;
@@ -45,7 +49,8 @@ export class ProfileTrackerModule {
    * @return { profileId: string }
    * */
   handleProfileId() {
-    const existingProfileId = getCookie(this.profileId) as ProfileIdCookie;
+    const existingProfileId = (getCookie(this.profileId) ??
+      localProfileIdCookie()) as ProfileIdCookie;
 
     return existingProfileId ? existingProfileId : this._initProfileId();
   }

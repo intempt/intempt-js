@@ -35,6 +35,7 @@ import { resolveIngestBaseUrl } from '../shared/privacy/dataResidency.ts';
 import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
+import { authorizationHeader } from '../modification/shared/sourceAuth.ts';
 
 const log = createLogger('Intempt');
 
@@ -218,6 +219,19 @@ export class IntemptJs extends IntemptJsGuard {
    * */
   isUserOptIn(): boolean {
     return !this._autoTracker.doNotTrack;
+  }
+
+  /**
+   * The visitor's current profile and session ids, for code on the page that needs the same
+   * identity core sends (the modification bundle). Unlike `_ids` it records no session activity, so
+   * reading never extends or opens a session. On a page that blocks cookies the session id comes
+   * from core's in-memory copy.
+   */
+  getIds(): { profileId: string; sessionId: string } {
+    return {
+      profileId: this._autoTracker.getProfileId(),
+      sessionId: this._autoTracker.getSessionId(),
+    };
   }
 
   /**
@@ -630,10 +644,9 @@ export class IntemptJs extends IntemptJsGuard {
   async recommendation(params: RecommendationParams) {
     if (!this.isUserOptIn()) return null;
 
-    const { organization, sourceId, project, writeKey } = this._config;
+    const { organization, sourceId, project, writeKey, token } = this._config;
     const { id, quantity, fields, userId } = params;
     const url = `${this._api}/${organization}/projects/${project}/feeds/${id}/data`;
-    const [username, password] = writeKey.split('.');
     const productId = localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
@@ -646,13 +659,12 @@ export class IntemptJs extends IntemptJsGuard {
       productId: productId?.toString(),
     };
 
-    const encodedCredentials = btoa(`${username}:${password}`);
     try {
       const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Basic ${encodedCredentials}`,
+          Authorization: authorizationHeader({ token, writeKey }),
         },
         body: JSON.stringify({ ...body }),
         keepalive: true,
