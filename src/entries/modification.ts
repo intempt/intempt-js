@@ -8,6 +8,7 @@ import { defineVariantElement } from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
+import { isCrawlerPage } from '../guard/crawlerCheck.ts';
 import {
   createProductViewTracker,
   startExposureSender,
@@ -56,6 +57,7 @@ export async function init({
   shopify?: boolean;
 }): Promise<void> {
   try {
+    if (isCrawlerPage()) return;
     const claims = readTokenClaims(token);
     if (!claims) {
       log.warn(
