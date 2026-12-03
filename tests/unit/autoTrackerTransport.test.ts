@@ -149,6 +149,20 @@ describe('AutoTrackerTransport fetch -> XHR fallback', () => {
     expect(FakeXHR.instances.length).toBe(0);
   });
 
+  it('treats the gateway bot drop (202, empty body) as a delivered send, with no XHR retry', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 202 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const result = await send(makeTransport());
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.httpStatusCode).toBe(202);
+    expect(result.ok).toBe(true);
+    expect(FakeXHR.instances.length).toBe(0);
+  });
+
   it('falls back to XHR when fetch rejects at the network layer, and XHR succeeding reports success', async () => {
     const fetchMock = vi
       .fn()
