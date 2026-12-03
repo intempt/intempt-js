@@ -26,4 +26,6 @@ runs:
         fi
     - name: Run Cypress under xvfb-run
       shell: bash
-      run: xvfb-run -a npm run ${{ inputs.npm-script }}
+      env:
+        NPM_SCRIPT: ${{ inputs.npm-script }}
+      run: xvfb-run -a npm run "$NPM_SCRIPT"
