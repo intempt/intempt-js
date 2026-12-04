@@ -136,7 +136,9 @@ export function createTimeBlockGuard(
  * Block tracking for crawler/bot user agents
  * Improved version that whitelists legitimate browsers
  */
-export function createCrawlerBotBlockGuard(): GuardCondition {
+export function createCrawlerBotBlockGuard(): (
+  context: GuardContext,
+) => boolean {
   // Specific bot/crawler names (no generic terms)
   const BLOCKED_CRAWLER_UA_STRS = [
     // Search Engine Crawlers
