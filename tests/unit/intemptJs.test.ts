@@ -692,6 +692,20 @@ describe('IntemptJs — the public API class', () => {
       expect(result).toBeNull();
     });
 
+    it('reads a feed from the short /v1 route with a bare source token (C-7.2b)', async () => {
+      const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
+      vi.stubGlobal('fetch', fetchSpy);
+      const short = new IntemptJs({ ...CONFIG, token: '0123456789abcdefghjkmnpq' });
+
+      await short.recommendation({ id: 7, quantity: 3, fields: [] });
+
+      const url = (fetchSpy.mock.calls as unknown[][])
+        .map((c) => String(c[0]))
+        .find((u) => u.includes('/feeds/'))!;
+      expect(url).toMatch(/\/feeds\/7\/data$/);
+      expect(url).not.toContain('/projects/');
+    });
+
     it('asks for the identified user when a userId is given (INT-7443)', async () => {
       const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
       vi.stubGlobal('fetch', fetchSpy);
