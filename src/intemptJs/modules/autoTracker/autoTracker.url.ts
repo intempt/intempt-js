@@ -22,3 +22,20 @@ export function buildTrackUrl(api: string, config: IntemptConfig): string {
 
   return `${api}/${organization}/projects/${project}/sources/${sourceId}/track?ip=${ip}`;
 }
+
+/**
+ * Same rule as `buildTrackUrl` for every other call: a bare source token posts to the gateway's
+ * short `/v1/<route>`; a long token or the legacy write key keeps `/<org>/projects/<project>`.
+ * `route` starts with a slash and is the part after the project.
+ */
+export function buildRouteUrl(
+  api: string,
+  config: IntemptConfig,
+  route: string,
+): string {
+  const { organization, project, token } = config;
+  if (token && !token.includes('.')) {
+    return `${api}${route}`;
+  }
+  return `${api}/${organization}/projects/${project}${route}`;
+}

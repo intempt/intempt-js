@@ -36,6 +36,7 @@ import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
 import { authorizationHeader } from '../modification/shared/sourceAuth.ts';
+import { buildRouteUrl } from './modules/autoTracker/autoTracker.url.ts';
 
 const log = createLogger('Intempt');
 
@@ -644,9 +645,9 @@ export class IntemptJs extends IntemptJsGuard {
   async recommendation(params: RecommendationParams) {
     if (!this.isUserOptIn()) return null;
 
-    const { organization, sourceId, project, writeKey, token } = this._config;
+    const { sourceId, writeKey, token } = this._config;
     const { id, quantity, fields, userId } = params;
-    const url = `${this._api}/${organization}/projects/${project}/feeds/${id}/data`;
+    const url = buildRouteUrl(this._api, this._config, `/feeds/${id}/data`);
     const productId = localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
