@@ -51,6 +51,8 @@ export function attachStream(
 }
 
 export interface SessionDeps extends HandshakeDeps {
+  /** The handshake posts profile, session and user ids, so it waits for the tracker's opt-in. */
+  isOptedIn?: () => boolean;
   makeStream?: StreamFactory;
   setTimer?: (cb: () => void, ms: number) => unknown;
   clearTimer?: (id: unknown) => void;
@@ -78,6 +80,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const schedule = (ms: number) => {
     if (stopped) return;
+    // A stream error and the expiry both schedule a cycle; two live timers would handshake twice.
+    if (timer !== null) clearT(timer);
     timer = setT(() => void cycle(), ms);
   };
 
@@ -88,6 +92,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   async function cycle(): Promise<void> {
     closeStream();
+    if (deps.isOptedIn && !deps.isOptedIn()) return schedule(POLL_MS);
     const ids = await waitForIds(deps.store);
     if (stopped) return;
     if (!ids) return schedule(POLL_MS);

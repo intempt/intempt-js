@@ -20,7 +20,10 @@ describe('buildTrackUrl (TL-7, C-7.2b)', () => {
     expect(
       buildTrackUrl(
         API,
-        cfg({ token: '0123456789abcdefghjkmnpq', useIpAddressForGeolocation: false }),
+        cfg({
+          token: '0123456789abcdefghjkmnpq',
+          useIpAddressForGeolocation: false,
+        }),
       ),
     ).toBe(`${API}/track?ip=0`);
   });

@@ -307,6 +307,35 @@ describe('startSession', () => {
     expect(none).toEqual([]);
   });
 
+  it('cancels the pending expiry timer when a stream error schedules a re-handshake', async () => {
+    const cleared: unknown[] = [];
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch, {
+      clearTimer: (id: unknown) => cleared.push(id),
+    });
+    startSession(t.deps);
+    await flush();
+    const expiryTimer = t.timers.length;
+    const s = t.streams[0]!;
+    s.readyState = 2;
+    s.onerror?.(new Event('error'));
+    expect(cleared).toEqual([expiryTimer]);
+  });
+
+  it('sends no handshake until the visitor is opted in, then handshakes on the next poll', async () => {
+    let optedIn = false;
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch, { isOptedIn: () => optedIn });
+    startSession(t.deps);
+    await flush();
+    expect(f).not.toHaveBeenCalled();
+    expect(t.streams).toHaveLength(0);
+    optedIn = true;
+    t.timers.at(-1)!.cb();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
   it('polls after the ids wait times out, without a handshake', async () => {
     vi.useFakeTimers();
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));

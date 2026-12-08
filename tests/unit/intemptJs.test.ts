@@ -695,7 +695,10 @@ describe('IntemptJs — the public API class', () => {
     it('reads a feed from the short /v1 route with a bare source token (C-7.2b)', async () => {
       const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
       vi.stubGlobal('fetch', fetchSpy);
-      const short = new IntemptJs({ ...CONFIG, token: '0123456789abcdefghjkmnpq' });
+      const short = new IntemptJs({
+        ...CONFIG,
+        token: '0123456789abcdefghjkmnpq',
+      });
 
       await short.recommendation({ id: 7, quantity: 3, fields: [] });
 

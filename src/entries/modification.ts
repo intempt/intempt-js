@@ -127,6 +127,7 @@ export async function init({
       sourceId: claims.sourceId,
       clientToken: token,
       store,
+      isOptedIn: () => core()?.isUserOptIn?.() ?? false,
     });
   } catch (error) {
     log.error('modification failed to start', error);
