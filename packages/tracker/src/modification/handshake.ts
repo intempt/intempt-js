@@ -1,6 +1,7 @@
 import { createLogger } from '../shared/logger/logger.ts';
 import { modificationDevice } from './device.ts';
 import type { Store, StoreKeys } from './shared/store.ts';
+import { isShortToken } from './shared/sourceAuth.ts';
 import { applyHandshake, type HandshakeResponse } from './assignments.ts';
 
 const log = createLogger('Handshake');
@@ -55,10 +56,14 @@ export async function handshake(
   ids: Ids,
 ): Promise<HandshakeResult> {
   const doFetch = deps.fetchImpl ?? fetch;
-  const url = `${deps.api}/${deps.organization}/projects/${deps.project}/optimization/handshake`;
+  const short = isShortToken(deps.clientToken);
+  // Short token: the gateway resolves org, project and source from it (C-7.2b), so none is sent.
+  const url = short
+    ? `${deps.api}/handshake`
+    : `${deps.api}/${deps.organization}/projects/${deps.project}/optimization/handshake`;
   const body = {
     identification: {
-      sourceId: deps.sourceId,
+      ...(short ? {} : { sourceId: deps.sourceId }),
       profileId: ids.profileId,
       ...(ids.userId ? { userId: ids.userId } : {}),
     },

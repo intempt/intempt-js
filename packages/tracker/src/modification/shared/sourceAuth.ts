@@ -59,3 +59,10 @@ export function readTokenClaims(token: string): TokenClaims | null {
     return null;
   }
 }
+
+/** contracts.md C-7.2b: 24 lowercase Crockford base32 chars, no dot. A signed long token has three dot parts. */
+const SHORT_TOKEN = /^[0-9a-hjkmnp-tv-z]{24}$/;
+
+export function isShortToken(token: string | null | undefined): boolean {
+  return typeof token === 'string' && SHORT_TOKEN.test(token);
+}

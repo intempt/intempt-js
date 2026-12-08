@@ -5,6 +5,7 @@ import {
   mergeAssignments,
   type Assignment,
 } from './assignments.ts';
+import { isShortToken } from './shared/sourceAuth.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
 
 const log = createLogger('Stream');
@@ -48,6 +49,16 @@ export function attachStream(
       mergeAssignments(store, d.assignments, now());
     }
   });
+}
+
+/**
+ * The one place the stream URL is decided. A short token has none: a browser EventSource cannot
+ * send `Authorization: Source` and how it authenticates `/v1/stream` is an open decision (plan.md,
+ * decision 5), so the session just re-handshakes at token expiry until that lands.
+ */
+function streamUrl(deps: HandshakeDeps, sessionToken: string): string | null {
+  if (isShortToken(deps.clientToken)) return null;
+  return `${deps.api}/${deps.organization}/projects/${deps.project}/experiences/stream?token=${encodeURIComponent(sessionToken)}`;
 }
 
 export interface SessionDeps extends HandshakeDeps {
@@ -100,21 +111,23 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (stopped || result.status === 'bot') return;
     if (result.status === 'failed') return schedule(POLL_MS);
     const res = result.response;
-    const url = `${deps.api}/${deps.organization}/projects/${deps.project}/experiences/stream?token=${encodeURIComponent(res.token)}`;
-    try {
-      stream = makeStream(url);
-    } catch (error) {
-      log.warn('stream unavailable; polling', error);
-      return schedule(POLL_MS);
-    }
-    attachStream(stream, deps.store, deps.now);
-    const current = stream;
-    current.onerror = () => {
-      if (current.readyState === CLOSED) {
-        closeStream();
-        schedule(POLL_MS);
+    const url = streamUrl(deps, res.token);
+    if (url !== null) {
+      try {
+        stream = makeStream(url);
+      } catch (error) {
+        log.warn('stream unavailable; polling', error);
+        return schedule(POLL_MS);
       }
-    };
+      attachStream(stream, deps.store, deps.now);
+      const current = stream;
+      current.onerror = () => {
+        if (current.readyState === CLOSED) {
+          closeStream();
+          schedule(POLL_MS);
+        }
+      };
+    }
     const left = Date.parse(res.expiresAt) - (deps.now?.() ?? Date.now());
     schedule(
       Number.isFinite(left) ? Math.max(left - EXPIRY_SKEW_MS, 1000) : POLL_MS,

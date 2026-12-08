@@ -7,6 +7,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { extractProductId } from './shared/productPage.ts';
 import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
+import { isShortToken } from './shared/sourceAuth.ts';
 
 const log = createLogger('ModificationBridge');
 
@@ -28,7 +29,8 @@ export interface ExposureSenderDeps {
  */
 export function startExposureSender(deps: ExposureSenderDeps): () => void {
   const doFetch = deps.fetchImpl ?? fetch;
-  return listen<ExposureDetail>(EXPOSURE_EVENT, (detail) => {
+  const batcher = createShortBatcher(deps, doFetch);
+  const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, (detail) => {
     if (!deps.isOptedIn()) return;
     const ids = deps.store.get('ids');
     const session = deps.store.get('session');
@@ -36,6 +38,10 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       log.warn(
         `no handshake yet; exposure for ${detail.experienceId} not sent`,
       );
+      return;
+    }
+    if (isShortToken(session.clientToken)) {
+      batcher.add(detail, session.clientToken, ids);
       return;
     }
     const identification = {
@@ -69,6 +75,80 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       },
     ).catch((error: unknown) => log.warn('exposure not delivered', error));
   });
+  return () => {
+    stopListening();
+    batcher.stop();
+  };
+}
+
+const EXPOSE_BATCH_MAX = 100;
+const EXPOSE_FLUSH_MS = 50;
+
+type BatchIds = { profileId: string; sessionId: string; userId?: string };
+
+/**
+ * contracts.md C-5.7: a short source token posts exposures to `POST /v1/expose`, batched 1..100,
+ * with `Authorization: Source <token>` and no org, project or source (the gateway resolves them).
+ * Exposures raised within a few milliseconds of each other (several blocks on one page) share a
+ * request; the page hiding flushes what is queued.
+ */
+function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
+  const queue: Record<string, unknown>[] = [];
+  let token = '';
+  let ids: BatchIds | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const flush = (): void => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    while (queue.length > 0 && ids) {
+      const exposures = queue.splice(0, EXPOSE_BATCH_MAX);
+      const body = {
+        identification: {
+          profileId: ids.profileId,
+          ...(ids.userId ? { userId: ids.userId } : {}),
+        },
+        sessionId: ids.sessionId,
+        device: modificationDevice().toUpperCase(),
+        exposures,
+      };
+      void doFetch(`${deps.api}/expose`, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Source ${token}`,
+        },
+        body: JSON.stringify(body),
+      }).catch((error: unknown) => log.warn('exposure not delivered', error));
+    }
+  };
+  const onHide = (): void => flush();
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', onHide);
+  }
+
+  return {
+    add(detail: ExposureDetail, clientToken: string, current: BatchIds): void {
+      token = clientToken;
+      ids = current;
+      queue.push({
+        experienceId: detail.experienceId,
+        variantId:
+          detail.variantKey === null ? null : (detail.variantId ?? null),
+        variantKey: detail.variantKey,
+        at: (deps.now ?? Date.now)(),
+      });
+      if (queue.length >= EXPOSE_BATCH_MAX) flush();
+      else if (timer === null) timer = setTimeout(flush, EXPOSE_FLUSH_MS);
+    },
+    stop(): void {
+      flush();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pagehide', onHide);
+      }
+    },
+  };
 }
 
 export interface ProductViewDeps {
