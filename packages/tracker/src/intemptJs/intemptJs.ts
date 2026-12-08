@@ -22,6 +22,7 @@ import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
+import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { ChoicesModule } from './modules/choices/choices.module.ts';
 import { FlagsModule } from './modules/flags/flags.module.ts';
 import { ProductModel } from './models/product.model.ts';
@@ -157,7 +158,10 @@ export class IntemptJs extends IntemptJsGuard {
     });
 
     // Side by side, never chained (ruling 13): the flags load adds no wait to the page.
-    if (this.isUserOptIn()) {
+    // A short token has no org/project/source in the SDK, so choose-web and the flags route would
+    // be legacy URLs with empty parts (401). Experiences and flags reach it through the
+    // handshake and the stream instead (CJS-6).
+    if (this.isUserOptIn() && !isShortToken(config.token)) {
       void this._choices.init();
       this._flags.load();
     }

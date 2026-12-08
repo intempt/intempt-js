@@ -34,7 +34,7 @@ export function init(options: TrackerOptions): IntemptJs | null {
     throw new Error('intemptjs init: a non-empty `token` is required.');
   }
   if (typeof window === 'undefined') return null;
-  return initTracker(
+  const instance = initTracker(
     {
       token: options.token,
       organization: '',
@@ -52,6 +52,10 @@ export function init(options: TrackerOptions): IntemptJs | null {
     },
     options.allowBots === true,
   );
+  // The script-tag build replaces the snippet's stub with the instance; customer page code calls
+  // window.intempt.track / consent, so the npm and launcher path must offer the same global.
+  if (instance) window.intempt = instance;
+  return instance;
 }
 
 /**
