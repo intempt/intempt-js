@@ -29,6 +29,18 @@ export interface StoreKeys {
   display: Record<string, { once?: boolean; visit?: string }>;
   /** Written by modification after the handshake (C-5.2); the tracker sends it on expose. */
   session: { token: string; expiresAt: string; clientToken: string };
+  /** The flags served to this visitor (C-5.2 / C-5.3 `flags` map), always the full set; the server evaluates, the SDK never buckets. */
+  flags: Record<
+    string,
+    {
+      value: unknown;
+      valueType?: string;
+      variationId?: number;
+      variant?: string | null;
+    }
+  >;
+  /** Live flag keys and valueTypes from the config file's `flags[]` (C-35.4); no values. */
+  flagDefs: Record<string, string>;
   /** Written by modification from the domain payload (C-5.1); the tracker reads it for `Product viewed`. */
   pagePatterns: PagePattern[];
 }

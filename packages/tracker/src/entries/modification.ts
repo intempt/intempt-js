@@ -96,6 +96,16 @@ export async function init({
     stopWiring?.();
     loaded = body;
     if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
+    if (Array.isArray(body.flags)) {
+      store.set(
+        'flagDefs',
+        Object.fromEntries(
+          body.flags
+            .filter((f) => f?.kind === 'flag' && typeof f.key === 'string')
+            .map((f) => [f.key, String(f.valueType)]),
+        ),
+      );
+    }
     defineVariantElement();
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);

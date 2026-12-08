@@ -23,6 +23,7 @@ import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
+import { TokenFlags } from './modules/flags/tokenFlags.ts';
 import { ChoicesModule } from './modules/choices/choices.module.ts';
 import { FlagsModule } from './modules/flags/flags.module.ts';
 import { ProductModel } from './models/product.model.ts';
@@ -76,7 +77,10 @@ export class IntemptJs extends IntemptJsGuard {
   private readonly _api: string;
   private readonly _autoTracker!: AutoTrackerModule;
   private readonly _choices!: ChoicesModule;
-  private readonly _flags!: FlagsModule;
+  private readonly _flags!: Pick<
+    FlagsModule,
+    'load' | 'pause' | 'ready' | 'detail' | 'all'
+  >;
   private readonly _config: IntemptConfig;
   private _deliveryFailureListener?: IntemptConfig['onDeliveryFailure'] | null;
   private _flagErrorListener?: IntemptConfig['onFlagError'] | null;
@@ -145,17 +149,19 @@ export class IntemptJs extends IntemptJsGuard {
     // A choose-web call sends the profile and session ids and records an exposure, so an
     // opted-out visitor makes none (INT-7457). A later `optIn()` takes effect on the next page
     // load rather than re-running init here: by then the page has already painted.
-    this._flags = new FlagsModule({
-      baseUrl: this._api,
-      organization: config.organization,
-      project: config.project,
-      sourceId: config.sourceId,
-      writeKey: config.writeKey,
-      profileId: () => this._autoTracker.getProfileId(),
-      sessionId: () => this._autoTracker.getSessionId(),
-      optedIn: () => this.isUserOptIn(),
-      onError: (error) => this._config.onFlagError?.(error),
-    });
+    this._flags = isShortToken(config.token)
+      ? new TokenFlags(() => this.isUserOptIn())
+      : new FlagsModule({
+          baseUrl: this._api,
+          organization: config.organization,
+          project: config.project,
+          sourceId: config.sourceId,
+          writeKey: config.writeKey,
+          profileId: () => this._autoTracker.getProfileId(),
+          sessionId: () => this._autoTracker.getSessionId(),
+          optedIn: () => this.isUserOptIn(),
+          onError: (error) => this._config.onFlagError?.(error),
+        });
 
     // Side by side, never chained (ruling 13): the flags load adds no wait to the page.
     // A short token has no org/project/source in the SDK, so choose-web and the flags route would

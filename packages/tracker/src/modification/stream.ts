@@ -1,6 +1,7 @@
 import { createLogger } from '../shared/logger/logger.ts';
 import type { Store } from './shared/store.ts';
 import {
+  applyFlags,
   applySegments,
   mergeAssignments,
   type Assignment,
@@ -46,6 +47,10 @@ export function attachStream(
     if (!d) return;
     if (Array.isArray(d.segments)) applySegments(store, d.segments, now());
     if (Array.isArray(d.arms)) mergeAssignments(store, d.arms, now());
+  });
+  stream.addEventListener('flags', (e) => {
+    const d = parse<{ flags?: Parameters<typeof applyFlags>[1] }>(e);
+    if (d && d.flags && typeof d.flags === 'object') applyFlags(store, d.flags);
   });
   stream.addEventListener('assignments', (e) => {
     const d = parse<{ assignments?: Assignment[] }>(e);

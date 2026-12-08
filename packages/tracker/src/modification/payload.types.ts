@@ -46,4 +46,6 @@ export interface DomainPayload {
    * Lane 5 adds them to C-5.1.
    */
   pagePatterns?: PagePattern[];
+  /** C-35.4: live flags, keys and types only; values come from the handshake/stream. */
+  flags?: { kind: 'flag'; key: string; valueType: string }[];
 }

@@ -1,4 +1,4 @@
-import type { Store } from './shared/store.ts';
+import type { Store, StoreKeys } from './shared/store.ts';
 
 /** contracts.md C-5.2 / C-5.3. The SDK stores what the server decided; it never buckets. */
 export interface Assignment {
@@ -25,6 +25,7 @@ export interface HandshakeResponse {
   segments: number[];
   assignments: Assignment[];
   frequency?: FrequencySeed[];
+  flags?: StoreKeys['flags'];
 }
 
 function writeAssignments(
@@ -56,6 +57,15 @@ export function applyHandshake(
   store.set('segments', { ids: res.segments, at: now });
   writeAssignments(store, res.assignments, { answers: {}, arms: {} }, now);
   for (const f of res.frequency ?? []) seedDisplay(store, f);
+  applyFlags(store, res.flags);
+}
+
+/** The server sends the FULL served set each time; a flag no longer served is simply absent. */
+export function applyFlags(
+  store: Store,
+  flags: StoreKeys['flags'] | undefined,
+): void {
+  store.set('flags', flags && typeof flags === 'object' ? flags : {});
 }
 
 /** An experience activated mid-session (SSE `assignments`): merged over what is stored. */

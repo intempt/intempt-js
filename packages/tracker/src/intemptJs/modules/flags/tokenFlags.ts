@@ -1,0 +1,103 @@
+import type {
+  FlagContext,
+  FlagDetail,
+  FlagErrorCode,
+  FlagReadOptions,
+  FlagReason,
+} from '../../types/intemptJs.types.ts';
+import { getSharedStore } from '../../../modification/shared/store.ts';
+
+/**
+ * Flags on the short-token path: the keys and types come from the config file's `flags[]` and the
+ * values from the server-evaluated handshake/stream `flags` map, both through the shared store
+ * (contracts.md C-35.4, C-5.2). Nothing is requested here and nothing is bucketed.
+ */
+export class TokenFlags {
+  constructor(private readonly optedIn: () => boolean) {}
+
+  load(): void {}
+  pause(): void {}
+  ready(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  async detail<T>(
+    key: string,
+    _context: FlagContext | undefined,
+    defaultValue: T,
+    _options?: FlagReadOptions,
+  ): Promise<FlagDetail<T>> {
+    if (!this.optedIn()) return { value: defaultValue, reason: 'off' };
+    const store = getSharedStore();
+    const served = store.get('flags')?.[key];
+    const declared = store.get('flagDefs')?.[key];
+    if (!served && declared === undefined)
+      return coded(defaultValue, 'FLAG_NOT_FOUND');
+    if (!served) return { value: defaultValue, reason: 'off' };
+    const type = declared ?? served.valueType;
+    const value = coerce(served.value, type);
+    if (value === undefined || !accepts(value, defaultValue)) {
+      return coded(defaultValue, 'TYPE_MISMATCH');
+    }
+    const detail: FlagDetail<T> = {
+      value: value as T,
+      reason: 'targeted' as FlagReason,
+    };
+    if (served.variationId !== undefined)
+      detail.variationId = served.variationId;
+    if (type !== undefined) detail.valueType = type;
+    if (typeof served.variant === 'string') detail.variant = served.variant;
+    return detail;
+  }
+
+  async all(_context?: FlagContext): Promise<Record<string, unknown>> {
+    if (!this.optedIn()) return {};
+    const store = getSharedStore();
+    const flags = store.get('flags') ?? {};
+    const defs = store.get('flagDefs') ?? {};
+    const out: Record<string, unknown> = {};
+    for (const [key, s] of Object.entries(flags)) {
+      const v = coerce(s.value, defs[key] ?? s.valueType);
+      if (v !== undefined) out[key] = v;
+    }
+    return out;
+  }
+}
+
+function coded<T>(value: T, errorCode: FlagErrorCode): FlagDetail<T> {
+  return { value, reason: 'error', errorCode };
+}
+
+/** Validates a served value against its declared valueType; `undefined` = unusable. */
+function coerce(value: unknown, type: string | undefined): unknown {
+  switch (type) {
+    case 'boolean':
+      if (typeof value === 'boolean') return value;
+      if (value === 'true') return true;
+      if (value === 'false') return false;
+      return undefined;
+    case 'number': {
+      const n =
+        typeof value === 'string' && value.trim() !== ''
+          ? Number(value)
+          : value;
+      return typeof n === 'number' && Number.isFinite(n) ? n : undefined;
+    }
+    case 'string':
+      return typeof value === 'string' ? value : undefined;
+    case 'json':
+      return value === undefined ? undefined : value;
+    default:
+      return value === undefined ? undefined : value;
+  }
+}
+
+/** Same rule as the legacy module: the caller's default fixes the type it accepts. */
+function accepts(value: unknown, defaultValue: unknown): boolean {
+  if (defaultValue === null || defaultValue === undefined) return true;
+  if (typeof defaultValue === 'object')
+    return typeof value === 'object' && value !== null;
+  if (typeof defaultValue === 'number')
+    return typeof value === 'number' && Number.isFinite(value);
+  return typeof value === typeof defaultValue;
+}
