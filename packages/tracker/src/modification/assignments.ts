@@ -44,8 +44,9 @@ function writeAssignments(
     if (a.variantId) arms[a.experienceId] = a.variantId;
     else delete arms[a.experienceId];
   }
-  store.set('answers', answers);
+  // arms first: setting answers releases variant blocks, whose exposure reads the arm.
   store.set('arms', arms);
+  store.set('answers', answers);
 }
 
 /** The first event is the full state: the store ends up holding exactly these assignments. */

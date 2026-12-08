@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntemptJs } from '../../src/intemptJs/intemptJs.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
 import {
+  EXPOSURE_EVENT,
+  listen,
+} from '../../src/modification/shared/events.ts';
+import {
   ROLE_REGISTRY_KEY,
   getSharedStore,
   resetSharedStore,
@@ -71,11 +75,6 @@ describe('config file flags[] (C-35.4)', () => {
 
   it('modification init stores the flag keys and valueTypes, nothing else', async () => {
     claimTrackerRole();
-    const l = document.createElement('link');
-    l.rel = 'preload';
-    l.setAttribute('as', 'fetch');
-    l.href = `https://cdn.example.com/experiences/${SHORT}.json`;
-    document.head.appendChild(l);
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -127,6 +126,34 @@ describe('token-path flag API', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     resetSharedStore();
+  });
+
+  it('reports the first read of a served flag as one flag exposure (plan.md item 95)', async () => {
+    const seen: unknown[] = [];
+    const off = listen(EXPOSURE_EVENT, (d) => seen.push(d));
+    const store = getSharedStore();
+    store.set('flagDefs', { 'new-nav': 'boolean' });
+    applyFlags(store, { 'new-nav': served(true, 'boolean') });
+    const sdk = make();
+    await sdk.boolVariation('new-nav', false);
+    await sdk.boolVariation('new-nav', false);
+    off();
+    expect(seen).toEqual([
+      { contract: 1, kind: 'flag', flagKey: 'new-nav', variationId: 7 },
+    ]);
+  });
+
+  it('reports nothing for an unserved flag or when exposure is disabled', async () => {
+    const seen: unknown[] = [];
+    const off = listen(EXPOSURE_EVENT, (d) => seen.push(d));
+    const store = getSharedStore();
+    store.set('flagDefs', { a: 'boolean', b: 'boolean' });
+    applyFlags(store, { b: served(true, 'boolean') });
+    const sdk = make();
+    await sdk.boolVariation('a', false);
+    await sdk.boolVariation('b', undefined, false, { disableExposure: true });
+    off();
+    expect(seen).toEqual([]);
   });
 
   it('returns the server value for a known key', async () => {

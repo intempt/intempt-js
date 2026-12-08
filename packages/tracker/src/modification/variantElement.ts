@@ -1,5 +1,6 @@
 import { exposeRendered } from './exposure.ts';
-import { onVariant } from './variant.ts';
+import { getSharedStore } from './shared/store.ts';
+import { hasAnswer, markPresent, onVariant } from './variant.ts';
 
 export const VARIANT_ELEMENT = 'intempt-variant';
 
@@ -24,17 +25,31 @@ export function defineVariantElement(): void {
     VARIANT_ELEMENT,
     class extends HTMLElement {
       private off: (() => void) | null = null;
+      private unmark: (() => void) | null = null;
 
       connectedCallback() {
         const id = this.getAttribute('experience-id');
         if (!id) return;
-        this.off = onVariant(id, (key) => showMatching(this, key));
-        exposeRendered(id, 'block');
+        this.unmark = markPresent(id);
+        const store = getSharedStore();
+        const offShow = onVariant(id, (key) => showMatching(this, key));
+        // A served control (null) leaves the key unchanged, so onVariant stays silent for it.
+        const expose = (): void => {
+          if (hasAnswer(id, store)) exposeRendered(id, 'block', store);
+        };
+        const offExpose = store.subscribe('answers', expose);
+        this.off = () => {
+          offShow();
+          offExpose();
+        };
+        expose();
       }
 
       disconnectedCallback() {
         this.off?.();
         this.off = null;
+        this.unmark?.();
+        this.unmark = null;
       }
     },
   );

@@ -4,13 +4,24 @@ export const VARIANT_EVENT = 'intempt:variant';
 
 export const EVENT_CONTRACT = 1;
 
-export interface ExposureDetail {
+export interface ExperienceExposureDetail {
   contract: typeof EVENT_CONTRACT;
+  kind?: 'experience';
   experienceId: string;
   variantKey: string | null;
   variantId?: string;
   source: 'block';
 }
+
+/** A flag value that was used (plan.md Decisions 8 Dec item 95); posted as a `{key, variationId}` item. */
+export interface FlagExposureDetail {
+  contract: typeof EVENT_CONTRACT;
+  kind: 'flag';
+  flagKey: string;
+  variationId: number | string;
+}
+
+export type ExposureDetail = ExperienceExposureDetail | FlagExposureDetail;
 
 export interface VariantDetail {
   contract: typeof EVENT_CONTRACT;
@@ -25,7 +36,11 @@ function emit(name: string, detail: object): void {
   );
 }
 
-export function dispatchExposure(d: Omit<ExposureDetail, 'contract'>): void {
+export function dispatchExposure(
+  d:
+    | Omit<ExperienceExposureDetail, 'contract'>
+    | Omit<FlagExposureDetail, 'contract'>,
+): void {
   emit(EXPOSURE_EVENT, { contract: EVENT_CONTRACT, ...d });
 }
 

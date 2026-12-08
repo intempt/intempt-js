@@ -6,6 +6,7 @@ import type {
   FlagReason,
 } from '../../types/intemptJs.types.ts';
 import { getSharedStore } from '../../../modification/shared/store.ts';
+import { dispatchExposure } from '../../../modification/shared/events.ts';
 
 /**
  * Flags on the short-token path: the keys and types come from the config file's `flags[]` and the
@@ -13,6 +14,8 @@ import { getSharedStore } from '../../../modification/shared/store.ts';
  * (contracts.md C-35.4, C-5.2). Nothing is requested here and nothing is bucketed.
  */
 export class TokenFlags {
+  private readonly exposed = new Set<string>();
+
   constructor(private readonly optedIn: () => boolean) {}
 
   load(): void {}
@@ -25,7 +28,7 @@ export class TokenFlags {
     key: string,
     _context: FlagContext | undefined,
     defaultValue: T,
-    _options?: FlagReadOptions,
+    options?: FlagReadOptions,
   ): Promise<FlagDetail<T>> {
     if (!this.optedIn()) return { value: defaultValue, reason: 'off' };
     const store = getSharedStore();
@@ -43,8 +46,19 @@ export class TokenFlags {
       value: value as T,
       reason: 'targeted' as FlagReason,
     };
-    if (served.variationId !== undefined)
+    if (served.variationId !== undefined) {
       detail.variationId = served.variationId;
+      // The read is the render: the caller is using the value now (plan.md item 95). `all()` hands
+      // back a plain object, so it cannot tell which values get used and records nothing.
+      if (!options?.disableExposure && !this.exposed.has(key)) {
+        this.exposed.add(key);
+        dispatchExposure({
+          kind: 'flag',
+          flagKey: key,
+          variationId: served.variationId,
+        });
+      }
+    }
     if (type !== undefined) detail.valueType = type;
     if (typeof served.variant === 'string') detail.variant = served.variant;
     return detail;

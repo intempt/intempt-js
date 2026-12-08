@@ -22,7 +22,7 @@ import {
   EXPOSURE_EVENT,
   VARIANT_EVENT,
   listen,
-  type ExposureDetail,
+  type ExperienceExposureDetail,
   type VariantDetail,
 } from '../../src/modification/shared/events.ts';
 import {
@@ -38,7 +38,7 @@ import {
 } from '../../src/modification/shared/store.ts';
 
 let store: Store;
-let exposures: ExposureDetail[];
+let exposures: ExperienceExposureDetail[];
 let stop: () => void;
 
 const handshake = () =>
@@ -71,7 +71,9 @@ beforeEach(() => {
   resetExposureDedupe();
   clearVariantRegistry();
   exposures = [];
-  stop = listen<ExposureDetail>(EXPOSURE_EVENT, (d) => exposures.push(d));
+  stop = listen<ExperienceExposureDetail>(EXPOSURE_EVENT, (d) =>
+    exposures.push(d),
+  );
 });
 
 afterEach(() => {
@@ -250,13 +252,17 @@ describe('<intempt-variant>', () => {
     ).toEqual([true, false, false]);
   });
 
-  it('defines once and exposes on connect using the shared store', () => {
+  it('defines once and exposes on connect only when the shared store holds an answer', () => {
+    resetSharedStore();
+    getSharedStore().claimRole('tracker', '1.0.0');
     defineVariantElement();
     defineVariantElement();
     const el = document.createElement('intempt-variant');
     el.setAttribute('experience-id', 'e5');
     el.innerHTML = '<p variant="control">orig</p>';
     document.body.appendChild(el);
+    expect(exposures).toEqual([]);
+    getSharedStore().set('answers', { e5: { variantKey: null, at: 1 } });
     expect(exposures.map((e) => e.experienceId)).toEqual(['e5']);
     el.remove();
   });

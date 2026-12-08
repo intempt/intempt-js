@@ -23,6 +23,7 @@ import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
+import { variant as registerVariantBlock } from '../modification/variant.ts';
 import { TokenFlags } from './modules/flags/tokenFlags.ts';
 import { ChoicesModule } from './modules/choices/choices.module.ts';
 import { FlagsModule } from './modules/flags/flags.module.ts';
@@ -587,6 +588,18 @@ export class IntemptJs extends IntemptJsGuard {
    */
   async allFlags(context?: FlagContext): Promise<Record<string, unknown>> {
     return this._flags.all(context);
+  }
+
+  /**
+   * Registers the site's code block for a variant; the SDK runs it when that variant is served
+   * (plan.md Decisions 8 Dec item 93). Safe to call before modification has loaded.
+   */
+  variant(
+    experienceId: string,
+    keyOrBlocks: string | Record<string, () => void | (() => void)>,
+    block?: () => void | (() => void),
+  ): void {
+    registerVariantBlock(experienceId, keyOrBlocks, block);
   }
 
   // The typed reads are `variation` with a typed default: a served value of another type answers

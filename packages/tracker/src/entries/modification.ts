@@ -1,5 +1,8 @@
 import { createLogger } from '../shared/logger/logger.ts';
-import { findExperienceLink } from '../modification/shared/experienceLink.ts';
+import {
+  configUrl,
+  isDomainPayload,
+} from '../modification/shared/configUrl.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
 import { SDK_VERSION } from '../shared/version.ts';
 import {
@@ -7,6 +10,7 @@ import {
   readTokenClaims,
 } from '../modification/shared/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
+import { startRelease } from '../modification/variant.ts';
 import { defineVariantElement } from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
@@ -28,36 +32,33 @@ const PAGE_EVENT = 'intempt:page';
 
 const log = createLogger('Modification');
 
+async function fetchConfig(url: string): Promise<unknown> {
+  const res = await fetch(url, { credentials: 'omit' });
+  return res.ok ? res.json().catch(() => null) : null;
+}
+
 let loaded: DomainPayload | null = null;
 let session: SessionHandle | null = null;
 let stopWiring: (() => void) | null = null;
 
-/** The payload the link tag delivered; the handshake step (C-5.2, open) reads it from here. */
+/** The config file payload; the handshake step (C-5.2, open) reads it from here. */
 export function getLoadedPayload(): DomainPayload | null {
   return loaded;
 }
 
-function isPayload(value: unknown): value is DomainPayload {
-  const p = value as Partial<DomainPayload> | null;
-  return (
-    p !== null &&
-    typeof p === 'object' &&
-    p.v === 1 &&
-    Array.isArray(p.experiences)
-  );
-}
-
 /**
  * contracts.md C-6.3: `token` is the per-source client token, passed in code only; the experience
- * config is the payload fetched by the page's experience link tag (C-5.1). Never throws into the
+ * config is the config file payload (C-5.1), passed in by the launcher or fetched by token. Never throws into the
  * host page.
  */
 export async function init({
   token,
   shopify = false,
+  payload,
 }: {
   token: string;
   shopify?: boolean;
+  payload?: DomainPayload;
 }): Promise<void> {
   try {
     if (isCrawlerPage()) return;
@@ -79,16 +80,11 @@ export async function init({
         'no tracker on this page; modification sends no exposure until one starts',
       );
     }
-    const link = findExperienceLink();
-    if (!link) {
-      log.warn('no experience link tag; modification not started');
+    const body: unknown =
+      payload ?? (await fetchConfig(configUrl(token, EnvConfig.getCdnLink())));
+    if (!isDomainPayload(body)) {
+      log.warn('config file missing or not v1; modification idle');
       store.releaseRole('modification');
-      return;
-    }
-    const res = await fetch(link.href, { credentials: 'omit' });
-    const body: unknown = res.ok ? await res.json() : null;
-    if (!isPayload(body)) {
-      log.warn('experience payload missing or not v1; modification idle');
       return;
     }
     // Before the patterns are set: a live earlier tracker would react to them.
@@ -109,6 +105,7 @@ export async function init({
     defineVariantElement();
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
+    const stopRelease = startRelease(store);
     const stopExposure = startExposureSender({
       store,
       api,
@@ -133,6 +130,7 @@ export async function init({
     views?.onPage();
     stopWiring = () => {
       stopIds();
+      stopRelease();
       stopExposure();
       views?.dispose();
       document.removeEventListener(PAGE_EVENT, onPage);

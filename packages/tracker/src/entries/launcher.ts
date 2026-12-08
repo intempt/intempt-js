@@ -1,5 +1,9 @@
 import { claimTrackerRole } from '../modification/shared/trackerRole.ts';
-import { findExperienceLink } from '../modification/shared/experienceLink.ts';
+import {
+  configUrl,
+  isDomainPayload,
+} from '../modification/shared/configUrl.ts';
+import type { DomainPayload } from '../modification/payload.types.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
@@ -22,12 +26,16 @@ export interface SourceConfig {
 }
 
 type ModificationGlobal = {
-  init(args: { token: string; shopify?: boolean }): Promise<void>;
+  init(args: {
+    token: string;
+    shopify?: boolean;
+    payload?: DomainPayload;
+  }): Promise<void>;
 };
 
 export interface LauncherDeps {
   cdnLink: string;
-  hasExperienceLink: () => boolean;
+  fetchConfig: (url: string) => Promise<unknown>;
   claimTracker: () => boolean;
   syncIds: () => void;
   inject: (src: string, onLoad?: () => void) => void;
@@ -62,10 +70,14 @@ export function coreUrl(cfg: SourceConfig, cdnLink: string): string {
   return url.href;
 }
 
+export { configUrl };
+
 /**
  * Claims the tracker role and starts the ids sync BEFORE core so modification sees the first page
- * event, then loads core. contracts.md C-6.3: modification loads only when the Studio-inserted
- * experience link tag is in `document.head`. A second launcher on the page stands down.
+ * event, starts fetching the source's config file (plan.md item 96: no customer link tag, in
+ * parallel with core and its handshake), then loads core. Modification loads once a valid v1
+ * config file arrived; any other answer leaves core running alone. A second launcher on the page
+ * stands down.
  */
 export function runLauncher(cfg: SourceConfig, deps: LauncherDeps): void {
   if (!deps.claimTracker()) {
@@ -73,14 +85,20 @@ export function runLauncher(cfg: SourceConfig, deps: LauncherDeps): void {
     return;
   }
   deps.syncIds();
+  const config = deps
+    .fetchConfig(configUrl(cfg.token, deps.cdnLink))
+    .catch((): unknown => null);
   deps.inject(coreUrl(cfg, deps.cdnLink));
-  if (!deps.hasExperienceLink()) return;
-  // An IIFE cannot code-split: modification is a sibling file of the launcher's CDN directory.
-  const modUrl = new URL('modification.min.js', deps.cdnLink).href;
-  deps.inject(modUrl, () => {
-    void deps.modification()?.init({
-      token: cfg.token,
-      shopify: Boolean(cfg.extra?.shopify),
+  void config.then((payload) => {
+    if (!isDomainPayload(payload)) return;
+    // An IIFE cannot code-split: modification is a sibling file of the launcher's CDN directory.
+    const modUrl = new URL('modification.min.js', deps.cdnLink).href;
+    deps.inject(modUrl, () => {
+      void deps.modification()?.init({
+        token: cfg.token,
+        shopify: Boolean(cfg.extra?.shopify),
+        payload,
+      });
     });
   });
 }
@@ -88,7 +106,11 @@ export function runLauncher(cfg: SourceConfig, deps: LauncherDeps): void {
 export function browserDeps(nonce: string | undefined): LauncherDeps {
   return {
     cdnLink: EnvConfig.getCdnLink(),
-    hasExperienceLink: () => findExperienceLink() !== null,
+    fetchConfig: async (url) => {
+      const res = await fetch(url, { credentials: 'omit' });
+      if (!res.ok) return null;
+      return res.json().catch(() => null);
+    },
     claimTracker: claimTrackerRole,
     syncIds: () => void startIdsSync(getSharedStore()),
     inject: (src, onLoad) => {

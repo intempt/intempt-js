@@ -15,6 +15,7 @@ import { getLoadedPayload, init } from '../../src/entries/modification.ts';
 import {
   coreUrl,
   isSourceConfig,
+  configUrl,
   runLauncher,
   type LauncherDeps,
   type SourceConfig,
@@ -28,20 +29,12 @@ const b64 = (v: unknown) =>
 const TOKEN = `${b64({ alg: 'ES256' })}.${b64({ org: 'acme', project: 'shop', source: '1841503112918048768' })}.sig`;
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
 const PAYLOAD = {
-  v: 1,
+  v: 1 as const,
   sourceId: '1841503112918048768',
   orgTimezone: 'UTC',
   generatedAt: '2026-12-01T00:00:00Z',
   experiences: [],
 };
-
-function addLink(): void {
-  const l = document.createElement('link');
-  l.rel = 'preload';
-  l.setAttribute('as', 'fetch');
-  l.href = `https://cdn.example.com/experiences/${TOKEN}.json`;
-  document.head.appendChild(l);
-}
 
 function reset(): void {
   delete (window as unknown as Record<string, unknown>)[ROLE_REGISTRY_KEY];
@@ -70,28 +63,40 @@ describe('tracker entry', () => {
 });
 
 describe('modification init (C-6.3)', () => {
-  it('loads the payload from the link tag and claims its role', async () => {
+  it('fetches the config file by token when none is passed, and claims its role', async () => {
     claimTrackerRole();
-    addLink();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({ ok: true, json: async () => PAYLOAD })),
-    );
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => PAYLOAD,
+    }));
+    vi.stubGlobal('fetch', fetchMock);
     await init({ token: TOKEN });
+    expect((fetchMock.mock.calls[0] as unknown[])[0]).toBe(
+      `https://cdn.example.com/experiences/${TOKEN}.json`,
+    );
     expect(getLoadedPayload()).toEqual(PAYLOAD);
     expect(getSharedStore().ownsRole('modification')).toBe(true);
   });
 
-  it('does nothing without a link tag, and releases the role', async () => {
+  it('uses the payload the launcher already fetched and requests nothing', async () => {
+    claimTrackerRole();
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    await init({ token: TOKEN });
+    await init({ token: TOKEN, payload: PAYLOAD });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(getLoadedPayload()).toEqual(PAYLOAD);
+  });
+
+  it('releases the role when the config file is missing', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, json: async () => null })),
+    );
+    await init({ token: TOKEN });
     expect(getSharedStore().hasRole('modification')).toBe(false);
   });
 
   it('refuses a value that is not a token, before any request', async () => {
-    addLink();
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     await init({ token: 'not-a-token' });
@@ -100,7 +105,6 @@ describe('modification init (C-6.3)', () => {
   });
 
   it('never throws when the payload request fails', async () => {
-    addLink();
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => {
@@ -125,7 +129,7 @@ function deps(over: Partial<LauncherDeps> = {}) {
   const loads: Array<(() => void) | undefined> = [];
   const d: LauncherDeps = {
     cdnLink: CDN_LINK,
-    hasExperienceLink: () => false,
+    fetchConfig: vi.fn(async () => PAYLOAD),
     claimTracker: () => true,
     syncIds: vi.fn(),
     inject: (src, onLoad) => {
@@ -138,7 +142,9 @@ function deps(over: Partial<LauncherDeps> = {}) {
   return { d, injected, loads };
 }
 
-describe('launcher (C-6.3: link tag is the only switch)', () => {
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+describe('launcher (plan.md item 96: config file first, no link tag)', () => {
   it('builds the legacy core url with `source` (not sourceId) and extras', () => {
     const url = new URL(
       coreUrl({ ...CFG, extra: { shopify: 'true' } }, CDN_LINK),
@@ -153,54 +159,98 @@ describe('launcher (C-6.3: link tag is the only switch)', () => {
     });
   });
 
-  it('claims the tracker role, syncs ids, then injects core only without a link tag', () => {
+  it('puts the config url in one place: the CDN root experiences folder, by token', () => {
+    expect(configUrl(TOKEN, CDN_LINK)).toBe(
+      `https://cdn.example.com/experiences/${TOKEN}.json`,
+    );
+  });
+
+  it('claims the role, syncs ids, starts the config fetch, then injects core', async () => {
     const order: string[] = [];
     const { d, injected } = deps({
       claimTracker: () => (order.push('claim'), true),
       syncIds: () => void order.push('sync'),
+      fetchConfig: async () => (order.push('fetch'), null),
       inject: (src) => (order.push('inject'), void injected.push(src)),
     });
     runLauncher(CFG, d);
-    expect(order).toEqual(['claim', 'sync', 'inject']);
+    await settle();
+    expect(order).toEqual(['claim', 'sync', 'fetch', 'inject']);
     expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
   });
 
-  it('stands down when another tracker owns the page', () => {
-    const { d, injected } = deps({ claimTracker: () => false });
+  it('fetches the config file by token', async () => {
+    const { d } = deps();
     runLauncher(CFG, d);
-    expect(injected).toEqual([]);
-    expect(d.syncIds).not.toHaveBeenCalled();
+    await settle();
+    expect(d.fetchConfig).toHaveBeenCalledWith(configUrl(TOKEN, CDN_LINK));
   });
 
-  it('injects the sibling modification bundle when the link tag exists', () => {
-    const { d, injected } = deps({ hasExperienceLink: () => true });
+  it('stands down when another tracker owns the page', async () => {
+    const { d, injected } = deps({ claimTracker: () => false });
     runLauncher(CFG, d);
+    await settle();
+    expect(injected).toEqual([]);
+    expect(d.syncIds).not.toHaveBeenCalled();
+    expect(d.fetchConfig).not.toHaveBeenCalled();
+  });
+
+  it('injects the sibling modification bundle once the config file is valid', async () => {
+    const { d, injected } = deps();
+    runLauncher(CFG, d);
+    await settle();
     expect(injected).toEqual([
       coreUrl(CFG, CDN_LINK),
       'https://cdn.example.com/v1/modification.min.js',
     ]);
   });
 
-  it('calls modification init with the token once the bundle loads', () => {
-    const init = vi.fn(async () => {});
-    const { d, loads } = deps({
-      hasExperienceLink: () => true,
-      modification: () => ({ init }),
-    });
-    runLauncher({ ...CFG, extra: { shopify: 'true' } }, d);
-    loads[1]?.();
-    expect(init).toHaveBeenCalledWith({ token: TOKEN, shopify: true });
+  it.each([
+    ['no file', null],
+    ['not v1', { ...PAYLOAD, v: 2 }],
+    ['no experiences array', { v: 1 }],
+  ])('leaves core alone when the config file is %s', async (_n, body) => {
+    const { d, injected } = deps({ fetchConfig: async () => body });
+    runLauncher(CFG, d);
+    await settle();
+    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
   });
 
-  it('passes shopify false when the source is not a Shopify embed', () => {
-    const init = vi.fn(async () => {});
-    const { d, loads } = deps({
-      hasExperienceLink: () => true,
-      modification: () => ({ init }),
+  it('leaves core alone when the config fetch rejects', async () => {
+    const { d, injected } = deps({
+      fetchConfig: async () => {
+        throw new Error('offline');
+      },
     });
     runLauncher(CFG, d);
+    await settle();
+    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
+  });
+
+  it('calls modification init with the token and the fetched payload once the bundle loads', async () => {
+    const init = vi.fn(async () => {});
+    const { d, loads } = deps({ modification: () => ({ init }) });
+    runLauncher({ ...CFG, extra: { shopify: 'true' } }, d);
+    await settle();
     loads[1]?.();
-    expect(init).toHaveBeenCalledWith({ token: TOKEN, shopify: false });
+    expect(init).toHaveBeenCalledWith({
+      token: TOKEN,
+      shopify: true,
+      payload: PAYLOAD,
+    });
+  });
+
+  it('passes shopify false when the source is not a Shopify embed', async () => {
+    const init = vi.fn(async () => {});
+    const { d, loads } = deps({ modification: () => ({ init }) });
+    runLauncher(CFG, d);
+    await settle();
+    loads[1]?.();
+    expect(init).toHaveBeenCalledWith({
+      token: TOKEN,
+      shopify: false,
+      payload: PAYLOAD,
+    });
   });
 
   it('validates the per-source config shape (C-7.4)', () => {
@@ -227,7 +277,6 @@ describe('modification init wiring', () => {
 
   async function start(shopify: boolean) {
     claimTrackerRole();
-    addLink();
     const productView = vi.fn();
     (window as unknown as Record<string, unknown>).intempt = {
       isUserOptIn: () => true,
@@ -303,7 +352,6 @@ describe('modification init wiring', () => {
 
   it('stays idle on a payload that is not v1 with an experiences list', async () => {
     claimTrackerRole();
-    addLink();
     for (const bad of [null, { v: 2, experiences: [] }, { v: 1 }, 'x']) {
       vi.stubGlobal(
         'fetch',
@@ -330,13 +378,17 @@ describe('modification init wiring', () => {
     afterEach(() => resetLogger());
     const msgs = () => records.map((r) => r.message).join('|');
 
-    it('warns for a non-token, a missing link and a missing tracker', async () => {
+    it('warns for a non-token, a missing config file and a missing tracker', async () => {
       await init({ token: 'nope' });
       expect(msgs()).toContain('per-source client token');
       records.length = 0;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ({ ok: false, json: async () => null })),
+      );
       await init({ token: TOKEN });
       expect(msgs()).toContain('no tracker on this page');
-      expect(msgs()).toContain('no experience link tag');
+      expect(msgs()).toContain('config file missing or not v1');
     });
 
     it('does not warn about a tracker when one owns the page', async () => {
@@ -346,7 +398,6 @@ describe('modification init wiring', () => {
 
     it('warns on a payload that is not v1 and sets no patterns without any', async () => {
       claimTrackerRole();
-      addLink();
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => ({ ok: true, json: async () => PAYLOAD })),

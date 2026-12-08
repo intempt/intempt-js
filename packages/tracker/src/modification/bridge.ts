@@ -33,6 +33,14 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   const batcher = createShortBatcher(deps, doFetch);
   const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, (detail) => {
     if (!deps.isOptedIn()) return;
+    if (detail.kind === 'flag') {
+      const ids = deps.store.get('ids');
+      const session = deps.store.get('session');
+      // Flags are only exposed on the short-token route (C-5.7): the long route has no flag item.
+      if (!ids || !session || !isShortToken(session.clientToken)) return;
+      batcher.add(detail, session.clientToken, session.token, ids);
+      return;
+    }
     const ids = deps.store.get('ids');
     const session = deps.store.get('session');
     if (!ids || !session) {
@@ -180,13 +188,21 @@ function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
       token = clientToken;
       sessionToken = session;
       ids = current;
-      queue.push({
-        experienceId: detail.experienceId,
-        variantId:
-          detail.variantKey === null ? null : (detail.variantId ?? null),
-        variantKey: detail.variantKey,
-        at: (deps.now ?? Date.now)(),
-      });
+      queue.push(
+        detail.kind === 'flag'
+          ? {
+              key: detail.flagKey,
+              variationId: detail.variationId,
+              at: (deps.now ?? Date.now)(),
+            }
+          : {
+              experienceId: detail.experienceId,
+              variantId:
+                detail.variantKey === null ? null : (detail.variantId ?? null),
+              variantKey: detail.variantKey,
+              at: (deps.now ?? Date.now)(),
+            },
+      );
       if (queue.length >= EXPOSE_BATCH_MAX) flush();
       else if (timer === null) timer = setTimeout(flush, EXPOSE_FLUSH_MS);
     },

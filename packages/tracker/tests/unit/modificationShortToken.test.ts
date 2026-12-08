@@ -88,6 +88,22 @@ describe('batched expose with a short token (C-5.7)', () => {
       source: 'block',
     });
 
+  it('sends a flag exposure as a {key, variationId, at} item beside experiences (plan.md item 95)', async () => {
+    const f = setup();
+    expose('e1');
+    dispatchExposure({ kind: 'flag', flagKey: 'new-nav', variationId: 7 });
+    await vi.advanceTimersByTimeAsync(100);
+    const body = JSON.parse(
+      (f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(body.exposures).toHaveLength(2);
+    expect(body.exposures[1]).toEqual({
+      key: 'new-nav',
+      variationId: 7,
+      at: 42,
+    });
+  });
+
   it('sends exposures raised together as ONE POST /v1/expose', async () => {
     const f = setup();
     expose('e1');

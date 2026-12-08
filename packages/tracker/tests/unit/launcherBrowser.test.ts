@@ -6,7 +6,6 @@ import {
   getSharedStore,
   resetSharedStore,
 } from '../../src/modification/shared/store.ts';
-import { findExperienceLink } from '../../src/modification/shared/experienceLink.ts';
 
 const CDN = 'https://cdn.example.com/v1/intempt.min.js';
 
@@ -40,21 +39,35 @@ describe('browserDeps', () => {
     expect(el.onload).toBeNull();
   });
 
-  it('reads the CDN link, the claim, the link tag and the modification global', () => {
+  it('reads the CDN link, the claim and the modification global', () => {
     const d = browserDeps(undefined);
     expect(d.cdnLink).toBe(CDN);
-    expect(d.hasExperienceLink()).toBe(false);
-    const l = document.createElement('link');
-    l.rel = 'preload';
-    l.setAttribute('as', 'fetch');
-    l.href = 'https://cdn.example.com/experiences/abc.json';
-    document.head.appendChild(l);
-    expect(d.hasExperienceLink()).toBe(true);
     expect(d.claimTracker()).toBe(true);
     expect(d.modification()).toBeUndefined();
     const g = { init: vi.fn() };
     (window as unknown as Record<string, unknown>).IntemptModification = g;
     expect(d.modification()).toBe(g);
+  });
+
+  it('fetchConfig returns the parsed body, and null for a failed or unparsable answer', async () => {
+    const d = browserDeps(undefined);
+    const f = vi.fn(async () => new Response('{"v":1}', { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    expect(await d.fetchConfig('https://x.test/c.json')).toEqual({ v: 1 });
+    expect(f).toHaveBeenCalledWith('https://x.test/c.json', {
+      credentials: 'omit',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('x', { status: 404 })),
+    );
+    expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('not json', { status: 200 })),
+    );
+    expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it('syncIds publishes the core cookie ids to the shared store', () => {
@@ -67,11 +80,5 @@ describe('browserDeps', () => {
     });
     document.cookie = 'profileId=; Max-Age=0; path=/';
     document.cookie = 'intempt_session=; Max-Age=0; path=/';
-  });
-
-  it('finds no experience link without a head', () => {
-    expect(
-      findExperienceLink({ head: null } as unknown as Document),
-    ).toBeNull();
   });
 });
