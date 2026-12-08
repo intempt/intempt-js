@@ -3,6 +3,12 @@ import type { IntemptConfig } from '../intemptJs/types/intemptJs.types.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
 import { claimTrackerRole } from '../modification/shared/trackerRole.ts';
+import {
+  extractStubPromises,
+  extractStubQueue,
+  removeStubScriptTag,
+  replayQueuedCalls,
+} from '../loaders/sdkLoader.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
 
 export { claimTrackerRole };
@@ -34,6 +40,8 @@ export function init(options: TrackerOptions): IntemptJs | null {
     throw new Error('intemptjs init: a non-empty `token` is required.');
   }
   if (typeof window === 'undefined') return null;
+  const stubQueue = extractStubQueue();
+  const stubPromises = extractStubPromises();
   const instance = initTracker(
     {
       token: options.token,
@@ -54,7 +62,13 @@ export function init(options: TrackerOptions): IntemptJs | null {
   );
   // The script-tag build replaces the snippet's stub with the instance; customer page code calls
   // window.intempt.track / consent, so the npm and launcher path must offer the same global.
-  if (instance) window.intempt = instance;
+  if (instance) {
+    window.intempt = instance;
+    if (stubQueue) {
+      replayQueuedCalls(instance, stubQueue, stubPromises);
+      removeStubScriptTag();
+    }
+  }
   return instance;
 }
 

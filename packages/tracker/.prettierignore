@@ -26,3 +26,6 @@ playwright-report/
 
 # TypeDoc output
 docs/api-generated/
+
+# Pinned copy of the frozen build source (plan.md item 84); never reformatted.
+frozen

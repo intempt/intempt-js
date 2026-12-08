@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntemptJs } from '../../src/intemptJs/intemptJs.ts';
 import { init } from '../../src/entries/tracker.ts';
-import { resetSharedStore } from '../../src/modification/shared/store.ts';
+import {
+  ROLE_REGISTRY_KEY,
+  resetSharedStore,
+} from '../../src/modification/shared/store.ts';
 
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 let urls: string[] = [];
@@ -23,6 +26,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as { intempt?: unknown }).intempt;
+  delete (window as unknown as Record<string, unknown>)[ROLE_REGISTRY_KEY];
   resetSharedStore();
 });
 
@@ -46,5 +50,24 @@ describe('short-token path (CJS-6)', () => {
     expect(window.intempt).toBe(instance);
     expect(typeof window.intempt?.track).toBe('function');
     expect(typeof window.intempt?.consent).toBe('function');
+  });
+});
+
+describe('stub queue on the token path (CJS-7)', () => {
+  it('replays calls queued by the snippet stub before init, in order', () => {
+    const queue = [
+      { method: 'identify', args: [{ userId: 'u1' }] },
+      { method: 'optOut', args: [] },
+    ];
+    (window as { intempt?: unknown }).intempt = { _queue: queue };
+    const identify = vi.spyOn(IntemptJs.prototype, 'identify');
+    const optOut = vi.spyOn(IntemptJs.prototype, 'optOut');
+    init({ token: SHORT });
+    expect(identify).toHaveBeenCalledWith({ userId: 'u1' });
+    expect(optOut).toHaveBeenCalledTimes(1);
+    expect(identify.mock.invocationCallOrder[0]).toBeLessThan(
+      optOut.mock.invocationCallOrder[0],
+    );
+    expect(queue).toHaveLength(0);
   });
 });

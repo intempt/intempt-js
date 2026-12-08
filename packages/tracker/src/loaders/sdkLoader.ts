@@ -155,7 +155,7 @@ function getIntemptConfig(): IntemptConfig {
  * Extracts queued calls from stub if it exists
  * Checks multiple possible queue property names for compatibility
  */
-function extractStubQueue(): QueuedCall[] | null {
+export function extractStubQueue(): QueuedCall[] | null {
   if (!window.intempt) return null;
 
   const stub = window.intempt as IntemptStub;
@@ -171,7 +171,7 @@ function extractStubQueue(): QueuedCall[] | null {
 /**
  * Extracts pending promises from stub if it exists
  */
-function extractStubPromises(): PendingStubPromise[] | null {
+export function extractStubPromises(): PendingStubPromise[] | null {
   if (!window.intempt) return null;
 
   const stub = window.intempt as IntemptStub;
@@ -223,7 +223,7 @@ function findStubScriptTag(): HTMLScriptElement | null {
  * Removes the stub script tag from the DOM
  * Only removes if stub was detected and processed
  */
-function removeStubScriptTag(): void {
+export function removeStubScriptTag(): void {
   try {
     const stubScript = findStubScriptTag();
     if (stubScript && stubScript.parentNode) {
@@ -244,7 +244,7 @@ function removeStubScriptTag(): void {
  * Important: For async `recommendation()` calls we resolve stub promises in FIFO order.
  * This is robust and avoids brittle JSON.stringify matching.
  */
-function replayQueuedCalls(
+export function replayQueuedCalls(
   realIntempt: IntemptJs,
   queue: QueuedCall[],
   pendingPromises: PendingStubPromise[] | null,

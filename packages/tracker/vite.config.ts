@@ -20,7 +20,7 @@ const iife = (input: string, file: string, name: string) => ({
 });
 
 const rollupByTarget = {
-  core: iife('src/main.ts', 'intempt.min.js', 'IntemptSDK'),
+  core: iife('frozen/src/main.ts', 'intempt.min.js', 'IntemptSDK'),
   launcher: iife(
     'src/entries/launcher.iife.ts',
     'launcher.min.js',

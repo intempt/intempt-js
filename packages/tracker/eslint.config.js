@@ -39,6 +39,7 @@ export default tseslint.config(
     // bundle output — linting it produces thousands of meaningless findings.
     ignores: [
       'dist/**',
+      'frozen/**',
       'coverage/**',
       'reports/**',
       '.stryker-tmp/**',
