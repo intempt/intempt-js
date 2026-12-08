@@ -8,11 +8,61 @@ import { isCrawlerPage } from '../guard/crawlerCheck.ts';
 export { claimTrackerRole };
 
 /**
+ * Every query parameter the script-tag snippet accepted, as a typed option (plan.md Decisions 8 Dec
+ * item 82). `token` replaces `organization`, `project`, `source` and `key`: the short token is
+ * opaque and the gateway resolves the ids from it (contracts.md C-7.2b), so none of the four is
+ * offered here.
+ */
+export interface TrackerOptions {
+  token: string;
+  shopify?: boolean;
+  magento?: boolean;
+  ignoreDnt?: boolean;
+  piiScrubbing?: IntemptConfig['piiScrubbing'];
+  autocapture?: IntemptConfig['autocapture'];
+  useIpAddressForGeolocation?: boolean;
+  apiHost?: string;
+  allowBots?: boolean;
+}
+
+/**
+ * `init({ token, ...options })`: the npm entry for bundler, SPA and SSR apps. On the server (no
+ * `window`) it does nothing and returns null, so a shared module can call it unconditionally.
+ */
+export function init(options: TrackerOptions): IntemptJs | null {
+  if (typeof options?.token !== 'string' || options.token === '') {
+    throw new Error('intemptjs init: a non-empty `token` is required.');
+  }
+  if (typeof window === 'undefined') return null;
+  return initTracker(
+    {
+      token: options.token,
+      organization: '',
+      project: '',
+      sourceId: '',
+      writeKey: '',
+      shopify: options.shopify ?? false,
+      magento: options.magento ?? false,
+      ignore_dnt: options.ignoreDnt,
+      piiScrubbing: options.piiScrubbing,
+      autocapture: options.autocapture,
+      useIpAddressForGeolocation: options.useIpAddressForGeolocation,
+      apiHost: options.apiHost,
+      allowBots: options.allowBots ?? false,
+    },
+    options.allowBots === true,
+  );
+}
+
+/**
  * npm `intempt-tracker` entry. Returns null when this instance must stand down, a crawler included. The ids sync is
  * installed before core starts so modification sees the first page event.
  */
-export function initTracker(config: IntemptConfig): IntemptJs | null {
-  if (isCrawlerPage() || !claimTrackerRole()) return null;
+export function initTracker(
+  config: IntemptConfig,
+  allowBots = false,
+): IntemptJs | null {
+  if ((!allowBots && isCrawlerPage()) || !claimTrackerRole()) return null;
   startIdsSync(getSharedStore());
   return new IntemptJs(config);
 }

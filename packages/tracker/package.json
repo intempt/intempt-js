@@ -1,7 +1,7 @@
 {
   "name": "intemptjs",
   "version": "7.0.0",
-  "description": "Intempt JS SDK — event tracking, identity, and DOM-level experience delivery for the browser.",
+  "description": "Intempt JS SDK \u2014 event tracking, identity, and DOM-level experience delivery for the browser.",
   "keywords": [
     "intempt",
     "analytics",
@@ -22,14 +22,24 @@
   "license": "MIT",
   "author": "Intempt",
   "type": "module",
-  "browser": "./dist/intempt.min.js",
+  "main": "./dist/lib/tracker.cjs",
+  "module": "./dist/lib/tracker.js",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./dist/lib/tracker.js",
+      "require": "./dist/lib/tracker.cjs"
+    }
+  },
   "unpkg": "./dist/intempt.min.js",
   "jsdelivr": "./dist/intempt.min.js",
   "files": [
     "dist",
     "README.md",
     "USAGE.md",
-    "LICENSE"
+    "LICENSE",
+    "types"
   ],
   "engines": {
     "node": ">=18"
@@ -45,6 +55,7 @@
     "build:dev": "tsc && vite build --mode development --minify false && BUILD_TARGET=launcher vite build --mode development --minify false && BUILD_TARGET=modification vite build --mode development --minify false && BUILD_TARGET=lib vite build --mode development --minify false",
     "test": "cypress run",
     "test:unit": "vitest run",
+    "test:ssr": "vitest run --config vitest.ssr.config.ts",
     "test:unit:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:mutation": "stryker run",
@@ -58,7 +69,8 @@
     "format:check": "prettier --check .",
     "size": "size-limit",
     "docs:api": "typedoc",
-    "scan:secrets": "node scripts/scanBundleSecrets.js"
+    "scan:secrets": "node scripts/scanBundleSecrets.js",
+    "verify:consumer": "node scripts/verifyConsumer.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

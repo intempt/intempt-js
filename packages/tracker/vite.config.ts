@@ -32,11 +32,25 @@ const rollupByTarget = {
     'IntemptModificationBundle',
   ),
   lib: {
+    // Without 'strict' Vite's app mode tree-shakes the entries' exports away (the shipped lib
+    // build exported nothing).
+    preserveEntrySignatures: 'strict' as const,
     input: {
       tracker: 'src/entries/tracker.ts',
       modification: 'src/entries/modification.ts',
     },
-    output: { entryFileNames: '[name].js', format: 'es' as const },
+    output: [
+      {
+        entryFileNames: '[name].js',
+        chunkFileNames: 'assets/[name]-[hash].js',
+        format: 'es' as const,
+      },
+      {
+        entryFileNames: '[name].cjs',
+        chunkFileNames: 'assets/[name]-[hash].cjs',
+        format: 'cjs' as const,
+      },
+    ],
   },
 }[target];
 
@@ -55,7 +69,7 @@ export default defineConfig({
   build: {
     outDir: target === 'lib' ? 'dist/lib/' : 'dist/',
     // The core build runs first and clears dist/; the others add to it.
-    emptyOutDir: target === 'core',
+    emptyOutDir: target === 'core' || target === 'lib',
     minify: 'terser', // Switch to terser for better control
     rollupOptions: {
       ...rollupByTarget,
