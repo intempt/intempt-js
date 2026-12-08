@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handshake } from '../../src/modification/handshake.ts';
-import { startSession } from '../../src/modification/stream.ts';
 import { startExposureSender } from '../../src/modification/bridge.ts';
 import { dispatchExposure } from '../../src/modification/shared/events.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
@@ -50,23 +49,6 @@ describe('handshake with a short source token (C-7.2b, C-5.7)', () => {
     expect((f.mock.calls[0] as unknown as [string])[0]).toBe(
       'https://api.test/v1/o/projects/p/optimization/handshake',
     );
-  });
-});
-
-describe('session with a short token', () => {
-  it('opens no stream (decision 5 is open) and refreshes at expiry', async () => {
-    const makeStream = vi.fn();
-    const timers: number[] = [];
-    const d = deps(reply(200, ok), SHORT);
-    d.store.set('ids', ids);
-    const h = startSession({
-      ...d,
-      makeStream,
-      setTimer: (_cb, ms) => timers.push(ms),
-    });
-    await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0));
-    h.stop();
-    expect(makeStream).not.toHaveBeenCalled();
   });
 });
 

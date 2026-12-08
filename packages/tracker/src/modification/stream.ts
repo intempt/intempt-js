@@ -6,6 +6,7 @@ import {
   type Assignment,
 } from './assignments.ts';
 import { isShortToken } from './shared/sourceAuth.ts';
+import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
 
 const log = createLogger('Stream');
@@ -17,7 +18,10 @@ export interface StreamLike {
   onerror: ((e: Event) => void) | null;
 }
 
-export type StreamFactory = (url: string) => StreamLike;
+export type StreamFactory = (
+  url: string,
+  opts?: { headers: Record<string, string> },
+) => StreamLike;
 
 const CLOSED = 2;
 const POLL_MS = 60_000;
@@ -52,14 +56,17 @@ export function attachStream(
 }
 
 /**
- * The one place the stream URL is decided. A short token has none: a browser EventSource cannot
- * send `Authorization: Source` and how it authenticates `/v1/stream` is an open decision (plan.md,
- * decision 5), so the session just re-handshakes at token expiry until that lands.
+ * The one place the stream URL is decided. A short token streams over `POST ${api}/stream` with
+ * its credentials in headers (plan.md Decisions 8 Dec item 87a); a legacy token keeps the
+ * EventSource URL with the session token in the query.
  */
-function streamUrl(deps: HandshakeDeps, sessionToken: string): string | null {
-  if (isShortToken(deps.clientToken)) return null;
+function streamUrl(deps: HandshakeDeps, sessionToken: string): string {
+  if (isShortToken(deps.clientToken)) return `${deps.api}/stream`;
   return `${deps.api}/${deps.organization}/projects/${deps.project}/experiences/stream?token=${encodeURIComponent(sessionToken)}`;
 }
+
+const BACKOFF_START_MS = 1000;
+const BACKOFF_MAX_MS = 60_000;
 
 export interface SessionDeps extends HandshakeDeps {
   /** The handshake posts profile, session and user ids, so it waits for the tracker's opt-in. */
@@ -79,8 +86,13 @@ export interface SessionHandle {
  * "falls back to polling"). A bot answer (no token) ends the loop: nothing to refresh.
  */
 export function startSession(deps: SessionDeps): SessionHandle {
-  const makeStream =
-    deps.makeStream ?? ((url) => new EventSource(url) as unknown as StreamLike);
+  const makeStream: StreamFactory =
+    deps.makeStream ??
+    ((url, opts) =>
+      opts
+        ? createFetchStream(url, opts)
+        : (new EventSource(url) as unknown as StreamLike));
+  let backoff = BACKOFF_START_MS;
   const setT = deps.setTimer ?? ((cb, ms) => setTimeout(cb, ms));
   const clearT =
     deps.clearTimer ??
@@ -112,22 +124,37 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (result.status === 'failed') return schedule(POLL_MS);
     const res = result.response;
     const url = streamUrl(deps, res.token);
-    if (url !== null) {
-      try {
-        stream = makeStream(url);
-      } catch (error) {
-        log.warn('stream unavailable; polling', error);
-        return schedule(POLL_MS);
-      }
-      attachStream(stream, deps.store, deps.now);
-      const current = stream;
-      current.onerror = () => {
-        if (current.readyState === CLOSED) {
-          closeStream();
-          schedule(POLL_MS);
-        }
-      };
+    const short = isShortToken(deps.clientToken);
+    try {
+      stream = short
+        ? makeStream(url, {
+            headers: {
+              Authorization: `Source ${deps.clientToken}`,
+              'X-Intempt-Session': res.token,
+            },
+          })
+        : makeStream(url);
+    } catch (error) {
+      log.warn('stream unavailable; polling', error);
+      return schedule(POLL_MS);
     }
+    attachStream(stream, deps.store, deps.now);
+    const current = stream;
+    if (short) {
+      for (const type of ['segments', 'assignments']) {
+        current.addEventListener(type, () => {
+          backoff = BACKOFF_START_MS;
+        });
+      }
+    }
+    current.onerror = () => {
+      if (current.readyState !== CLOSED) return;
+      closeStream();
+      if (!short) return schedule(POLL_MS);
+      schedule(backoff);
+      backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+      return;
+    };
     const left = Date.parse(res.expiresAt) - (deps.now?.() ?? Date.now());
     schedule(
       Number.isFinite(left) ? Math.max(left - EXPIRY_SKEW_MS, 1000) : POLL_MS,
