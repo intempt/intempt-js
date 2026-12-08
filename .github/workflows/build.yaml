@@ -93,6 +93,12 @@ jobs:
       - name: Check Reserved Words in Bundle
         run: node scripts/checkReservedWords.js
 
+      # The launcher (served at v1/<token>) is only built and kept as an artefact here; nothing
+      # uploads it to S3 yet (plan.md Decisions 8 Dec items 83, 85).
+      - name: Build launcher
+        working-directory: .
+        run: pnpm --filter intempt-launcher run build
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@ffc08eae7350b1061d7de219e2135c75561fb680 # master
         with:
@@ -112,6 +118,7 @@ jobs:
           path: |
             packages/tracker/dist/intempt.min.js
             packages/tracker/dist-manifest/intempt.min.js.manifest.json
+            apps/launcher/dist/launcher.js
           retention-days: 90
 
       - name: Create invalidation

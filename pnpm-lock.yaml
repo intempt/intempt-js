@@ -169,6 +169,28 @@ importers:
 
   .: {}
 
+  apps/launcher:
+    dependencies:
+      intemptjs:
+        specifier: workspace:*
+        version: link:../../packages/tracker
+    devDependencies:
+      jsdom:
+        specifier: ^30.0.1
+        version: 30.0.1
+      prettier:
+        specifier: ^3.9.6
+        version: 3.9.6
+      typescript:
+        specifier: ^5.4.4
+        version: 5.4.4
+      vite:
+        specifier: ^6.4.3
+        version: 6.4.5(@types/node@20.12.5)(jiti@2.7.0)(terser@5.44.1)(yaml@2.9.0)
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@types/node@20.12.5)(@vitest/coverage-v8@4.1.12)(jsdom@30.0.1)(vite@6.4.5(@types/node@20.12.5)(jiti@2.7.0)(terser@5.44.1)(yaml@2.9.0))
+
   packages/tracker:
     devDependencies:
       '@eslint/js':
