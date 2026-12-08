@@ -138,3 +138,67 @@ describe('batched expose with a short token (C-5.7)', () => {
     expect(sizes).toEqual([100, 1]);
   });
 });
+
+describe('expose on the short path: session header and arm adoption (C-5.7 ARM RULE)', () => {
+  let stop: (() => void) | null = null;
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    stop?.();
+    vi.useRealTimers();
+  });
+
+  const setup = (results: unknown[]) => {
+    const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('session', { token: 'sess', expiresAt: 'x', clientToken: SHORT });
+    const f = vi.fn(
+      async () => new Response(JSON.stringify({ results }), { status: 200 }),
+    );
+    stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      organization: '',
+      project: '',
+      sourceId: '',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 42,
+    });
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'mine',
+      variantId: 'v-mine',
+      source: 'block',
+    });
+    return { store, f };
+  };
+
+  it('sends the handshake session token in X-Intempt-Session', async () => {
+    const { f } = setup([]);
+    await vi.advanceTimersByTimeAsync(100);
+    const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect((init.headers as Record<string, string>)['X-Intempt-Session']).toBe(
+      'sess',
+    );
+  });
+
+  it('adopts the stored arm of a deduped item, for the next navigation', async () => {
+    const { store } = setup([
+      {
+        index: 0,
+        status: 'deduped',
+        arm: { variantId: 'v-stored', variantKey: 'stored' },
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.get('answers')?.e1?.variantKey).toBe('stored');
+    expect(store.get('arms')?.e1).toBe('v-stored');
+  });
+
+  it('drops rejected and noop items without retry or change', async () => {
+    const { store, f } = setup([{ index: 0, status: 'rejected', reason: 'x' }]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(store.get('answers')?.e1).toBeUndefined();
+  });
+});

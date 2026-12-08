@@ -8,6 +8,7 @@ import { extractProductId } from './shared/productPage.ts';
 import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
 import { isShortToken } from './shared/sourceAuth.ts';
+import { mergeAssignments } from './assignments.ts';
 
 const log = createLogger('ModificationBridge');
 
@@ -41,7 +42,7 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       return;
     }
     if (isShortToken(session.clientToken)) {
-      batcher.add(detail, session.clientToken, ids);
+      batcher.add(detail, session.clientToken, session.token, ids);
       return;
     }
     const identification = {
@@ -81,6 +82,40 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   };
 }
 
+/**
+ * C-5.7 ARM RULE: when the server already holds a different arm for this visitor the item comes
+ * back `deduped` with that arm, and the SDK adopts it. It is only stored (the same write a
+ * stream push makes), so it shows from the next navigation and never swaps what is on screen.
+ * `rejected` and `noop` items are dropped, not retried.
+ */
+function adoptStoredArms(
+  store: Store,
+  sent: Record<string, unknown>[],
+  answer: unknown,
+): void {
+  const results = (answer as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return;
+  const adopted = [];
+  for (const r of results as {
+    index?: number;
+    status?: string;
+    arm?: { variantId?: string; variantKey?: string };
+  }[]) {
+    if (r?.status !== 'deduped' || !r.arm || typeof r.index !== 'number')
+      continue;
+    const experienceId = sent[r.index]?.experienceId;
+    if (typeof experienceId !== 'string') continue;
+    adopted.push({
+      experienceId,
+      variantId: r.arm.variantId ?? null,
+      variantKey: r.arm.variantKey ?? null,
+      control: false,
+      stored: true,
+    });
+  }
+  if (adopted.length > 0) mergeAssignments(store, adopted);
+}
+
 const EXPOSE_BATCH_MAX = 100;
 const EXPOSE_FLUSH_MS = 50;
 
@@ -95,6 +130,7 @@ type BatchIds = { profileId: string; sessionId: string; userId?: string };
 function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
   const queue: Record<string, unknown>[] = [];
   let token = '';
+  let sessionToken = '';
   let ids: BatchIds | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -118,9 +154,15 @@ function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Source ${token}`,
+          'X-Intempt-Session': sessionToken,
         },
         body: JSON.stringify(body),
-      }).catch((error: unknown) => log.warn('exposure not delivered', error));
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((answer: unknown) =>
+          adoptStoredArms(deps.store, exposures, answer),
+        )
+        .catch((error: unknown) => log.warn('exposure not delivered', error));
     }
   };
   const onHide = (): void => flush();
@@ -129,8 +171,14 @@ function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
   }
 
   return {
-    add(detail: ExposureDetail, clientToken: string, current: BatchIds): void {
+    add(
+      detail: ExposureDetail,
+      clientToken: string,
+      session: string,
+      current: BatchIds,
+    ): void {
       token = clientToken;
+      sessionToken = session;
       ids = current;
       queue.push({
         experienceId: detail.experienceId,
