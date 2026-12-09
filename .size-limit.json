@@ -18,5 +18,17 @@
     "limit": "122 kB",
     "gzip": false,
     "brotli": false
+  },
+  {
+    "name": "modification.min.js — gzip (loaded only on pages with an experience link tag; limit provisional, never measured)",
+    "path": "dist/modification.min.js",
+    "limit": "15 kB",
+    "gzip": true
+  },
+  {
+    "name": "launcher.min.js — gzip (per-source launcher body; new gate, pinned ~2% over measured 3.49 kB)",
+    "path": "dist/launcher.min.js",
+    "limit": "3.55 kB",
+    "gzip": true
   }
 ]

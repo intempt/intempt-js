@@ -137,6 +137,56 @@ export default tseslint.config(
   },
 
   {
+    // Package boundary (INT-8032 T6.1): tracker and modification never import each other, so each
+    // can ship alone. Direct imports only: `src/intemptJs/intemptJs.ts` still pulls the legacy
+    // ChoicesModule until the web editor / choose-web removal (T6.8), so a transitive check would
+    // fail today.
+    files: [
+      'src/entries/tracker.ts',
+      'src/intemptJs/modules/autoTracker/**/*.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // `modification/shared/**` is the neutral contract surface (C-6.1/C-6.2: store, events,
+              // roles, ids) that both packages and the launcher use.
+              group: [
+                '**/modification/*.ts',
+                '**/modification/adapters/**',
+                '**/entries/modification*',
+              ],
+              message: 'tracker code must not import modification code.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/modification/**/*.ts', 'src/entries/modification*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '**/intemptJs/intemptJs.ts',
+                '**/intemptJs/modules/autoTracker/**',
+                '**/entries/tracker*',
+              ],
+              message: 'modification code must not import tracker code.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
+  {
     // Test files legitimately use `any` to poke at internals and `console` to
     // report, and they never ship. No point warning about either here.
     files: ['tests/**/*.ts', '__tests__/**/*.ts', 'cypress/**/*.ts'],

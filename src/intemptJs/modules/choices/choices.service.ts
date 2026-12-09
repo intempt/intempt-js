@@ -14,6 +14,7 @@ import { detectDevice } from '../../../shared/shared.utils.ts';
 import { EnvConfig } from '../../../shared/envConfig.ts';
 
 import { createLogger } from '../../../shared/logger/logger.ts';
+import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 
 const log = createLogger('ChoicesService');
 
@@ -101,6 +102,7 @@ export const ChoicesService = {
       device,
       username,
       password,
+      ...(config.token ? { token: config.token } : {}),
       url,
     };
   },
@@ -122,13 +124,14 @@ export const ChoicesService = {
         device,
         username,
         password,
+        token,
         url,
       } = this.getIntemptSessionVariables(config);
 
       /**
        * Return an empty array if the credentials not found
        * */
-      if (!username || !password) {
+      if (!token && (!username || !password)) {
         log.error('credentials not found');
         return [];
       }
@@ -154,7 +157,11 @@ export const ChoicesService = {
         sessionId,
         productId,
       });
-      const authRequest = new AuthRequest({ username, password });
+      const authRequest = new AuthRequest({
+        username: username ?? '',
+        password: password ?? '',
+        token,
+      });
 
       return this.getChoicesData({
         changesRequest,
@@ -302,17 +309,18 @@ export const ChoicesService = {
     // caller can tell "the request failed" apart from "the server says there
     // are no changes" (INT-6060 item 2).
     try {
-      const { username, password } = auth;
+      const { username, password, token } = auth;
 
       const requestURL = `${apiBaseUrl ?? this._api}/${path}`;
-
-      const encodedCredentials = btoa(`${username}:${password}`);
 
       const response = await fetch(requestURL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Basic ${encodedCredentials}`,
+          Authorization: authorizationHeader({
+            token,
+            writeKey: `${username}.${password}`,
+          }),
         },
         body: JSON.stringify({ ...body }),
       });

@@ -1,3 +1,4 @@
+import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import {
   loadDoNotTrack,
@@ -7,6 +8,7 @@ import { shouldSuppressForBrowserSignal } from '../../../shared/privacy/doNotTra
 import { hasOptedOut } from '../../../shared/privacy/gdpr.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
 import { DeliveryFailure } from '../../../shared/queue/requestBatcher.ts';
+import { buildRouteUrl } from './autoTracker.url.ts';
 
 const log = createLogger('AutoTracker');
 
@@ -200,19 +202,15 @@ export class AutoTrackerConsent {
 
   /** One POST; rejects only when no HTTP answer came back. */
   private _post(data: ConsentRecord): Promise<Response> {
-    const { organization, project, writeKey } = this._config;
+    const { writeKey, token } = this._config;
 
-    const url = `${this._api}/${organization}/projects/${project}/consents/data`;
-
-    const [username, password] = writeKey.split('.');
-
-    const encodedCredentials = btoa(`${username}:${password}`);
+    const url = buildRouteUrl(this._api, this._config, '/consents/data');
 
     return fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Basic ${encodedCredentials}`,
+        Authorization: authorizationHeader({ token, writeKey }),
       },
       body: JSON.stringify({ ...data }),
       keepalive: true,
