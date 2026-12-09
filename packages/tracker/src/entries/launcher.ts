@@ -7,6 +7,7 @@ import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { createLogger } from '../shared/logger/logger.ts';
 import { init as initTracker } from './tracker.ts';
+import { init as initChoose } from './choose.ts';
 
 const log = createLogger('Launcher');
 
@@ -20,21 +21,16 @@ export interface LauncherConfig {
   shopify?: boolean;
 }
 
-type ModificationGlobal = {
-  init(args: {
-    token: string;
-    shopify?: boolean;
-    payload?: DomainPayload;
-  }): Promise<void>;
-};
-
 export interface LauncherDeps {
   cdnLink: string;
   fetchConfig: (url: string) => Promise<unknown>;
   /** False when this instance must stand down (another tracker owns the page, a crawler, SSR). */
   startTracker: (cfg: LauncherConfig) => boolean;
-  inject: (src: string, onLoad?: () => void) => void;
-  modification: () => ModificationGlobal | undefined;
+  startChoose: (args: {
+    token: string;
+    shopify?: boolean;
+    payload: DomainPayload;
+  }) => Promise<void>;
 }
 
 type Holder = {
@@ -69,9 +65,9 @@ export function readLauncherConfig(
 }
 
 /**
- * Starts the tracker on the short-token route, fetches the source's config file in parallel and,
- * once a valid v1 file arrived, loads modification. The tracker is bundled here: the frozen core
- * only speaks the legacy long route and would need organization, project, source id and key.
+ * The script-tag file: the npm `init` (tracker) and the `intemptjs/choose` entry bundled into one
+ * IIFE, no frozen core and no second CDN file (plan 111 item 5). Starts the tracker, fetches the
+ * source's config file in parallel and, once a valid v1 file arrived, starts choose.
  */
 export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
   if (!deps.startTracker(cfg)) {
@@ -83,21 +79,17 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
     .catch((): unknown => null);
   void config.then((payload) => {
     if (!isDomainPayload(payload)) return;
-    // An IIFE cannot code-split: modification is a sibling file of the launcher's CDN directory.
-    const modUrl = new URL('modification.min.js', deps.cdnLink).href;
-    deps.inject(modUrl, () => {
-      void deps.modification()?.init({
-        token: cfg.token,
-        shopify: cfg.shopify === true,
-        payload,
-      });
+    void deps.startChoose({
+      token: cfg.token,
+      shopify: cfg.shopify === true,
+      payload,
     });
   });
 }
 
 export { configUrl };
 
-export function browserDeps(nonce: string | undefined): LauncherDeps {
+export function browserDeps(): LauncherDeps {
   return {
     cdnLink: EnvConfig.getCdnLink(),
     fetchConfig: async (url) => {
@@ -107,17 +99,6 @@ export function browserDeps(nonce: string | undefined): LauncherDeps {
     },
     startTracker: (cfg) =>
       initTracker({ token: cfg.token, shopify: cfg.shopify }) !== null,
-    inject: (src, onLoad) => {
-      const el = document.createElement('script');
-      el.src = src;
-      el.async = true;
-      if (nonce) el.nonce = nonce;
-      if (onLoad) el.onload = onLoad;
-      el.onerror = () => log.warn(`script failed to load: ${src}`);
-      document.head.appendChild(el);
-    },
-    modification: () =>
-      (window as Window & { IntemptModification?: ModificationGlobal })
-        .IntemptModification,
+    startChoose: (args) => initChoose(args),
   };
 }

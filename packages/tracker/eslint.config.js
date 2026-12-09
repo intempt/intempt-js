@@ -157,7 +157,7 @@ export default tseslint.config(
               group: [
                 '**/modification/*.ts',
                 '**/modification/adapters/**',
-                '**/entries/modification*',
+                '**/entries/choose*',
               ],
               message: 'tracker code must not import modification code.',
             },
@@ -167,7 +167,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/modification/**/*.ts', 'src/entries/modification*.ts'],
+    files: ['src/modification/**/*.ts', 'src/entries/choose*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

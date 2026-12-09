@@ -10,7 +10,6 @@ const CDN = 'https://cdn.example.com/v1/intempt.min.js';
 
 function reset() {
   delete (window as unknown as Record<string, unknown>)[ROLE_REGISTRY_KEY];
-  delete (window as unknown as Record<string, unknown>).IntemptModification;
   resetSharedStore();
   document.head.innerHTML = '';
 }
@@ -21,34 +20,14 @@ beforeEach(() => {
 afterEach(reset);
 
 describe('browserDeps', () => {
-  it('injects an async script into head with the nonce and onload', () => {
-    const onLoad = vi.fn();
-    browserDeps('n0nce').inject('https://x.test/a.js', onLoad);
-    const el = document.head.querySelector('script') as HTMLScriptElement;
-    expect(el.src).toBe('https://x.test/a.js');
-    expect(el.async).toBe(true);
-    expect(el.nonce).toBe('n0nce');
-    expect(el.onload).toBe(onLoad);
-  });
-
-  it('sets no nonce or onload when none is given', () => {
-    browserDeps(undefined).inject('https://x.test/a.js');
-    const el = document.head.querySelector('script') as HTMLScriptElement;
-    expect(el.nonce).toBe('');
-    expect(el.onload).toBeNull();
-  });
-
-  it('reads the CDN link and the modification global', () => {
-    const d = browserDeps(undefined);
+  it('reads the CDN link and starts choose through the bundled entry', () => {
+    const d = browserDeps();
     expect(d.cdnLink).toBe(CDN);
-    expect(d.modification()).toBeUndefined();
-    const g = { init: vi.fn() };
-    (window as unknown as Record<string, unknown>).IntemptModification = g;
-    expect(d.modification()).toBe(g);
+    expect(typeof d.startChoose).toBe('function');
   });
 
   it('fetchConfig returns the parsed body, and null for a failed or unparsable answer', async () => {
-    const d = browserDeps(undefined);
+    const d = browserDeps();
     const f = vi.fn(async () => new Response('{"v":1}', { status: 200 }));
     vi.stubGlobal('fetch', f);
     expect(await d.fetchConfig('https://x.test/c.json')).toEqual({ v: 1 });

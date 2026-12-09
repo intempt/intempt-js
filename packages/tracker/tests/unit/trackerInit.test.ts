@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+// jsdom's origin is localhost, which the tracker now refuses (plan 111); localhostGuard.test.ts covers it.
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
+
 const ctor = vi.fn();
 vi.mock('../../src/intemptJs/intemptJs.ts', () => ({
   IntemptJs: class {

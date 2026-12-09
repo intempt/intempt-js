@@ -16,8 +16,13 @@ import {
 } from '../../src/modification/assignments.ts';
 import { attachStream } from '../../src/modification/stream.ts';
 import { EnvConfig } from '../../src/shared/envConfig.ts';
-import { init } from '../../src/entries/modification.ts';
+import { init } from '../../src/entries/choose.ts';
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
+
+// jsdom's origin is localhost, which the tracker now refuses (plan 111); localhostGuard.test.ts covers it.
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
 
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const served = (value: unknown, valueType: string) => ({

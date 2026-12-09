@@ -8,10 +8,10 @@ const { version } = JSON.parse(readFileSync('./package.json', 'utf-8')) as {
   version: string;
 };
 
-// One config, four builds selected by BUILD_TARGET (an IIFE cannot code-split, so each CDN bundle
-// is its own build): unset = core `intempt.min.js` (staging's entry, unchanged), `launcher` =
-// the per-source launcher `intemptjs.min.js` (tracker + loader), `modification` = `modification.min.js`,
-// `lib` = ES modules for the npm packages `intempt-tracker` and `intempt-modification`.
+// One config, three builds selected by BUILD_TARGET: unset = core `intempt.min.js` (staging's
+// entry, unchanged), `launcher` = the script-tag file `intempt-launcher.js` (the npm `init` and
+// `intemptjs/choose` entries bundled into one IIFE), `lib` = ES modules for the npm package
+// `intemptjs` (entry `.` and subpath `./choose`).
 const target = process.env.BUILD_TARGET ?? 'core';
 
 const iife = (input: string, file: string, name: string) => ({
@@ -23,13 +23,8 @@ const rollupByTarget = {
   core: iife('frozen/src/main.ts', 'intempt.min.js', 'IntemptSDK'),
   launcher: iife(
     'src/entries/launcher.iife.ts',
-    'intemptjs.min.js',
+    'intempt-launcher.js',
     'IntemptLauncher',
-  ),
-  modification: iife(
-    'src/entries/modification.iife.ts',
-    'modification.min.js',
-    'IntemptModificationBundle',
   ),
   lib: {
     // Without 'strict' Vite's app mode tree-shakes the entries' exports away (the shipped lib
@@ -37,7 +32,7 @@ const rollupByTarget = {
     preserveEntrySignatures: 'strict' as const,
     input: {
       tracker: 'src/entries/tracker.ts',
-      modification: 'src/entries/modification.ts',
+      choose: 'src/entries/choose.ts',
     },
     output: [
       {

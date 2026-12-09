@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// jsdom's origin is localhost, which the tracker now refuses (plan 111); localhostGuard.test.ts covers it.
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
+
 vi.mock('../../src/intemptJs/intemptJs.ts', () => ({ IntemptJs: vi.fn() }));
 
 import { IntemptJs } from '../../src/intemptJs/intemptJs.ts';
@@ -10,7 +15,7 @@ import {
   resetSharedStore,
 } from '../../src/modification/shared/store.ts';
 import { initTracker } from '../../src/entries/tracker.ts';
-import { getLoadedPayload, init } from '../../src/entries/modification.ts';
+import { getLoadedPayload, init } from '../../src/entries/choose.ts';
 import type { IntemptConfig } from '../../src/intemptJs/types/intemptJs.types.ts';
 
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';

@@ -27,27 +27,37 @@ export interface ExposureSenderDeps {
 export function startExposureSender(deps: ExposureSenderDeps): () => void {
   const doFetch = deps.fetchImpl ?? fetch;
   const batcher = createShortBatcher(deps, doFetch);
-  const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, (detail) => {
-    if (!deps.isOptedIn()) return;
-    if (detail.kind === 'flag') {
-      const ids = deps.store.get('ids');
-      const session = deps.store.get('session');
-      if (!ids || !session) return;
-      batcher.add(detail, session.clientToken, session.token, ids);
-      return;
-    }
+  // A block released from stored answers can raise its exposure before this load's handshake has
+  // stored the session; the server only accepts an arm it assigned, so hold it instead of
+  // dropping it (CJS-EXPOSE2). Bounded so a visit that never handshakes cannot grow it.
+  const held: ExposureDetail[] = [];
+  const HELD_MAX = 50;
+  const send = (detail: ExposureDetail): boolean => {
     const ids = deps.store.get('ids');
     const session = deps.store.get('session');
-    if (!ids || !session) {
-      log.warn(
-        `no handshake yet; exposure for ${detail.experienceId} not sent`,
-      );
-      return;
-    }
+    if (!ids || !session) return false;
     batcher.add(detail, session.clientToken, session.token, ids);
+    return true;
+  };
+  const drain = (): void => {
+    if (held.length === 0 || !deps.isOptedIn()) return;
+    while (held.length > 0 && send(held[0] as ExposureDetail)) held.shift();
+  };
+  const stopSession = deps.store.subscribe('session', drain);
+  const stopIds = deps.store.subscribe('ids', drain);
+  const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, (detail) => {
+    if (!deps.isOptedIn()) return;
+    if (send(detail)) return;
+    if (held.length < HELD_MAX) held.push(detail);
+    else
+      log.warn(
+        `no handshake yet; exposure for ${detail.kind === 'flag' ? detail.flagKey : detail.experienceId} not sent`,
+      );
   });
   return () => {
     stopListening();
+    stopSession();
+    stopIds();
     batcher.stop();
   };
 }

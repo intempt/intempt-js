@@ -11,7 +11,7 @@ import {
   resetSharedStore,
 } from '../../src/modification/shared/store.ts';
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
-import { getLoadedPayload, init } from '../../src/entries/modification.ts';
+import { getLoadedPayload, init } from '../../src/entries/choose.ts';
 import {
   configUrl,
   readLauncherConfig,
@@ -19,6 +19,11 @@ import {
   type LauncherConfig,
   type LauncherDeps,
 } from '../../src/entries/launcher.ts';
+
+// jsdom's origin is localhost, which the tracker now refuses (plan 111); localhostGuard.test.ts covers it.
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
 
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
@@ -35,7 +40,6 @@ function reset(): void {
   resetSharedStore();
   document.head.innerHTML = '';
   document.body.innerHTML = '';
-  delete (window as unknown as Record<string, unknown>).IntemptModification;
 }
 
 beforeEach(() => {
@@ -113,20 +117,14 @@ const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const CFG: LauncherConfig = { token: SHORT };
 
 function deps(over: Partial<LauncherDeps> = {}) {
-  const injected: string[] = [];
-  const loads: Array<(() => void) | undefined> = [];
   const d: LauncherDeps = {
     cdnLink: CDN_LINK,
     fetchConfig: vi.fn(async () => PAYLOAD),
     startTracker: vi.fn(() => true),
-    inject: (src, onLoad) => {
-      injected.push(src);
-      loads.push(onLoad);
-    },
-    modification: () => undefined,
+    startChoose: vi.fn(async () => {}),
     ...over,
   };
-  return { d, injected, loads };
+  return { d };
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -148,19 +146,14 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     expect(d.fetchConfig).toHaveBeenCalledWith(configUrl(SHORT, CDN_LINK));
   });
 
-  it('never injects a core script and no URL it touches carries org, project, source or key', async () => {
-    const { d, injected } = deps();
+  it('loads no second script file and no URL it touches carries org, project, source or key', async () => {
+    const { d } = deps();
     runLauncher(CFG, d);
     await settle();
-    const urls = [
-      ...injected,
-      ...(d.fetchConfig as ReturnType<typeof vi.fn>).mock.calls.map(
-        (c) => c[0] as string,
-      ),
-    ];
-    expect(injected).toEqual([
-      'https://cdn.example.com/v1/modification.min.js',
-    ]);
+    const urls = (d.fetchConfig as ReturnType<typeof vi.fn>).mock.calls.map(
+      (c) => c[0] as string,
+    );
+    expect(urls).toEqual([configUrl(SHORT, CDN_LINK)]);
     for (const u of urls) {
       expect(u).not.toMatch(
         /projects\/|sources\/|[?&](organization|project|source|key)=/,
@@ -175,10 +168,10 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
   });
 
   it('stands down when the tracker does not start', async () => {
-    const { d, injected } = deps({ startTracker: () => false });
+    const { d } = deps({ startTracker: () => false });
     runLauncher(CFG, d);
     await settle();
-    expect(injected).toEqual([]);
+    expect(d.startChoose).not.toHaveBeenCalled();
     expect(d.fetchConfig).not.toHaveBeenCalled();
   });
 
@@ -186,31 +179,29 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     ['no file', null],
     ['not v1', { ...PAYLOAD, v: 2 }],
     ['no experiences array', { v: 1 }],
-  ])('loads no modification when the config file is %s', async (_n, body) => {
-    const { d, injected } = deps({ fetchConfig: async () => body });
+  ])('starts no choose when the config file is %s', async (_n, body) => {
+    const { d } = deps({ fetchConfig: async () => body });
     runLauncher(CFG, d);
     await settle();
-    expect(injected).toEqual([]);
+    expect(d.startChoose).not.toHaveBeenCalled();
   });
 
-  it('loads no modification when the config fetch rejects', async () => {
-    const { d, injected } = deps({
+  it('starts no choose when the config fetch rejects', async () => {
+    const { d } = deps({
       fetchConfig: async () => {
         throw new Error('offline');
       },
     });
     runLauncher(CFG, d);
     await settle();
-    expect(injected).toEqual([]);
+    expect(d.startChoose).not.toHaveBeenCalled();
   });
 
-  it('calls modification init with the token, shopify and the fetched payload once the bundle loads', async () => {
-    const init = vi.fn(async () => {});
-    const { d, loads } = deps({ modification: () => ({ init }) });
+  it('starts choose with the token, shopify and the fetched payload', async () => {
+    const { d } = deps();
     runLauncher({ token: SHORT, shopify: true }, d);
     await settle();
-    loads[0]?.();
-    expect(init).toHaveBeenCalledWith({
+    expect(d.startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: true,
       payload: PAYLOAD,
@@ -218,12 +209,10 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
   });
 
   it('passes shopify false by default', async () => {
-    const init = vi.fn(async () => {});
-    const { d, loads } = deps({ modification: () => ({ init }) });
+    const { d } = deps();
     runLauncher(CFG, d);
     await settle();
-    loads[0]?.();
-    expect(init).toHaveBeenCalledWith({
+    expect(d.startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: false,
       payload: PAYLOAD,
@@ -240,7 +229,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
       expect(
         readLauncherConfig(
           { __intemptSource: { token: SHORT, extra: { shopify: 'true' } } },
-          'https://cdn.example.com/v1/intemptjs.min.js',
+          'https://cdn.example.com/v1/intempt-launcher.js',
         ),
       ).toEqual({ token: SHORT, shopify: true });
     });
@@ -255,7 +244,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
               writeKey: 'k',
             } as never,
           },
-          'https://cdn.example.com/v1/intemptjs.min.js',
+          'https://cdn.example.com/v1/intempt-launcher.js',
         ),
       ).toBeNull();
       expect(readLauncherConfig({}, null)).toBeNull();

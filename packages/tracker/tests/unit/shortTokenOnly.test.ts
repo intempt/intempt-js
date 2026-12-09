@@ -56,7 +56,7 @@ describe('modification init refuses a JWT without throwing (C-6.3)', () => {
   it('warns, fetches nothing, leaves no role claimed', async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
-    const { init } = await import('../../src/entries/modification.ts');
+    const { init } = await import('../../src/entries/choose.ts');
     await expect(init({ token: JWT })).resolves.toBeUndefined();
     expect(fetchSpy).not.toHaveBeenCalled();
     vi.unstubAllGlobals();

@@ -13,6 +13,30 @@ Zero runtime dependencies, ~82 kB minified / ~23 kB gzipped, TypeScript source, 
 
 ## Install
 
+### npm (apps and SPAs)
+
+```javascript
+import { init } from 'intemptjs'; // tracking
+import { init as initChoose } from 'intemptjs/choose'; // experiences and flags
+
+const token = '<your 24-character source token>';
+init({ token });
+initChoose({ token });
+```
+
+`init({ token })` tracks; `intemptjs/choose` delivers experiences. An app that installs the
+package does **not** load the launcher. The token is the only credential: no organization,
+project, source id or write key, and a JWT or write key is refused. Both entries stand down on
+`localhost`, `127.0.0.1`, `[::1]` and `*.localhost`.
+
+### Script tag (sites without a build step)
+
+`intempt-launcher.js` is the one script-tag file: the same `init` and `intemptjs/choose`
+entries bundled together, reading the token from its own URL or `window.__INTEMPT_TOKEN__`.
+It is for script-tag sites only.
+
+### Legacy core bundle
+
 The SDK ships as a self-initialising bundle on the CDN. **`npm install` does not work yet** —
 there is no module build and nothing to `import`. The script tag is the install. See
 [Forthcoming](#forthcoming) for what changes.

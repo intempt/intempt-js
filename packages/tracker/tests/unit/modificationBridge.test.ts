@@ -107,16 +107,40 @@ describe('startExposureSender', () => {
     expect(item.variantKey).toBeNull();
   });
 
-  it('sends nothing before the handshake or after opt-out', async () => {
-    const noHandshake = setup({ handshake: false });
+  it('holds an exposure raised before the handshake and sends it once the session is stored (CJS-EXPOSE2)', async () => {
+    const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 42,
+    });
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'k',
+      variantId: 'v',
+      source: 'block',
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).not.toHaveBeenCalled();
+    store.set('session', { token: 'sess', expiresAt: 'x', clientToken: SHORT });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(
+      (f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(body.exposures).toHaveLength(1);
+    expect(body.exposures[0].experienceId).toBe('e1');
+  });
+
+  it('sends nothing after opt-out, even once the session exists', async () => {
+    const f = setup({ optedIn: false });
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
     await vi.advanceTimersByTimeAsync(100);
-    expect(noHandshake).not.toHaveBeenCalled();
-    stop?.();
-    const optedOut = setup({ optedIn: false });
-    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
-    await vi.advanceTimersByTimeAsync(100);
-    expect(optedOut).not.toHaveBeenCalled();
+    expect(f).not.toHaveBeenCalled();
   });
 });
 
