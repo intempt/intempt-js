@@ -36,6 +36,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: packages/tracker
+
 jobs:
   # R36: the platform decides which variant a person gets. An SDK that derives its own
   # bucket can disagree with the server, and the same person is then served differently
@@ -93,30 +97,22 @@ jobs:
         node-version: [22.x, 24.x]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node-version }}
-          cache: npm
-      # npm ci, not npm install: install mutates the lockfile, which makes the
-      # run non-reproducible. (build.yaml uses npm install; not changing it.)
-      # Pin npm to the major that generated package-lock.json. Node 22 ships
-      # npm 10, and npm 10 resolves this tree differently from npm 11 — the
-      # first CI run failed every job with "Missing: esbuild@0.28.2 from lock
-      # file" for exactly that reason, while `npm ci` was clean locally. Either
-      # the lock or the CLI has to be pinned; pinning the CLI keeps the lock
-      # reproducible for whoever runs npm locally.
-      - run: npm i -g npm@11
-      - run: npm ci
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       # Coverage thresholds live in vitest.config.ts and are enforced there, so
       # a coverage drop fails this job — no separate gate step needed.
-      - run: npm run test:coverage
+      - run: pnpm run test:coverage
 
       - name: Upload coverage
         if: matrix.node-version == '21.x' && (success() || failure())
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage
-          path: coverage/
+          path: packages/tracker/coverage/
           retention-days: 14
 
   examples:
@@ -128,7 +124,7 @@ jobs:
         with:
           node-version: 22.x
 
-      # The repo's own `npm run build` typechecks `src`, `__tests__` and `tests`
+      # The repo's own `pnpm run build` typechecks `src`, `__tests__` and `tests`
       # only, so until this job existed nothing checked examples/ at all. An
       # example that does not compile is worse than no example: it is the first
       # thing a new integrator copies.
@@ -144,7 +140,7 @@ jobs:
       # `npm ci`, not `npm install`: the example commits its own lock, and
       # `npm install` would silently rewrite a drifted one instead of failing.
       - name: Next.js example
-        working-directory: examples/nextjs
+        working-directory: packages/tracker/examples/nextjs
         run: |
           npm ci --no-audit --no-fund
           npm run typecheck
@@ -156,20 +152,14 @@ jobs:
       CYPRESS_INSTALL_BINARY: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.x
-          cache: npm
-      # Pin npm to the major that generated package-lock.json. Node 22 ships
-      # npm 10, and npm 10 resolves this tree differently from npm 11 — the
-      # first CI run failed every job with "Missing: esbuild@0.28.2 from lock
-      # file" for exactly that reason, while `npm ci` was clean locally. Either
-      # the lock or the CLI has to be pinned; pinning the CLI keeps the lock
-      # reproducible for whoever runs npm locally.
-      - run: npm i -g npm@11
-      - run: npm ci
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
 
-      # `npm run lint` is `eslint . --max-warnings=0` as of 2026-08-12.
+      # `pnpm run lint` is `eslint . --max-warnings=0` as of 2026-08-12.
       #
       # It was a ratchet — 323, then 279, then 97, each the exact measured count,
       # lowered as FRONTEND.md #2 and #6 removed warnings. The code-health sweep
@@ -180,16 +170,16 @@ jobs:
       # count because it is a real latent bug in choices.service.ts and belongs in
       # DEFECTS.md rather than in a lint fix.
       - name: ESLint
-        run: npm run lint
+        run: pnpm run lint
 
       # BLOCKING as of 2026-08-12. It was advisory because 98 of 107 source files
       # failed `prettier --check` — `.prettierrc` was committed long ago and never
       # enforced — and a gate that is red on arrival gets disabled. The repo-wide
-      # `npm run format` has now landed as its own commit (138 files), so the check
+      # `pnpm run format` has now landed as its own commit (138 files), so the check
       # passes from here and the flag is gone. If this step ever fails, run
-      # `npm run format`; do not re-add `continue-on-error`.
+      # `pnpm run format`; do not re-add `continue-on-error`.
       - name: Prettier
-        run: npm run format:check
+        run: pnpm run format:check
 
       # The generated API reference, as a gate rather than an artifact.
       # `typedoc.json` sets `treatWarningsAsErrors`, so this fails on a dangling
@@ -198,7 +188,7 @@ jobs:
       # cannot notice on its own. The HTML output is gitignored: what is being
       # gated is that the reference still generates cleanly, not the bytes.
       - name: API reference
-        run: npm run docs:api
+        run: pnpm run docs:api
 
   build:
     name: Typecheck & build
@@ -207,21 +197,15 @@ jobs:
       CYPRESS_INSTALL_BINARY: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.x
-          cache: npm
-      # Pin npm to the major that generated package-lock.json. Node 22 ships
-      # npm 10, and npm 10 resolves this tree differently from npm 11 — the
-      # first CI run failed every job with "Missing: esbuild@0.28.2 from lock
-      # file" for exactly that reason, while `npm ci` was clean locally. Either
-      # the lock or the CLI has to be pinned; pinning the CLI keeps the lock
-      # reproducible for whoever runs npm locally.
-      - run: npm i -g npm@11
-      - run: npm ci
-      # `npm run build` is `tsc && vite build` — tsc is the only typecheck gate
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # `pnpm run build` is `tsc && vite build` — tsc is the only typecheck gate
       # this repo has, so the build job is also the typecheck job.
-      - run: npm run build
+      - run: pnpm run build
 
       # Already in the deploy path; running it here means a reserved-word
       # regression fails on the feature branch instead of at deploy time.
@@ -235,19 +219,20 @@ jobs:
       # header of the script for the two things in it that look like secrets and
       # are not.
       - name: Scan bundle for credentials
-        run: npm run scan:secrets
+        run: pnpm run scan:secrets
 
       # Runs in this job because it needs the built artifact, and building twice
       # would double the slowest step. Limits in .size-limit.json are pinned
       # ~2% over the measured 23.06 kB gzip / 20.11 kB brotli / 81.81 kB raw;
-      # ratchet them DOWN as the bundle shrinks.
+      # ratchet them DOWN as the bundle shrinks. intempt-launcher.js: 34.02 kB gzip /
+      # 29.62 kB brotli / 113.54 kB raw, limits ~2% over.
       - name: Size budget
-        run: npm run size
+        run: pnpm run size
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist
-          path: dist/
+          path: packages/tracker/dist/
           retention-days: 14
 
   audit:
@@ -257,18 +242,12 @@ jobs:
       CYPRESS_INSTALL_BINARY: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.x
-          cache: npm
-      # Pin npm to the major that generated package-lock.json. Node 22 ships
-      # npm 10, and npm 10 resolves this tree differently from npm 11 — the
-      # first CI run failed every job with "Missing: esbuild@0.28.2 from lock
-      # file" for exactly that reason, while `npm ci` was clean locally. Either
-      # the lock or the CLI has to be pinned; pinning the CLI keeps the lock
-      # reproducible for whoever runs npm locally.
-      - run: npm i -g npm@11
-      - run: npm ci
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
 
       # THE BLOCKING GATE, and the important one. The SDK has zero runtime
       # dependencies (`psl` was dropped in CHECKPOINT §5), so this is currently
@@ -277,7 +256,7 @@ jobs:
       # dependency with any known advisory, this fails. Nothing that reaches a
       # customer's page is allowed to carry one.
       - name: Audit production dependencies (blocking)
-        run: npm audit --omit=dev --audit-level=low
+        run: pnpm audit --prod --audit-level=low
 
       # BLOCKING as of 2026-08-12. It was advisory for one reason: the last
       # remaining high was `vite`, whose fix needed vite >= 6.4.3, and every
@@ -296,7 +275,7 @@ jobs:
       # above already holds the zero-runtime-dependency line at --audit-level=low.
       # Do not "fix" a future advisory by pinning around build.yaml.
       - name: Audit dev dependencies (blocking)
-        run: npm audit --audit-level=high
+        run: pnpm audit --audit-level=high
 
   mutation:
     name: Mutation score
@@ -316,26 +295,20 @@ jobs:
       CYPRESS_INSTALL_BINARY: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.x
-          cache: npm
-      # Pin npm to the major that generated package-lock.json. Node 22 ships
-      # npm 10, and npm 10 resolves this tree differently from npm 11 — the
-      # first CI run failed every job with "Missing: esbuild@0.28.2 from lock
-      # file" for exactly that reason, while `npm ci` was clean locally. Either
-      # the lock or the CLI has to be pinned; pinning the CLI keeps the lock
-      # reproducible for whoever runs npm locally.
-      - run: npm i -g npm@11
-      - run: npm ci
-      - run: npm run test:mutation
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:mutation
 
       - name: Upload mutation report
         if: success() || failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mutation-report
-          path: reports/mutation/
+          path: packages/tracker/reports/mutation/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -349,25 +322,19 @@ jobs:
     runs-on: intempt-ubuntu-github-runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.x
-          cache: npm
-      # Cache the Cypress binary separately: `cache: npm` covers ~/.npm but the
+          cache: pnpm
+      # Cache the Cypress binary separately: `cache: pnpm` covers ~/.npm but the
       # browser binary lives in ~/.cache/Cypress and is the slow part of install.
       - name: Cache Cypress binary
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/Cypress
-          key: cypress-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      # Pin npm to the major that generated package-lock.json. Node 22 ships
-      # npm 10, and npm 10 resolves this tree differently from npm 11 — the
-      # first CI run failed every job with "Missing: esbuild@0.28.2 from lock
-      # file" for exactly that reason, while `npm ci` was clean locally. Either
-      # the lock or the CLI has to be pinned; pinning the CLI keeps the lock
-      # reproducible for whoever runs npm locally.
-      - run: npm i -g npm@11
-      - run: npm ci
+          key: cypress-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/run-cypress
         with:
           npm-script: test:e2e
@@ -377,7 +344,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cypress-screenshots
-          path: cypress/screenshots/
+          path: packages/tracker/cypress/screenshots/
           if-no-files-found: ignore
           retention-days: 7
 

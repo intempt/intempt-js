@@ -16,6 +16,10 @@ on:
         type: boolean
         default: false
 
+defaults:
+  run:
+    working-directory: packages/tracker
+
 jobs:
   Build-and-Test:
     if: github.ref != 'refs/heads/main' && github.ref != 'refs/heads/staging'
@@ -27,20 +31,21 @@ jobs:
         node-version: [22.x]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'npm'
+          cache: 'pnpm'
       - name: Install Dependencies
-        run: npm install
+        run: pnpm install --frozen-lockfile
       - name: Run Cypress Tests
         uses: ./.github/actions/run-cypress
         with:
           npm-script: test
 
       - name: NPM Build Production
-        run: npm run build
+        run: pnpm run build
 
   Production:
     if: github.ref == 'refs/heads/main'
@@ -67,14 +72,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'npm'
+          cache: 'pnpm'
 
       - name: Install Dependencies
-        run: npm install
+        run: pnpm install --frozen-lockfile
 
       - name: Run Cypress Tests
         uses: ./.github/actions/run-cypress
@@ -82,10 +88,16 @@ jobs:
           npm-script: test
 
       - name: NPM Build Production
-        run: npm run build
+        run: pnpm run build
 
       - name: Check Reserved Words in Bundle
         run: node scripts/checkReservedWords.js
+
+      # The launcher (served at v1/<token>) is only built and kept as an artefact here; nothing
+      # uploads it to S3 yet (plan.md Decisions 8 Dec items 83, 85).
+      - name: Build launcher
+        working-directory: .
+        run: pnpm --filter intempt-launcher run build
 
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@ffc08eae7350b1061d7de219e2135c75561fb680 # master
@@ -104,8 +116,9 @@ jobs:
         with:
           name: cdn-production-${{ github.sha }}
           path: |
-            dist/intempt.min.js
-            dist-manifest/intempt.min.js.manifest.json
+            packages/tracker/dist/intempt.min.js
+            packages/tracker/dist-manifest/intempt.min.js.manifest.json
+            apps/launcher/dist/launcher.js
           retention-days: 90
 
       - name: Create invalidation
@@ -131,14 +144,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'npm'
+          cache: 'pnpm'
 
       - name: Install Dependencies
-        run: npm install
+        run: pnpm install --frozen-lockfile
 
       - name: Run Cypress Tests
         uses: ./.github/actions/run-cypress
@@ -146,7 +160,7 @@ jobs:
           npm-script: test
 
       - name: NPM Build Staging
-        run: npm run build:staging
+        run: pnpm run build:staging
 
       - name: Check Reserved Words in Bundle
         run: node scripts/checkReservedWords.js

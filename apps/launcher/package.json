@@ -1,0 +1,23 @@
+{
+  "name": "intempt-launcher",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "One IIFE script served at cdn.intempt.com/v1/<token>; never published to npm.",
+  "scripts": {
+    "build": "tsc --noEmit && vite build --mode production",
+    "test:unit": "vitest run",
+    "lint": "prettier --check .",
+    "format:check": "prettier --check ."
+  },
+  "dependencies": {
+    "intemptjs": "workspace:*"
+  },
+  "devDependencies": {
+    "jsdom": "^30.0.1",
+    "prettier": "^3.9.6",
+    "typescript": "^5.4.4",
+    "vite": "^6.4.3",
+    "vitest": "^4.1.12"
+  }
+}

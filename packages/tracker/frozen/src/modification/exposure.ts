@@ -1,0 +1,51 @@
+import { dispatchExposure } from './shared/events.ts';
+import { createLogger } from '../shared/logger/logger.ts';
+import { isPreviewing } from './shared/preview.ts';
+import { getSharedStore, type Store } from './shared/store.ts';
+import { getAssignment } from './assignments.ts';
+
+const log = createLogger('Modification');
+
+let exposed = new Set<string>();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('locationchange', () => {
+    exposed = new Set();
+  });
+}
+
+/** Tests only. */
+export function resetExposureDedupe(): void {
+  exposed = new Set();
+}
+
+/**
+ * Announces that a block rendered the visitor's answer (a variant, or control when the
+ * answer is null or absent). Posting it is the tracker's job, so without a tracker there
+ * is nothing to announce to and no exposure is sent.
+ */
+export function exposeRendered(
+  experienceId: string,
+  source: 'block' = 'block',
+  store: Store = getSharedStore(),
+): boolean {
+  if (isPreviewing(experienceId)) return false;
+  if (!store.hasRole('tracker')) {
+    log.warn(`no tracker on this page; exposure for ${experienceId} not sent`);
+    return false;
+  }
+  if (exposed.has(experienceId)) return false;
+  exposed.add(experienceId);
+
+  const assignment = getAssignment(store, experienceId);
+  const variantKey = assignment?.variantKey ?? null;
+  dispatchExposure({
+    experienceId,
+    variantKey,
+    ...(variantKey !== null && assignment?.variantId
+      ? { variantId: assignment.variantId }
+      : {}),
+    source,
+  });
+  return true;
+}
