@@ -239,6 +239,22 @@ describe('startSession', () => {
     expect(t.timers.at(-1)!.ms).toBe(ms);
   });
 
+  it.each([
+    ['a number', 1600],
+    ['a numeric string', '1600'],
+  ])(
+    'reads expiresAt as epoch seconds when the gateway sends %s (CJS-EXP1)',
+    async (_n, expiresAt) => {
+      const f = vi.fn(
+        async () => new Response(JSON.stringify({ ...ok, expiresAt })),
+      );
+      const t = base(f as unknown as typeof fetch, { now: () => 1_000_000 });
+      startSession(t.deps);
+      await flush();
+      expect(t.timers.at(-1)!.ms).toBe(570_000);
+    },
+  );
+
   it('stop before the ids arrive makes no request', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);

@@ -70,6 +70,15 @@ function streamUrl(deps: HandshakeDeps, sessionToken: string): string {
   return `${deps.api}/${deps.organization}/projects/${deps.project}/experiences/stream?token=${encodeURIComponent(sessionToken)}`;
 }
 
+/**
+ * The gateway passes audience-service's `expiresAt` through as epoch SECONDS (string or number);
+ * an ISO string is still accepted. Anything else is NaN, which falls back to the poll interval.
+ */
+function expiryMs(expiresAt: string | number): number {
+  const v = String(expiresAt).trim();
+  return /^\d+$/.test(v) ? Number(v) * 1000 : Date.parse(v);
+}
+
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 60_000;
 
@@ -160,7 +169,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
       return;
     };
-    const left = Date.parse(res.expiresAt) - (deps.now?.() ?? Date.now());
+    const left = expiryMs(res.expiresAt) - (deps.now?.() ?? Date.now());
     schedule(
       Number.isFinite(left) ? Math.max(left - EXPIRY_SKEW_MS, 1000) : POLL_MS,
     );

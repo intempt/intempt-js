@@ -21,7 +21,7 @@ export interface FrequencySeed {
 
 export interface HandshakeResponse {
   token: string;
-  expiresAt: string;
+  expiresAt: string | number;
   segments: number[];
   assignments: Assignment[];
   frequency?: FrequencySeed[];
