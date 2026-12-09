@@ -36,12 +36,49 @@ function emit(name: string, detail: object): void {
   );
 }
 
+// On window, not in module state: the npm package ships the emitter (main bundle) and the sender
+// (choose bundle) as separate bundles, each with its own copy of this module.
+interface PendingExposures {
+  senders: number;
+  items: ExposureDetail[];
+}
+const PENDING_KEY = '__intemptExposurePending';
+const PENDING_MAX = 50;
+
+function pending(): PendingExposures | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as Record<string, PendingExposures | undefined>;
+  return (w[PENDING_KEY] ??= { senders: 0, items: [] });
+}
+
+/**
+ * variant() releases a stored answer the moment its block registers, which in the npm app is
+ * before choose's init has finished its config fetch and attached the sender (CJS-EXPOSE4). With
+ * no sender attached the exposure is kept here and handed over by `claimPendingExposures`.
+ */
 export function dispatchExposure(
   d:
     | Omit<ExperienceExposureDetail, 'contract'>
     | Omit<FlagExposureDetail, 'contract'>,
 ): void {
-  emit(EXPOSURE_EVENT, { contract: EVENT_CONTRACT, ...d });
+  const detail = { contract: EVENT_CONTRACT, ...d } as ExposureDetail;
+  const p = pending();
+  if (p && p.senders === 0 && p.items.length < PENDING_MAX)
+    p.items.push(detail);
+  emit(EXPOSURE_EVENT, detail);
+}
+
+/** Registers a sender and returns what was raised before it; `releasePendingClaim` undoes it. */
+export function claimPendingExposures(): ExposureDetail[] {
+  const p = pending();
+  if (!p) return [];
+  p.senders += 1;
+  return p.items.splice(0);
+}
+
+export function releasePendingClaim(): void {
+  const p = pending();
+  if (p && p.senders > 0) p.senders -= 1;
 }
 
 export function dispatchVariant(d: Omit<VariantDetail, 'contract'>): void {

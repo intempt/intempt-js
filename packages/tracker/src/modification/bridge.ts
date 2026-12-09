@@ -1,6 +1,8 @@
 import {
   EXPOSURE_EVENT,
+  claimPendingExposures,
   listen,
+  releasePendingClaim,
   type ExposureDetail,
 } from './shared/events.ts';
 import { createLogger } from '../shared/logger/logger.ts';
@@ -45,7 +47,7 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   };
   const stopSession = deps.store.subscribe('session', drain);
   const stopIds = deps.store.subscribe('ids', drain);
-  const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, (detail) => {
+  const onExposure = (detail: ExposureDetail): void => {
     if (!deps.isOptedIn()) return;
     if (send(detail)) return;
     if (held.length < HELD_MAX) held.push(detail);
@@ -53,8 +55,11 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       log.warn(
         `no handshake yet; exposure for ${detail.kind === 'flag' ? detail.flagKey : detail.experienceId} not sent`,
       );
-  });
+  };
+  const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, onExposure);
+  claimPendingExposures().forEach(onExposure);
   return () => {
+    releasePendingClaim();
     stopListening();
     stopSession();
     stopIds();
