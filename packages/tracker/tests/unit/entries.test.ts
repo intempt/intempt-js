@@ -13,13 +13,11 @@ import {
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
 import { getLoadedPayload, init } from '../../src/entries/modification.ts';
 import {
-  coreUrl,
-  isSourceConfig,
   configUrl,
+  readLauncherConfig,
   runLauncher,
-  waitForCore,
+  type LauncherConfig,
   type LauncherDeps,
-  type SourceConfig,
 } from '../../src/entries/launcher.ts';
 
 const b64 = (v: unknown) =>
@@ -116,14 +114,8 @@ describe('modification init (C-6.3)', () => {
   });
 });
 
-const CFG: SourceConfig = {
-  v: 1,
-  organization: 'acme',
-  project: 'shop',
-  sourceId: '1841503112918048768',
-  writeKey: 'pk.secret',
-  token: TOKEN,
-};
+const SHORT = 'abcdefghjkmnpqrstvwxyz01';
+const CFG: LauncherConfig = { token: SHORT };
 
 function deps(over: Partial<LauncherDeps> = {}) {
   const injected: string[] = [];
@@ -131,14 +123,12 @@ function deps(over: Partial<LauncherDeps> = {}) {
   const d: LauncherDeps = {
     cdnLink: CDN_LINK,
     fetchConfig: vi.fn(async () => PAYLOAD),
-    claimTracker: () => true,
-    syncIds: vi.fn(),
+    startTracker: vi.fn(() => true),
     inject: (src, onLoad) => {
       injected.push(src);
       loads.push(onLoad);
     },
     modification: () => undefined,
-    coreReady: async () => {},
     ...over,
   };
   return { d, injected, loads };
@@ -146,19 +136,41 @@ function deps(over: Partial<LauncherDeps> = {}) {
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-describe('launcher (plan.md item 96: config file first, no link tag)', () => {
-  it('builds the legacy core url with `source` (not sourceId) and extras', () => {
-    const url = new URL(
-      coreUrl({ ...CFG, extra: { shopify: 'true' } }, CDN_LINK),
-    );
-    expect(url.origin + url.pathname).toBe(CDN_LINK);
-    expect(Object.fromEntries(url.searchParams)).toEqual({
-      organization: 'acme',
-      project: 'shop',
-      source: '1841503112918048768',
-      key: 'pk.secret',
-      shopify: 'true',
+describe('launcher (plan.md item 110: short token only, tracker bundled)', () => {
+  it('starts the tracker with the token alone, then fetches the config file by token', async () => {
+    const order: string[] = [];
+    const { d } = deps({
+      startTracker: vi.fn(() => (order.push('tracker'), true)),
+      fetchConfig: vi.fn(async () => (order.push('fetch'), null)),
     });
+    runLauncher({ token: SHORT, shopify: true }, d);
+    await settle();
+    expect(order).toEqual(['tracker', 'fetch']);
+    expect(d.startTracker).toHaveBeenCalledWith({
+      token: SHORT,
+      shopify: true,
+    });
+    expect(d.fetchConfig).toHaveBeenCalledWith(configUrl(SHORT, CDN_LINK));
+  });
+
+  it('never injects a core script and no URL it touches carries org, project, source or key', async () => {
+    const { d, injected } = deps();
+    runLauncher(CFG, d);
+    await settle();
+    const urls = [
+      ...injected,
+      ...(d.fetchConfig as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => c[0] as string,
+      ),
+    ];
+    expect(injected).toEqual([
+      'https://cdn.example.com/v1/modification.min.js',
+    ]);
+    for (const u of urls) {
+      expect(u).not.toMatch(
+        /projects\/|sources\/|[?&](organization|project|source|key)=/,
+      );
+    }
   });
 
   it('puts the config url in one place: the CDN root experiences folder, by token', () => {
@@ -167,90 +179,26 @@ describe('launcher (plan.md item 96: config file first, no link tag)', () => {
     );
   });
 
-  it('claims the role, syncs ids, starts the config fetch, then injects core', async () => {
-    const order: string[] = [];
-    const { d, injected } = deps({
-      claimTracker: () => (order.push('claim'), true),
-      syncIds: () => void order.push('sync'),
-      fetchConfig: async () => (order.push('fetch'), null),
-      inject: (src) => (order.push('inject'), void injected.push(src)),
-    });
-    runLauncher(CFG, d);
-    await settle();
-    expect(order).toEqual(['claim', 'sync', 'fetch', 'inject']);
-    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
-  });
-
-  it('fetches the config file by token', async () => {
-    const { d } = deps();
-    runLauncher(CFG, d);
-    await settle();
-    expect(d.fetchConfig).toHaveBeenCalledWith(configUrl(TOKEN, CDN_LINK));
-  });
-
-  it('stands down when another tracker owns the page', async () => {
-    const { d, injected } = deps({ claimTracker: () => false });
+  it('stands down when the tracker does not start', async () => {
+    const { d, injected } = deps({ startTracker: () => false });
     runLauncher(CFG, d);
     await settle();
     expect(injected).toEqual([]);
-    expect(d.syncIds).not.toHaveBeenCalled();
     expect(d.fetchConfig).not.toHaveBeenCalled();
-  });
-
-  it('injects the sibling modification bundle once the config file is valid', async () => {
-    const { d, injected, loads } = deps();
-    runLauncher(CFG, d);
-    await settle();
-    loads[0]?.();
-    expect(injected).toEqual([
-      coreUrl(CFG, CDN_LINK),
-      'https://cdn.example.com/v1/modification.min.js',
-    ]);
-  });
-
-  it('holds the modification bundle until core has assigned window.intempt (CJS-RA1 #2)', async () => {
-    let ready: () => void = () => {};
-    const { d, injected } = deps({
-      coreReady: () => new Promise<void>((r) => (ready = r)),
-    });
-    runLauncher(CFG, d);
-    await settle();
-    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
-    ready();
-    await settle();
-    expect(injected).toHaveLength(2);
-  });
-
-  it('waitForCore resolves at once when window.intempt exists, else after the timeout', async () => {
-    vi.useFakeTimers();
-    await waitForCore({ intempt: {} });
-    const win: { intempt?: unknown } = {};
-    const done = vi.fn();
-    void waitForCore(win, 1000, 25).then(done);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(done).not.toHaveBeenCalled();
-    win.intempt = {};
-    await vi.advanceTimersByTimeAsync(25);
-    expect(done).toHaveBeenCalled();
-    const late = vi.fn();
-    void waitForCore({}, 100, 25).then(late);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(late).toHaveBeenCalled();
-    vi.useRealTimers();
   });
 
   it.each([
     ['no file', null],
     ['not v1', { ...PAYLOAD, v: 2 }],
     ['no experiences array', { v: 1 }],
-  ])('leaves core alone when the config file is %s', async (_n, body) => {
+  ])('loads no modification when the config file is %s', async (_n, body) => {
     const { d, injected } = deps({ fetchConfig: async () => body });
     runLauncher(CFG, d);
     await settle();
-    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
+    expect(injected).toEqual([]);
   });
 
-  it('leaves core alone when the config fetch rejects', async () => {
+  it('loads no modification when the config fetch rejects', async () => {
     const { d, injected } = deps({
       fetchConfig: async () => {
         throw new Error('offline');
@@ -258,50 +206,65 @@ describe('launcher (plan.md item 96: config file first, no link tag)', () => {
     });
     runLauncher(CFG, d);
     await settle();
-    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
+    expect(injected).toEqual([]);
   });
 
-  it('calls modification init with the token and the fetched payload once the bundle loads', async () => {
+  it('calls modification init with the token, shopify and the fetched payload once the bundle loads', async () => {
     const init = vi.fn(async () => {});
     const { d, loads } = deps({ modification: () => ({ init }) });
-    runLauncher({ ...CFG, extra: { shopify: 'true' } }, d);
+    runLauncher({ token: SHORT, shopify: true }, d);
     await settle();
     loads[0]?.();
-    loads[1]?.();
     expect(init).toHaveBeenCalledWith({
-      token: TOKEN,
+      token: SHORT,
       shopify: true,
       payload: PAYLOAD,
     });
   });
 
-  it('passes shopify false when the source is not a Shopify embed', async () => {
+  it('passes shopify false by default', async () => {
     const init = vi.fn(async () => {});
     const { d, loads } = deps({ modification: () => ({ init }) });
     runLauncher(CFG, d);
     await settle();
     loads[0]?.();
-    loads[1]?.();
     expect(init).toHaveBeenCalledWith({
-      token: TOKEN,
+      token: SHORT,
       shopify: false,
       payload: PAYLOAD,
     });
   });
 
-  it('validates the per-source config shape (C-7.4)', () => {
-    expect(isSourceConfig(CFG)).toBe(true);
-    expect(isSourceConfig(null)).toBe(false);
-    expect(isSourceConfig({ ...CFG, v: 2 })).toBe(false);
-    for (const k of [
-      'organization',
-      'project',
-      'sourceId',
-      'writeKey',
-      'token',
-    ]) {
-      expect(isSourceConfig({ ...CFG, [k]: '' })).toBe(false);
-    }
+  describe('readLauncherConfig', () => {
+    it('prefers __INTEMPT_TOKEN__, then the script URL, then the older __intemptSource token', () => {
+      const src = `https://cdn.example.com/v1/${SHORT}`;
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: SHORT }, null)?.token,
+      ).toBe(SHORT);
+      expect(readLauncherConfig({}, src)?.token).toBe(SHORT);
+      expect(
+        readLauncherConfig(
+          { __intemptSource: { token: SHORT, extra: { shopify: 'true' } } },
+          'https://cdn.example.com/v1/intemptjs.min.js',
+        ),
+      ).toEqual({ token: SHORT, shopify: true });
+    });
+
+    it('ignores every id field of the older object and anything that is not a short token', () => {
+      expect(
+        readLauncherConfig(
+          {
+            __intemptSource: {
+              token: 'a.b.c',
+              organization: 'o',
+              writeKey: 'k',
+            } as never,
+          },
+          'https://cdn.example.com/v1/intemptjs.min.js',
+        ),
+      ).toBeNull();
+      expect(readLauncherConfig({}, null)).toBeNull();
+    });
   });
 });
 

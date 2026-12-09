@@ -10,7 +10,7 @@ const { version } = JSON.parse(readFileSync('./package.json', 'utf-8')) as {
 
 // One config, four builds selected by BUILD_TARGET (an IIFE cannot code-split, so each CDN bundle
 // is its own build): unset = core `intempt.min.js` (staging's entry, unchanged), `launcher` =
-// the per-source launcher body `launcher.min.js`, `modification` = `modification.min.js`,
+// the per-source launcher `intemptjs.min.js` (tracker + loader), `modification` = `modification.min.js`,
 // `lib` = ES modules for the npm packages `intempt-tracker` and `intempt-modification`.
 const target = process.env.BUILD_TARGET ?? 'core';
 
@@ -23,7 +23,7 @@ const rollupByTarget = {
   core: iife('frozen/src/main.ts', 'intempt.min.js', 'IntemptSDK'),
   launcher: iife(
     'src/entries/launcher.iife.ts',
-    'launcher.min.js',
+    'intemptjs.min.js',
     'IntemptLauncher',
   ),
   modification: iife(

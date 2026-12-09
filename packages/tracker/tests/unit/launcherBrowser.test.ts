@@ -3,7 +3,6 @@ import { EnvConfig } from '../../src/shared/envConfig.ts';
 import { browserDeps } from '../../src/entries/launcher.ts';
 import {
   ROLE_REGISTRY_KEY,
-  getSharedStore,
   resetSharedStore,
 } from '../../src/modification/shared/store.ts';
 
@@ -39,10 +38,9 @@ describe('browserDeps', () => {
     expect(el.onload).toBeNull();
   });
 
-  it('reads the CDN link, the claim and the modification global', () => {
+  it('reads the CDN link and the modification global', () => {
     const d = browserDeps(undefined);
     expect(d.cdnLink).toBe(CDN);
-    expect(d.claimTracker()).toBe(true);
     expect(d.modification()).toBeUndefined();
     const g = { init: vi.fn() };
     (window as unknown as Record<string, unknown>).IntemptModification = g;
@@ -68,17 +66,5 @@ describe('browserDeps', () => {
     );
     expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
     vi.unstubAllGlobals();
-  });
-
-  it('syncIds publishes the core cookie ids to the shared store', () => {
-    document.cookie = 'profileId=p1; path=/';
-    document.cookie = `intempt_session=${encodeURIComponent(JSON.stringify({ id: 's1' }))}; path=/`;
-    browserDeps(undefined).syncIds();
-    expect(getSharedStore().get('ids')).toEqual({
-      profileId: 'p1',
-      sessionId: 's1',
-    });
-    document.cookie = 'profileId=; Max-Age=0; path=/';
-    document.cookie = 'intempt_session=; Max-Age=0; path=/';
   });
 });

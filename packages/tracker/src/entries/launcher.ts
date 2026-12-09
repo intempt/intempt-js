@@ -1,28 +1,23 @@
-import { claimTrackerRole } from '../modification/shared/trackerRole.ts';
 import {
   configUrl,
   isDomainPayload,
 } from '../modification/shared/configUrl.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
-import { startIdsSync } from '../modification/shared/coreIds.ts';
-import { getSharedStore } from '../modification/shared/store.ts';
+import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { createLogger } from '../shared/logger/logger.ts';
+import { init as initTracker } from './tracker.ts';
 
 const log = createLogger('Launcher');
 
 /**
- * contracts.md C-7.4: what the per-source file at `cdn.intempt.com/<token>` hands the launcher.
- * `extra` carries the legacy core switches that live in the embed query (shopify, magento, privacy).
+ * What the launcher takes from the page: the short source token and the one legacy switch that
+ * is not derivable from it. No organization, project, source id or write key reach the browser
+ * (plan.md Decisions 9 Dec item 110): the gateway resolves them from the token (C-7.2b).
  */
-export interface SourceConfig {
-  v: 1;
-  organization: string;
-  project: string;
-  sourceId: string;
-  writeKey: string;
+export interface LauncherConfig {
   token: string;
-  extra?: Record<string, string>;
+  shopify?: boolean;
 }
 
 type ModificationGlobal = {
@@ -36,92 +31,71 @@ type ModificationGlobal = {
 export interface LauncherDeps {
   cdnLink: string;
   fetchConfig: (url: string) => Promise<unknown>;
-  claimTracker: () => boolean;
-  syncIds: () => void;
+  /** False when this instance must stand down (another tracker owns the page, a crawler, SSR). */
+  startTracker: (cfg: LauncherConfig) => boolean;
   inject: (src: string, onLoad?: () => void) => void;
   modification: () => ModificationGlobal | undefined;
-  coreReady: () => Promise<void>;
 }
 
-export function isSourceConfig(value: unknown): value is SourceConfig {
-  const c = value as Partial<SourceConfig> | null;
-  return (
-    !!c &&
-    typeof c === 'object' &&
-    c.v === 1 &&
-    [c.organization, c.project, c.sourceId, c.writeKey, c.token].every(
-      (f) => typeof f === 'string' && f !== '',
-    )
+type Holder = {
+  __INTEMPT_TOKEN__?: unknown;
+  __intemptSource?: { token?: unknown; extra?: { shopify?: unknown } };
+};
+
+/**
+ * Token source, in order: an injected `__INTEMPT_TOKEN__`, the last path segment of this script's
+ * own URL, then the `token` of the older `__intemptSource` object (its other fields are ignored).
+ */
+export function readLauncherConfig(
+  win: Holder = window as unknown as Holder,
+  scriptSrc: string | null = (
+    document.currentScript as HTMLScriptElement | null
+  )?.src ?? null,
+): LauncherConfig | null {
+  const legacy = win.__intemptSource;
+  const fromPath = (() => {
+    try {
+      return new URL(scriptSrc ?? '').pathname.split('/').filter(Boolean).pop();
+    } catch {
+      return undefined;
+    }
+  })();
+  const token = [win.__INTEMPT_TOKEN__, fromPath, legacy?.token].find(
+    (t): t is string => isShortToken(t as string),
   );
+  if (!token) return null;
+  const shopify = legacy?.extra?.shopify;
+  return { token, shopify: shopify === true || shopify === 'true' };
 }
 
 /**
- * Core reads org/project/source/key from its own script src query (the legacy embed form), so the
- * launcher rebuilds that URL; core itself stays unchanged. `source` is the param name, not `sourceId`.
+ * Starts the tracker on the short-token route, fetches the source's config file in parallel and,
+ * once a valid v1 file arrived, loads modification. The tracker is bundled here: the frozen core
+ * only speaks the legacy long route and would need organization, project, source id and key.
  */
-export function coreUrl(cfg: SourceConfig, cdnLink: string): string {
-  const url = new URL(cdnLink);
-  url.searchParams.set('organization', cfg.organization);
-  url.searchParams.set('project', cfg.project);
-  url.searchParams.set('source', cfg.sourceId);
-  url.searchParams.set('key', cfg.writeKey);
-  for (const [k, v] of Object.entries(cfg.extra ?? {})) {
-    url.searchParams.set(k, v);
-  }
-  return url.href;
-}
-
-export { configUrl };
-
-/**
- * Claims the tracker role and starts the ids sync BEFORE core so modification sees the first page
- * event, starts fetching the source's config file (plan.md item 96: no customer link tag, in
- * parallel with core and its handshake), then loads core. Modification loads once a valid v1
- * config file arrived; any other answer leaves core running alone. A second launcher on the page
- * stands down.
- */
-export function runLauncher(cfg: SourceConfig, deps: LauncherDeps): void {
-  if (!deps.claimTracker()) {
+export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
+  if (!deps.startTracker(cfg)) {
     log.debug('another tracker owns this page; launcher stands down');
     return;
   }
-  deps.syncIds();
   const config = deps
     .fetchConfig(configUrl(cfg.token, deps.cdnLink))
     .catch((): unknown => null);
-  deps.inject(coreUrl(cfg, deps.cdnLink));
-  void config.then(async (payload) => {
+  void config.then((payload) => {
     if (!isDomainPayload(payload)) return;
-    // Core's script load event fires before its async init assigns window.intempt, and
-    // modification reads that once at init (opt-in, variant()): wait for the object, not the script.
-    await deps.coreReady();
     // An IIFE cannot code-split: modification is a sibling file of the launcher's CDN directory.
     const modUrl = new URL('modification.min.js', deps.cdnLink).href;
     deps.inject(modUrl, () => {
       void deps.modification()?.init({
         token: cfg.token,
-        shopify: Boolean(cfg.extra?.shopify),
+        shopify: cfg.shopify === true,
         payload,
       });
     });
   });
 }
 
-/** Resolves when `window.intempt` exists, or after `timeoutMs` so a failed core cannot block modification. */
-export function waitForCore(
-  win: { intempt?: unknown } = window,
-  timeoutMs = 3000,
-  stepMs = 25,
-): Promise<void> {
-  return new Promise((resolve) => {
-    const started = Date.now();
-    const tick = (): void => {
-      if (win.intempt || Date.now() - started >= timeoutMs) return resolve();
-      setTimeout(tick, stepMs);
-    };
-    tick();
-  });
-}
+export { configUrl };
 
 export function browserDeps(nonce: string | undefined): LauncherDeps {
   return {
@@ -131,8 +105,8 @@ export function browserDeps(nonce: string | undefined): LauncherDeps {
       if (!res.ok) return null;
       return res.json().catch(() => null);
     },
-    claimTracker: claimTrackerRole,
-    syncIds: () => void startIdsSync(getSharedStore()),
+    startTracker: (cfg) =>
+      initTracker({ token: cfg.token, shopify: cfg.shopify }) !== null,
     inject: (src, onLoad) => {
       const el = document.createElement('script');
       el.src = src;
@@ -142,7 +116,6 @@ export function browserDeps(nonce: string | undefined): LauncherDeps {
       el.onerror = () => log.warn(`script failed to load: ${src}`);
       document.head.appendChild(el);
     },
-    coreReady: () => waitForCore(),
     modification: () =>
       (window as Window & { IntemptModification?: ModificationGlobal })
         .IntemptModification,

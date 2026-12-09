@@ -1,19 +1,17 @@
 import { readPageScriptNonce } from '../shared/cspNonce.ts';
 import { createLogger } from '../shared/logger/logger.ts';
-import { browserDeps, isSourceConfig, runLauncher } from './launcher.ts';
+import { browserDeps, readLauncherConfig, runLauncher } from './launcher.ts';
 
-const KEY = '__intemptSource';
-const holder = window as unknown as Record<string, unknown>;
-const cfg = holder[KEY];
-delete holder[KEY];
-
-// The nonce is only readable while this bundle evaluates (`document.currentScript`).
+// Both reads need `document.currentScript`, which only exists while this bundle evaluates.
 const nonce = readPageScriptNonce();
+const cfg = readLauncherConfig();
+delete (window as unknown as Record<string, unknown>).__intemptSource;
+delete (window as unknown as Record<string, unknown>).__INTEMPT_TOKEN__;
 
-if (isSourceConfig(cfg)) {
+if (cfg) {
   runLauncher(cfg, browserDeps(nonce));
 } else {
   createLogger('Launcher').warn(
-    'window.__intemptSource missing or not v1; launcher stands down',
+    'no short source token (window.__INTEMPT_TOKEN__, the script URL or __intemptSource.token); launcher stands down',
   );
 }
