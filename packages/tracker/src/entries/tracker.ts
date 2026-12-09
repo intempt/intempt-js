@@ -10,6 +10,7 @@ import {
   replayQueuedCalls,
 } from '../loaders/sdkLoader.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
+import { isShortToken } from '../modification/shared/sourceAuth.ts';
 
 export { claimTrackerRole };
 
@@ -17,7 +18,7 @@ export { claimTrackerRole };
  * Every query parameter the script-tag snippet accepted, as a typed option (plan.md Decisions 8 Dec
  * item 82). `token` replaces `organization`, `project`, `source` and `key`: the short token is
  * opaque and the gateway resolves the ids from it (contracts.md C-7.2b), so none of the four is
- * offered here.
+ * offered here and a JWT or write key is refused.
  */
 export interface TrackerOptions {
   token: string;
@@ -36,8 +37,10 @@ export interface TrackerOptions {
  * `window`) it does nothing and returns null, so a shared module can call it unconditionally.
  */
 export function init(options: TrackerOptions): IntemptJs | null {
-  if (typeof options?.token !== 'string' || options.token === '') {
-    throw new Error('intemptjs init: a non-empty `token` is required.');
+  if (!isShortToken(options?.token)) {
+    throw new Error(
+      'intemptjs init: a short source `token` is required (24 characters, from the Intempt console).',
+    );
   }
   if (typeof window === 'undefined') return null;
   const stubQueue = extractStubQueue();
@@ -45,10 +48,6 @@ export function init(options: TrackerOptions): IntemptJs | null {
   const instance = initTracker(
     {
       token: options.token,
-      organization: '',
-      project: '',
-      sourceId: '',
-      writeKey: '',
       shopify: options.shopify ?? false,
       magento: options.magento ?? false,
       ignore_dnt: options.ignoreDnt,

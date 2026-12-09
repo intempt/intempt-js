@@ -16,9 +16,6 @@ const reply = (status: number, body: unknown) =>
   vi.fn(async () => new Response(JSON.stringify(body), { status }));
 const deps = (fetchImpl: unknown, clientToken: string) => ({
   api: 'https://api.test/v1',
-  organization: '',
-  project: '',
-  sourceId: '',
   clientToken,
   store: createStore(),
   fetchImpl: fetchImpl as typeof fetch,
@@ -38,17 +35,6 @@ describe('handshake with a short source token (C-7.2b, C-5.7)', () => {
     const body = JSON.parse(init.body as string);
     expect(body.identification).toEqual({ profileId: 'p1', userId: 'u1' });
     expect(body.sessionId).toBe('s1');
-  });
-
-  it('keeps the long route for a three-part token', async () => {
-    const f = reply(200, ok);
-    await handshake(
-      { ...deps(f, 'a.b.c'), organization: 'o', project: 'p' },
-      ids,
-    );
-    expect((f.mock.calls[0] as unknown as [string])[0]).toBe(
-      'https://api.test/v1/o/projects/p/optimization/handshake',
-    );
   });
 });
 
@@ -71,9 +57,6 @@ describe('batched expose with a short token (C-5.7)', () => {
     stop = startExposureSender({
       store,
       api: 'https://api.test/v1',
-      organization: '',
-      project: '',
-      sourceId: '',
       isOptedIn: () => true,
       fetchImpl: f as unknown as typeof fetch,
       now: () => 42,
@@ -155,9 +138,6 @@ describe('expose on the short path: session header and arm adoption (C-5.7 ARM R
     stop = startExposureSender({
       store,
       api: 'https://api.test/v1',
-      organization: '',
-      project: '',
-      sourceId: '',
       isOptedIn: () => true,
       fetchImpl: f as unknown as typeof fetch,
       now: () => 42,

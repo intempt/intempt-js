@@ -6,14 +6,9 @@ import type { DeliveryFailure } from '../../src/shared/queue/requestBatcher.ts';
 // a hook passed in IntemptConfig cannot be set by an integrator. The listeners are registered
 // on the live instance instead, after the SDK has built every module that reports through them.
 
-const CTX = { profileId: 'p-1' };
-
 function sdk() {
   return new IntemptJs({
-    organization: 'acme',
-    project: 'web',
-    sourceId: '42',
-    writeKey: 'pfx.sec',
+    token: 'abcdefghjkmnpqrstvwxyz01',
   } as never);
 }
 
@@ -38,18 +33,6 @@ afterEach(() => {
 });
 
 describe('listeners registered on a live instance', () => {
-  it('onFlagError(listener) receives a failed flag request', async () => {
-    vi.stubGlobal('fetch', respond(401));
-    const client = sdk();
-    const errors: unknown[] = [];
-    client.onFlagError((e) => errors.push(e));
-
-    await expect(client.variation('checkout', CTX, 'dflt')).resolves.toBe(
-      'dflt',
-    );
-    expect(errors).toEqual([{ key: 'checkout', kind: 'auth', status: 401 }]);
-  });
-
   it('onDeliveryFailure(listener) receives a consent record the server rejected', async () => {
     const client = sdk();
     const fetchMock = respond(400);
@@ -59,11 +42,13 @@ describe('listeners registered on a live instance', () => {
 
     client.consent({ action: 'accept', validUntil: Date.now() + 1000 });
 
-    await vi.waitFor(() => expect(failures).toHaveLength(1));
+    // The rejected track batch reports too; the consent record is the one with no event ids.
+    const consentFailure = () => failures.find((f) => f.eventIds.length === 0);
+    await vi.waitFor(() => expect(consentFailure()).toBeDefined());
     expect(
       fetchMock.mock.calls.some(([url]) => String(url).includes('consents')),
     ).toBe(true);
-    expect(failures[0]).toMatchObject({
+    expect(consentFailure()).toMatchObject({
       kind: 'terminal',
       status: 400,
       terminal: true,
@@ -73,18 +58,28 @@ describe('listeners registered on a live instance', () => {
   });
 
   it('a later registration replaces the earlier one, and null removes it', async () => {
-    vi.stubGlobal('fetch', respond(500));
+    const fetchMock = respond(400);
+    vi.stubGlobal('fetch', fetchMock);
     const client = sdk();
     const first = vi.fn();
     const second = vi.fn();
 
-    client.onFlagError(first);
-    client.onFlagError(second);
-    await client.variation('a', CTX, 1);
-    client.onFlagError(null);
-    await client.variation('a', CTX, 1);
+    client.onDeliveryFailure(first);
+    client.onDeliveryFailure(second);
+    client.consent({ action: 'accept', validUntil: Date.now() + 1000 });
+    await vi.waitFor(() => expect(second).toHaveBeenCalled());
+    const seenByThen = second.mock.calls.length;
+    client.onDeliveryFailure(null);
+    client.consent({ action: 'reject', validUntil: Date.now() + 1000 });
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(([url]) =>
+          String(url).includes('consents'),
+        ),
+      ).toHaveLength(2),
+    );
 
     expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(seenByThen);
   });
 });

@@ -88,9 +88,6 @@ describe('session on the short-token path', () => {
     store.set('ids', { profileId: 'p', sessionId: 's' });
     return {
       api: 'https://api.test/v1',
-      organization: '',
-      project: '',
-      sourceId: '',
       clientToken: SHORT,
       store,
       fetchImpl: vi.fn(

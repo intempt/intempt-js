@@ -11,27 +11,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * missing cookie and open a new session, so `getSessionId()` fell back to the
  * mirror: the old id. Only the NEXT event got the new one.
  *
- * Driven through a real `IntemptJs` and `AutoTrackerModule`; only the choices
- * engine and `fetch` are stubbed. Models are read off the `intempt:event` DOM
+ * Driven through a real `IntemptJs` and `AutoTrackerModule`; only `fetch`
+ * is stubbed. Models are read off the `intempt:event` DOM
  * event, which is what the auto-tracker enqueues.
  */
-
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: class {
-    constructor(public config: unknown) {}
-    init = async () => undefined;
-  },
-}));
 
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 
 type Model = { name: string; payload?: { sessionId?: string }[] };
 
 const CONFIG = {
-  organization: 'acme',
-  sourceId: 'src-session-expiry',
-  project: 'proj-1',
-  writeKey: 'wk-user.wk-pass',
+  token: 'abcdefghjkmnpqrstvwxyz01',
   shopify: false,
   magento: false,
 };

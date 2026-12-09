@@ -6,7 +6,6 @@ import {
   mergeAssignments,
   type Assignment,
 } from './assignments.ts';
-import { isShortToken } from './shared/sourceAuth.ts';
 import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
 
@@ -21,7 +20,7 @@ export interface StreamLike {
 
 export type StreamFactory = (
   url: string,
-  opts?: { headers: Record<string, string> },
+  opts: { headers: Record<string, string> },
 ) => StreamLike;
 
 const CLOSED = 2;
@@ -61,16 +60,6 @@ export function attachStream(
 }
 
 /**
- * The one place the stream URL is decided. A short token streams over `POST ${api}/stream` with
- * its credentials in headers (plan.md Decisions 8 Dec item 87a); a legacy token keeps the
- * EventSource URL with the session token in the query.
- */
-function streamUrl(deps: HandshakeDeps, sessionToken: string): string {
-  if (isShortToken(deps.clientToken)) return `${deps.api}/stream`;
-  return `${deps.api}/${deps.organization}/projects/${deps.project}/experiences/stream?token=${encodeURIComponent(sessionToken)}`;
-}
-
-/**
  * The gateway passes audience-service's `expiresAt` through as epoch SECONDS (string or number);
  * an ISO string is still accepted. Anything else is NaN, which falls back to the poll interval.
  */
@@ -101,11 +90,7 @@ export interface SessionHandle {
  */
 export function startSession(deps: SessionDeps): SessionHandle {
   const makeStream: StreamFactory =
-    deps.makeStream ??
-    ((url, opts) =>
-      opts
-        ? createFetchStream(url, opts)
-        : (new EventSource(url) as unknown as StreamLike));
+    deps.makeStream ?? ((url, opts) => createFetchStream(url, opts));
   let backoff = BACKOFF_START_MS;
   const setT = deps.setTimer ?? ((cb, ms) => setTimeout(cb, ms));
   const clearT =
@@ -137,34 +122,28 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (stopped || result.status === 'bot') return;
     if (result.status === 'failed') return schedule(POLL_MS);
     const res = result.response;
-    const url = streamUrl(deps, res.token);
-    const short = isShortToken(deps.clientToken);
     try {
-      stream = short
-        ? makeStream(url, {
-            headers: {
-              Authorization: `Source ${deps.clientToken}`,
-              'X-Intempt-Session': res.token,
-            },
-          })
-        : makeStream(url);
+      // The token travels in headers, never in a URL (plan.md Decisions 8 Dec item 87a).
+      stream = makeStream(`${deps.api}/stream`, {
+        headers: {
+          Authorization: `Source ${deps.clientToken}`,
+          'X-Intempt-Session': res.token,
+        },
+      });
     } catch (error) {
       log.warn('stream unavailable; polling', error);
       return schedule(POLL_MS);
     }
     attachStream(stream, deps.store, deps.now);
     const current = stream;
-    if (short) {
-      for (const type of ['segments', 'assignments']) {
-        current.addEventListener(type, () => {
-          backoff = BACKOFF_START_MS;
-        });
-      }
+    for (const type of ['segments', 'assignments']) {
+      current.addEventListener(type, () => {
+        backoff = BACKOFF_START_MS;
+      });
     }
     current.onerror = () => {
       if (current.readyState !== CLOSED) return;
       closeStream();
-      if (!short) return schedule(POLL_MS);
       schedule(backoff);
       backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
       return;

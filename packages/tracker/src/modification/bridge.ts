@@ -7,7 +7,6 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { extractProductId } from './shared/productPage.ts';
 import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
-import { isShortToken } from './shared/sourceAuth.ts';
 import { mergeAssignments } from './assignments.ts';
 
 const log = createLogger('ModificationBridge');
@@ -15,9 +14,6 @@ const log = createLogger('ModificationBridge');
 export interface ExposureSenderDeps {
   store: Store;
   api: string;
-  organization: string;
-  project: string;
-  sourceId: string;
   isOptedIn: () => boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -36,8 +32,7 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
     if (detail.kind === 'flag') {
       const ids = deps.store.get('ids');
       const session = deps.store.get('session');
-      // Flags are only exposed on the short-token route (C-5.7): the long route has no flag item.
-      if (!ids || !session || !isShortToken(session.clientToken)) return;
+      if (!ids || !session) return;
       batcher.add(detail, session.clientToken, session.token, ids);
       return;
     }
@@ -49,40 +44,7 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       );
       return;
     }
-    if (isShortToken(session.clientToken)) {
-      batcher.add(detail, session.clientToken, session.token, ids);
-      return;
-    }
-    const identification = {
-      sourceId: deps.sourceId,
-      profileId: ids.profileId,
-      ...(ids.userId ? { userId: ids.userId } : {}),
-    };
-    const common = {
-      identification,
-      sessionId: ids.sessionId,
-      device: modificationDevice().toUpperCase(),
-    };
-    const body = {
-      ...common,
-      timestamp: (deps.now ?? Date.now)(),
-      experienceId: detail.experienceId,
-      variantId: detail.variantKey === null ? null : (detail.variantId ?? null),
-      variantKey: detail.variantKey,
-    };
-    void doFetch(
-      `${deps.api}/${deps.organization}/projects/${deps.project}/optimization/expose`,
-      {
-        method: 'POST',
-        keepalive: true,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Source ${session.clientToken}`,
-          'X-Intempt-Session': session.token,
-        },
-        body: JSON.stringify(body),
-      },
-    ).catch((error: unknown) => log.warn('exposure not delivered', error));
+    batcher.add(detail, session.clientToken, session.token, ids);
   });
   return () => {
     stopListening();

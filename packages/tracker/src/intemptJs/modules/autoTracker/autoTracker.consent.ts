@@ -202,15 +202,13 @@ export class AutoTrackerConsent {
 
   /** One POST; rejects only when no HTTP answer came back. */
   private _post(data: ConsentRecord): Promise<Response> {
-    const { writeKey, token } = this._config;
-
-    const url = buildRouteUrl(this._api, this._config, '/consents/data');
+    const url = buildRouteUrl(this._api, '/consents/data');
 
     return fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: authorizationHeader({ token, writeKey }),
+        Authorization: authorizationHeader(this._config.token),
       },
       body: JSON.stringify({ ...data }),
       keepalive: true,

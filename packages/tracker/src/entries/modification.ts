@@ -5,10 +5,7 @@ import {
 } from '../modification/shared/configUrl.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
 import { SDK_VERSION } from '../shared/version.ts';
-import {
-  isShortToken,
-  readTokenClaims,
-} from '../modification/shared/sourceAuth.ts';
+import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
 import { startRelease, variant } from '../modification/variant.ts';
 import { defineVariantElement } from '../modification/variantElement.ts';
@@ -70,14 +67,9 @@ export async function init({
 }): Promise<void> {
   try {
     if (isCrawlerPage()) return;
-    const claims =
-      readTokenClaims(token) ??
-      (isShortToken(token)
-        ? { organization: '', project: '', sourceId: '' }
-        : null);
-    if (!claims) {
+    if (!isShortToken(token)) {
       log.warn(
-        'init needs the per-source client token; modification not started',
+        'init needs the short per-source client token; modification not started',
       );
       return;
     }
@@ -117,9 +109,6 @@ export async function init({
     const stopExposure = startExposureSender({
       store,
       api,
-      organization: claims.organization,
-      project: claims.project,
-      sourceId: claims.sourceId,
       isOptedIn: () => core()?.isUserOptIn?.() ?? false,
     });
     // Shopify pages already send `Product viewed` from the platform integration.
@@ -147,9 +136,6 @@ export async function init({
     };
     session = startSession({
       api,
-      organization: claims.organization,
-      project: claims.project,
-      sourceId: claims.sourceId,
       clientToken: token,
       store,
       isOptedIn: () => core()?.isUserOptIn?.() ?? false,

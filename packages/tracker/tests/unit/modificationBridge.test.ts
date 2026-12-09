@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createProductViewTracker,
   startExposureSender,
@@ -6,35 +6,48 @@ import {
 import { dispatchExposure } from '../../src/modification/shared/events.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
 
+const SHORT = 'abcdefghjkmnpqrstvwxyz01';
+
 describe('startExposureSender', () => {
   let stop: (() => void) | null = null;
-  afterEach(() => stop?.());
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    stop?.();
+    vi.useRealTimers();
+  });
 
-  const setup = (opts: { handshake?: boolean; optedIn?: boolean } = {}) => {
+  const setup = (
+    opts: { handshake?: boolean; optedIn?: boolean; userId?: string } = {},
+  ) => {
     const store = createStore();
-    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('ids', {
+      profileId: 'p',
+      sessionId: 's',
+      ...(opts.userId ? { userId: opts.userId } : {}),
+    });
     if (opts.handshake !== false) {
       store.set('session', {
         token: 'sess',
         expiresAt: 'x',
-        clientToken: 'a.b.c',
+        clientToken: SHORT,
       });
     }
     const f = vi.fn(async () => new Response(null, { status: 204 }));
     stop = startExposureSender({
       store,
-      api: 'https://api.test',
-      organization: 'o',
-      project: 'pr',
-      sourceId: 'src',
+      api: 'https://api.test/v1',
       isOptedIn: () => opts.optedIn !== false,
       fetchImpl: f as unknown as typeof fetch,
       now: () => 42,
     });
     return f;
   };
+  const sent = async (f: ReturnType<typeof setup>) => {
+    await vi.advanceTimersByTimeAsync(100);
+    return f.mock.calls[0] as unknown as [string, RequestInit];
+  };
 
-  it('posts the C-5.4 body with both headers', () => {
+  it('posts to the short /v1/expose with the Source token and the session header', async () => {
     const f = setup();
     dispatchExposure({
       experienceId: 'e1',
@@ -42,21 +55,24 @@ describe('startExposureSender', () => {
       variantId: 'v',
       source: 'block',
     });
-    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://api.test/o/projects/pr/optimization/expose');
+    const [url, init] = await sent(f);
+    expect(url).toBe('https://api.test/v1/expose');
     const h = init.headers as Record<string, string>;
     expect(h['X-Intempt-Session']).toBe('sess');
-    expect(h.Authorization).toBe('Source a.b.c');
+    expect(h.Authorization).toBe(`Source ${SHORT}`);
     expect(JSON.parse(init.body as string)).toMatchObject({
       sessionId: 's',
-      experienceId: 'e1',
-      variantId: 'v',
-      variantKey: 'k',
-      timestamp: 42,
+      exposures: [
+        expect.objectContaining({
+          experienceId: 'e1',
+          variantId: 'v',
+          variantKey: 'k',
+        }),
+      ],
     });
   });
 
-  it('sends POST json keepalive, an uppercase device, and the userId when known', () => {
+  it('sends POST json keepalive, an uppercase device, and no source id', async () => {
     const f = setup();
     dispatchExposure({
       experienceId: 'e1',
@@ -64,7 +80,7 @@ describe('startExposureSender', () => {
       variantId: 'v',
       source: 'block',
     });
-    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    const [, init] = await sent(f);
     expect(init.method).toBe('POST');
     expect(init.keepalive).toBe(true);
     expect((init.headers as Record<string, string>)['Content-Type']).toBe(
@@ -72,45 +88,34 @@ describe('startExposureSender', () => {
     );
     const body = JSON.parse(init.body as string);
     expect(body.device).toBe('DESKTOP');
-    expect(body.identification).toEqual({ sourceId: 'src', profileId: 'p' });
+    expect(body.identification).toEqual({ profileId: 'p' });
   });
 
-  it('includes the userId once identified', () => {
-    const store = createStore();
-    store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
-    store.set('session', { token: 't', expiresAt: 'x', clientToken: 'a.b.c' });
-    const f = vi.fn(async () => new Response(null, { status: 204 }));
-    stop = startExposureSender({
-      store,
-      api: 'https://api.test',
-      organization: 'o',
-      project: 'pr',
-      sourceId: 'src',
-      isOptedIn: () => true,
-      fetchImpl: f as unknown as typeof fetch,
-    });
+  it('includes the userId once identified', async () => {
+    const f = setup({ userId: 'u1' });
     dispatchExposure({ experienceId: 'e', variantKey: null, source: 'block' });
-    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    const [, init] = await sent(f);
     expect(JSON.parse(init.body as string).identification.userId).toBe('u1');
   });
 
-  it('sends null variant fields for control', () => {
+  it('sends null variant fields for control', async () => {
     const f = setup();
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
-    const body = JSON.parse(
-      (f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
-    );
-    expect(body.variantId).toBeNull();
-    expect(body.variantKey).toBeNull();
+    const [, init] = await sent(f);
+    const [item] = JSON.parse(init.body as string).exposures;
+    expect(item.variantId ?? null).toBeNull();
+    expect(item.variantKey).toBeNull();
   });
 
-  it('sends nothing before the handshake or after opt-out', () => {
+  it('sends nothing before the handshake or after opt-out', async () => {
     const noHandshake = setup({ handshake: false });
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+    await vi.advanceTimersByTimeAsync(100);
     expect(noHandshake).not.toHaveBeenCalled();
     stop?.();
     const optedOut = setup({ optedIn: false });
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+    await vi.advanceTimersByTimeAsync(100);
     expect(optedOut).not.toHaveBeenCalled();
   });
 });

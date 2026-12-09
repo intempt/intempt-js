@@ -23,54 +23,39 @@ describe('IntemptJsGuard', () => {
   });
 
   describe('isValidConfig', () => {
-    const valid = {
-      organization: 'org',
-      sourceId: 'src',
-      project: 'proj',
-      writeKey: 'u.p',
-    };
+    const MSG =
+      'IntemptJs initialization failed: All config fields must be provided.';
+    const valid = { token: 'abcdefghjkmnpqrstvwxyz01' };
 
-    it('accepts a fully populated config', () => {
+    it('accepts a short source token', () => {
       expect(guard.isValidConfig(valid)).toBe(true);
     });
 
-    it.each(['organization', 'sourceId', 'project', 'writeKey'])(
-      'rejects an empty %s',
-      (field) => {
-        expect(() => guard.isValidConfig({ ...valid, [field]: '' })).toThrow(
-          'IntemptJs initialization failed: All config fields must be provided.',
-        );
-      },
-    );
+    it.each([
+      ['an empty token', { token: '' }],
+      ['a missing token', {}],
+      ['a non-string token', { token: 42 }],
+      ['a null token', { token: null }],
+      ['a three-part JWT', { token: 'aaa.eyJvcmciOiJvIn0.sig' }],
+      ['a legacy write key', { token: 'u.p' }],
+      ['a token of the wrong length', { token: 'abcdefghjkmnpqrstvwxyz0' }],
+      [
+        'the old org/project/source/writeKey fields without a token',
+        {
+          organization: 'org',
+          sourceId: 'src',
+          project: 'proj',
+          writeKey: 'u.p',
+        },
+      ],
+    ])('rejects %s — D-25 stays fixed', (_name, config) => {
+      // D-25: a missing credential fails at init with this message, not later as a 401.
+      expect(() => guard.isValidConfig(config)).toThrow(MSG);
+    });
 
-    it.each(['organization', 'sourceId', 'project', 'writeKey'])(
-      'rejects a config with %s missing entirely — D-25 fixed',
-      (field) => {
-        // The check was `=== ''`, so `undefined` and an absent key both passed. A
-        // snippet omitting `writeKey` therefore constructed successfully and failed
-        // later at request time with a 401 instead of at init with a clear error.
-        const partial: Record<string, string> = { ...valid };
-        delete partial[field];
-        expect(() => guard.isValidConfig(partial)).toThrow(
-          'IntemptJs initialization failed: All config fields must be provided.',
-        );
-        expect(() =>
-          guard.isValidConfig({ ...valid, [field]: undefined }),
-        ).toThrow(
-          'IntemptJs initialization failed: All config fields must be provided.',
-        );
-      },
-    );
-
-    it('rejects a non-string field, and rejects a nullish params object', () => {
-      // `typeof !== 'string'` also closes the shapes a JSON-driven integration can
-      // produce — a numeric sourceId, or a null writeKey from a templating layer.
-      expect(() => guard.isValidConfig({ ...valid, sourceId: 42 })).toThrow();
-      expect(() => guard.isValidConfig({ ...valid, writeKey: null })).toThrow();
-      // And it must not itself throw a TypeError on no config at all.
-      expect(() => guard.isValidConfig(undefined)).toThrow(
-        'IntemptJs initialization failed: All config fields must be provided.',
-      );
+    it('does not itself throw a TypeError on no config at all', () => {
+      expect(() => guard.isValidConfig(undefined)).toThrow(MSG);
+      expect(() => guard.isValidConfig(null)).toThrow(MSG);
     });
   });
 

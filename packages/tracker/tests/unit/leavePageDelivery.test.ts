@@ -26,13 +26,6 @@ import {
  * the whole path: page tracker -> auto tracker -> batcher -> transport.
  */
 
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: class {
-    constructor(public config: unknown) {}
-    init = async () => undefined;
-  },
-}));
-
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 
 type Call = { url: string; init: RequestInit };
@@ -44,10 +37,7 @@ type WireEntry = {
 type WireEvent = { name: string; payload: WireEntry[] };
 
 const CONFIG = {
-  organization: 'acme',
-  sourceId: 'src-leave',
-  project: 'proj-1',
-  writeKey: 'wk-user.wk-pass',
+  token: 'abcdefghjkmnpqrstvwxyz01',
   shopify: false,
   magento: false,
 };

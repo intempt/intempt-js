@@ -14,7 +14,7 @@ import { EnvConfig } from '../../src/shared/envConfig.ts';
  * read back what landed on `window.intempt` / what the mocked collaborators
  * were constructed with.
  *
- * `AutoTrackerModule` and `ChoicesModule` are mocked exactly as
+ * `AutoTrackerModule` is mocked exactly as
  * `intemptJs.test.ts` mocks them (constructing the real ones opens IndexedDB,
  * starts timers and issues network requests, none of which this file's
  * behaviour depends on) and the mock captures the config object it was handed
@@ -40,11 +40,6 @@ class MockAutoTracker {
   }
 }
 
-class MockChoices {
-  init = vi.fn(async () => undefined);
-  constructor(public config: Record<string, unknown>) {}
-}
-
 vi.mock(
   '../../src/intemptJs/modules/autoTracker/autoTracker.module.ts',
   () => ({
@@ -52,21 +47,18 @@ vi.mock(
   }),
 );
 
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: MockChoices,
-}));
-
 const { SDK } = await import('../../src/loaders/sdkLoader.ts');
 
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
 
-/** Every field required for `isValidConfig` to accept the config. */
-const REQUIRED_QUERY =
-  'project=proj-1&key=write-key-1&source=src-1&organization=acme';
+const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 
-function appendScript(query: string): HTMLScriptElement {
+/** The only credential the embed carries is the short token, as the last path segment (C-7.4). */
+const REQUIRED_QUERY = 'v=1';
+
+function appendScript(query: string, token = SHORT): HTMLScriptElement {
   const script = document.createElement('script');
-  script.src = `${CDN_LINK}?${query}`;
+  script.src = `${CDN_LINK}/${token}?${query}`;
   document.body.appendChild(script);
   return script;
 }
@@ -96,7 +88,7 @@ describe('sdkLoader — building IntemptConfig from the script URL', () => {
       await vi.runAllTimersAsync();
 
       expect(autoTrackerInstances).toHaveLength(1);
-      expect(autoTrackerInstances[0]!.config.project).toBe('proj-1');
+      expect(autoTrackerInstances[0]!.config.token).toBe(SHORT);
     });
 
     it('ignores unrelated script tags on the page and still finds its own', async () => {
@@ -153,12 +145,15 @@ describe('sdkLoader — building IntemptConfig from the script URL', () => {
   });
 
   describe('required config fields', () => {
-    it.each(['project', 'key', 'source', 'organization'])(
-      'does not throw, and leaves window.intempt unset, when %s is missing from the query string entirely (D-12)',
-      async (missingParam) => {
-        const params = new URLSearchParams(REQUIRED_QUERY);
-        params.delete(missingParam);
-        appendScript(params.toString());
+    it.each([
+      ['missing', ''],
+      ['a three-part JWT', 'aaa.eyJvcmciOiJvIn0.sig'],
+      ['a legacy write key', 'prefix.secret'],
+      ['the wrong length', 'abcdefghjkmnpqrstvwxyz0'],
+    ])(
+      'does not throw, and leaves window.intempt unset, when the token is %s (D-12)',
+      async (_label, token) => {
+        appendScript(REQUIRED_QUERY, token);
 
         expect(() => SDK.init()).not.toThrow();
         await vi.runAllTimersAsync();
@@ -166,40 +161,36 @@ describe('sdkLoader — building IntemptConfig from the script URL', () => {
       },
     );
 
-    it.each(['project', 'key', 'source', 'organization'])(
-      'does not throw when %s is present but empty — a blank value is treated identically to a missing one (D-12)',
-      async (emptyParam) => {
-        const params = new URLSearchParams(REQUIRED_QUERY);
-        params.set(emptyParam, '');
-        appendScript(params.toString());
+    it('ignores the old organization, project, source and key query parameters', async () => {
+      appendScript(
+        'project=proj-1&key=write-key-1&source=src-1&organization=acme',
+        '',
+      );
 
-        expect(() => SDK.init()).not.toThrow();
-        await vi.runAllTimersAsync();
-        expect((window as any).intempt).toBeUndefined();
-      },
-    );
+      expect(() => SDK.init()).not.toThrow();
+      await vi.runAllTimersAsync();
+      expect((window as any).intempt).toBeUndefined();
+    });
 
-    it('constructs successfully once every required field is present and non-empty', async () => {
+    it('constructs successfully once the short token is present', async () => {
       appendScript(REQUIRED_QUERY);
       expect(() => SDK.init()).not.toThrow();
       await vi.runAllTimersAsync();
       expect(autoTrackerInstances).toHaveLength(1);
     });
 
-    it('maps the query-string names to the config field names customers cannot guess from the type', async () => {
-      // The query string uses short names (`key`, `source`) for fields the
-      // `IntemptConfig` type calls `writeKey` / `sourceId`. Getting this
-      // mapping wrong silently produces an unreachable option, exactly the
-      // failure mode this whole file exists to catch.
-      appendScript(REQUIRED_QUERY);
+    it('hands the token, and no org/project/source/key, to the tracker', async () => {
+      appendScript(
+        `${REQUIRED_QUERY}&project=proj-1&key=write-key-1&source=src-1&organization=acme`,
+      );
       SDK.init();
       await vi.runAllTimersAsync();
 
       const config = autoTrackerInstances[0]!.config;
-      expect(config.writeKey).toBe('write-key-1');
-      expect(config.sourceId).toBe('src-1');
-      expect(config.organization).toBe('acme');
-      expect(config.project).toBe('proj-1');
+      expect(config.token).toBe(SHORT);
+      for (const key of ['writeKey', 'sourceId', 'organization', 'project']) {
+        expect(config).not.toHaveProperty(key);
+      }
     });
   });
 

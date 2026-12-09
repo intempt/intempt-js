@@ -107,10 +107,6 @@ describe('token-path flag API', () => {
   const make = () => {
     const sdk = new IntemptJs({
       token: SHORT,
-      organization: '',
-      project: '',
-      sourceId: '',
-      writeKey: '',
       shopify: false,
       magento: false,
     });

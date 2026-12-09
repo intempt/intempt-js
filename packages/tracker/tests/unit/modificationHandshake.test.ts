@@ -7,6 +7,7 @@ import {
 } from '../../src/shared/logger/logger.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
 
+const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const records: DiagnosticRecord[] = [];
 const captureLogs = () => {
   records.length = 0;
@@ -17,10 +18,7 @@ afterEach(() => resetLogger());
 const ids = { profileId: 'p1', sessionId: 's1' };
 const deps = (fetchImpl: typeof fetch) => ({
   api: 'https://api.test',
-  organization: 'org',
-  project: 'proj',
-  sourceId: 'src1',
-  clientToken: 'a.b.c',
+  clientToken: SHORT,
   store: createStore(),
   fetchImpl,
   now: () => 1000,
@@ -73,15 +71,12 @@ describe('handshake', () => {
     const out = await handshake(d, { ...ids, userId: 'u1' });
     expect(out.status).toBe('ok');
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(
-      'https://api.test/org/projects/proj/optimization/handshake',
-    );
+    expect(url).toBe('https://api.test/handshake');
     expect((init.headers as Record<string, string>).Authorization).toBe(
-      'Source a.b.c',
+      `Source ${SHORT}`,
     );
     const body = JSON.parse(init.body as string);
     expect(body.identification).toEqual({
-      sourceId: 'src1',
       profileId: 'p1',
       userId: 'u1',
     });
@@ -89,7 +84,7 @@ describe('handshake', () => {
     expect(d.store.get('session')).toEqual({
       token: 'sess',
       expiresAt: '2030-01-01T00:00:00Z',
-      clientToken: 'a.b.c',
+      clientToken: SHORT,
     });
   });
 

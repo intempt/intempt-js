@@ -59,9 +59,6 @@ const VOLATILE_KEYS = new Set([
   // Whole seconds the bootstrap page was open before the drain's beforeunload:
   // 0 on a fast runner, 1 on a slow one. Its presence is the contract.
   'timeOnPage',
-  // Varies per test for queue isolation (see `sourceSeq` below), not because the
-  // field is uninteresting — its *presence* on the consent body is contract.
-  'sourceId',
 ]);
 
 function normalise(value: unknown, key?: string): unknown {
@@ -157,10 +154,7 @@ function expectMatchesGolden(name: string, captured: unknown) {
 }
 
 const CONFIG = {
-  organization: 'acme',
-  sourceId: 'src-1',
-  project: 'proj-1',
-  writeKey: 'wk-user.wk-pass',
+  token: 'abcdefghjkmnpqrstvwxyz01',
   // shopify/magento are REQUIRED on IntemptConfig, not optional. Added because
   // `tsc` rejects the literal without them while vitest happily transpiles it —
   // the unit tier does not typecheck, so a test can pass locally and still break
@@ -184,16 +178,6 @@ const CONFIG = {
  * second instantiation is safe rather than merely avoided. See the dedicated
  * regression test at the bottom of this file.
  */
-let sourceSeq = 0;
-
-/** The choices engine issues network requests and is irrelevant to the wire format. */
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: class {
-    constructor(public config: unknown) {}
-    init = async () => undefined;
-  },
-}));
-
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 
 type Call = { url: string; init: RequestInit };
@@ -201,7 +185,6 @@ type Call = { url: string; init: RequestInit };
 describe('outbound payload contract', () => {
   const calls: Call[] = [];
   let sdk: InstanceType<typeof IntemptJs>;
-  const sourceId = `src-${++sourceSeq}`;
 
   // A plain function rather than `vi.fn`: the suite runs with `restoreMocks`
   // and `tests/unit/setup.ts` calls `vi.restoreAllMocks()` after every test,
@@ -231,7 +214,7 @@ describe('outbound payload contract', () => {
 
   beforeAll(async () => {
     vi.stubGlobal('fetch', fetchStub);
-    sdk = new IntemptJs({ ...CONFIG, sourceId });
+    sdk = new IntemptJs({ ...CONFIG });
 
     // The auto-tracked events are not dispatched synchronously by the
     // constructor — the session tracker emits on a later tick — so this waits
@@ -291,12 +274,9 @@ describe('outbound payload contract', () => {
     ...names: string[]
   ): Promise<Call[]> {
     // Instances from earlier tests still hold `beforeunload` listeners and will
-    // also fire, so matches are narrowed to this test's own source id. The
-    // consent endpoint is not source-scoped, so it is matched on path alone —
-    // and each test only ever makes one consent call.
-    const mine = (c: Call) =>
-      c.url.includes(path) &&
-      (path.includes('consents') || c.url.includes(`/sources/${sourceId}/`));
+    // also fire; the URL carries no source id any more, so they are matched on path alone
+    // and each test only ever makes one call per path.
+    const mine = (c: Call) => c.url.includes(path);
 
     // `enqueue()` is async (it writes through to IndexedDB), so a flush issued
     // in the same tick as the calls under test can catch only the first event
@@ -338,7 +318,7 @@ describe('outbound payload contract', () => {
       // undefined. If this ever fires, the flush genuinely did not happen — do
       // not "fix" it by raising the timeout again without checking why.
       throw new Error(
-        `flushAndCapture('${path}') captured no request for source ${sourceId}. ` +
+        `flushAndCapture('${path}') captured no request. ` +
           `Seen: ${calls.map((c) => c.url).join(', ') || '(none)'}`,
       );
     }
@@ -372,16 +352,14 @@ describe('outbound payload contract', () => {
       // The API base comes from `EnvConfig.getApi()` and is empty under test, so
       // the assertion pins the path — which is the part the SDK builds — rather
       // than the host, which is environment config.
-      expect(call!.url).toBe(
-        `/acme/projects/proj-1/sources/${sourceId}/track?ip=1`,
-      );
+      expect(call!.url).toBe('/track?ip=1');
       expect(call!.init.method).toBe('POST');
       expect(
         (call!.init.headers as Record<string, string>)['Content-Type'],
       ).toBe('application/json');
       expect(
         (call!.init.headers as Record<string, string>)['Authorization'],
-      ).toBe(`Basic ${btoa('wk-user:wk-pass')}`);
+      ).toBe('Source abcdefghjkmnpqrstvwxyz01');
       // keepalive is what lets an unload flush survive navigation. Losing it
       // means losing the last batch of every session.
       expect(call!.init.keepalive).toBe(true);
@@ -629,10 +607,10 @@ describe('outbound payload contract', () => {
       const consentCalls = await flushAndCapture('/consents/data');
       expect(consentCalls).toHaveLength(1);
       const call = consentCalls[0]!;
-      expect(call.url).toBe('/acme/projects/proj-1/consents/data');
+      expect(call.url).toBe('/consents/data');
       expect(
         (call.init.headers as Record<string, string>)['Authorization'],
-      ).toBe(`Basic ${btoa('wk-user:wk-pass')}`);
+      ).toBe('Source abcdefghjkmnpqrstvwxyz01');
 
       const body = JSON.parse(call.init.body as string);
       expect(body).not.toHaveProperty('track');
@@ -707,8 +685,7 @@ describe('outbound payload contract', () => {
      * the original repro). This asserts exactly one.
      */
     it('a second instance does not duplicate a consent call from an earlier instance (D-2)', async () => {
-      const secondSourceId = `src-${++sourceSeq}`;
-      const sdk2 = new IntemptJs({ ...CONFIG, sourceId: secondSourceId });
+      const sdk2 = new IntemptJs({ ...CONFIG });
 
       sdk2.consent({
         action: 'accept',

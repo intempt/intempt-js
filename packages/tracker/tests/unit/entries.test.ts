@@ -20,12 +20,7 @@ import {
   type LauncherDeps,
 } from '../../src/entries/launcher.ts';
 
-const b64 = (v: unknown) =>
-  btoa(JSON.stringify(v))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-const TOKEN = `${b64({ alg: 'ES256' })}.${b64({ org: 'acme', project: 'shop', source: '1841503112918048768' })}.sig`;
+const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
 const PAYLOAD = {
   v: 1 as const,
@@ -323,22 +318,25 @@ describe('modification init wiring', () => {
     const store = getSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('session', { token: 't', expiresAt: 'x', clientToken: TOKEN });
-    const expose = () =>
+    // The short-token route batches exposures for ~50 ms before it posts.
+    const expose = async () => {
       document.dispatchEvent(
         new CustomEvent('intempt:exposure', {
           detail: { contract: 1, experienceId: 'e', variantKey: null },
         }),
       );
+      await new Promise((r) => setTimeout(r, 120));
+    };
     const exposures = () =>
       fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/expose'));
-    expose();
+    await expose();
     expect(exposures()).toHaveLength(1);
     (window as unknown as { intempt: { isUserOptIn: () => boolean } }).intempt =
       { isUserOptIn: () => false };
-    expose();
+    await expose();
     expect(exposures()).toHaveLength(1);
     delete (window as unknown as Record<string, unknown>).intempt;
-    expose();
+    await expose();
     expect(exposures()).toHaveLength(1);
   });
 

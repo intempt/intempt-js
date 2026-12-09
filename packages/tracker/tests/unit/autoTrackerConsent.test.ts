@@ -14,7 +14,7 @@ import {
 // clamped to 1–60 s, every other answered status terminal, never-reached kept).
 
 const API = 'https://api.example.com/v1';
-const CONSENT_URL = `${API}/acme/projects/proj-1/consents/data`;
+const CONSENT_URL = `${API}/consents/data`;
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let failures: DeliveryFailure[];
@@ -24,10 +24,7 @@ const errorLogged = () => errors.length > 0;
 function consent(config: Partial<IntemptConfig> = {}) {
   return new AutoTrackerConsent(
     {
-      organization: 'acme',
-      project: 'proj-1',
-      sourceId: 'src-1',
-      writeKey: 'user-part.password-part',
+      token: 'abcdefghjkmnpqrstvwxyz01',
       shopify: false,
       magento: false,
       onDeliveryFailure: (f: DeliveryFailure) => failures.push(f),

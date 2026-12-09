@@ -13,12 +13,7 @@ import { initTracker } from '../../src/entries/tracker.ts';
 import { getLoadedPayload, init } from '../../src/entries/modification.ts';
 import type { IntemptConfig } from '../../src/intemptJs/types/intemptJs.types.ts';
 
-const b64 = (v: unknown) =>
-  btoa(JSON.stringify(v))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-const TOKEN = `${b64({ alg: 'ES256' })}.${b64({ org: 'acme', project: 'shop', source: '1841503112918048768' })}.sig`;
+const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
 const PAYLOAD = {
   v: 1,

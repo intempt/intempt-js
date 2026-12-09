@@ -51,12 +51,8 @@ export type IntemptConfig = {
    * default is still returned; a hook that throws is caught and logged.
    */
   onFlagError?: (error: FlagError) => void;
-  organization: string;
-  sourceId: string;
-  project: string;
-  writeKey: string;
-  /** Per-source client token; replaces `writeKey`, `organization`, `project` and `sourceId`. */
-  token?: string;
+  /** Per-source client token (C-7.2b); the only credential the SDK holds. */
+  token: string;
   shopify: boolean;
   magento: boolean;
 

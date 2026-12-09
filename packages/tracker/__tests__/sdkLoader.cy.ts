@@ -4,10 +4,7 @@ import type { IntemptConfig } from '../src/intemptJs/types/intemptJs.types.ts';
 
 describe('SDK Loader - Stub Functionality', () => {
   const mockConfig: IntemptConfig = {
-    organization: 'test-org',
-    sourceId: 'test-source',
-    project: 'test-project',
-    writeKey: 'test.user',
+    token: 'abcdefghjkmnpqrstvwxyz01',
     shopify: false,
     magento: false,
   };
@@ -43,11 +40,7 @@ describe('SDK Loader - Stub Functionality', () => {
   function setupMockScript(config: IntemptConfig) {
     const cdnLink = 'intempt.js';
     const script = document.createElement('script');
-    const url = new URL(`https://cdn.example.com/${cdnLink}`);
-    url.searchParams.set('project', config.project);
-    url.searchParams.set('key', config.writeKey);
-    url.searchParams.set('source', config.sourceId);
-    url.searchParams.set('organization', config.organization);
+    const url = new URL(`https://cdn.example.com/${cdnLink}/${config.token}`);
     if (config.shopify) url.searchParams.set('shopify', 'true');
     if (config.magento) url.searchParams.set('magento', 'true');
     script.src = url.toString();

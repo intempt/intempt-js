@@ -22,11 +22,8 @@ import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
-import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { variant as registerVariantBlock } from '../modification/variant.ts';
 import { TokenFlags } from './modules/flags/tokenFlags.ts';
-import { ChoicesModule } from './modules/choices/choices.module.ts';
-import { FlagsModule } from './modules/flags/flags.module.ts';
 import { ProductModel } from './models/product.model.ts';
 import {
   IntemptEventListenerName,
@@ -77,11 +74,7 @@ export class IntemptJs extends IntemptJsGuard {
    */
   private readonly _api: string;
   private readonly _autoTracker!: AutoTrackerModule;
-  private readonly _choices!: ChoicesModule;
-  private readonly _flags!: Pick<
-    FlagsModule,
-    'load' | 'pause' | 'ready' | 'detail' | 'all'
-  >;
+  private readonly _flags!: TokenFlags;
   private readonly _config: IntemptConfig;
   private _deliveryFailureListener?: IntemptConfig['onDeliveryFailure'] | null;
   private _flagErrorListener?: IntemptConfig['onFlagError'] | null;
@@ -140,38 +133,9 @@ export class IntemptJs extends IntemptJsGuard {
 
     this._autoTracker.init();
 
-    this._choices = new ChoicesModule({
-      ...config,
-      profileId: this._autoTracker.getProfileId(),
-      sessionId: this._autoTracker.getSessionId(),
-      apiBaseUrl: this._api,
-    });
-
-    // A choose-web call sends the profile and session ids and records an exposure, so an
-    // opted-out visitor makes none (INT-7457). A later `optIn()` takes effect on the next page
-    // load rather than re-running init here: by then the page has already painted.
-    this._flags = isShortToken(config.token)
-      ? new TokenFlags(() => this.isUserOptIn())
-      : new FlagsModule({
-          baseUrl: this._api,
-          organization: config.organization,
-          project: config.project,
-          sourceId: config.sourceId,
-          writeKey: config.writeKey,
-          profileId: () => this._autoTracker.getProfileId(),
-          sessionId: () => this._autoTracker.getSessionId(),
-          optedIn: () => this.isUserOptIn(),
-          onError: (error) => this._config.onFlagError?.(error),
-        });
-
-    // Side by side, never chained (ruling 13): the flags load adds no wait to the page.
-    // A short token has no org/project/source in the SDK, so choose-web and the flags route would
-    // be legacy URLs with empty parts (401). Experiences and flags reach it through the
-    // handshake and the stream instead (CJS-6).
-    if (this.isUserOptIn() && !isShortToken(config.token)) {
-      void this._choices.init();
-      this._flags.load();
-    }
+    // Experiences and flags reach the page through the handshake and the stream (CJS-6), so
+    // there is no per-load request here.
+    this._flags = new TokenFlags(() => this.isUserOptIn());
   }
 
   /**
@@ -445,7 +409,6 @@ export class IntemptJs extends IntemptJsGuard {
     if (!this.isConsentValid(params)) return;
 
     const profileId = this._autoTracker.getProfileId();
-    const sourceId = this._config.sourceId;
 
     // D-16: `getPageId()` used to be read here and passed to `ConsentModel`,
     // which declares no `pageId` field — so it was silently discarded. The read
@@ -458,7 +421,6 @@ export class IntemptJs extends IntemptJsGuard {
     const eventData = new ConsentModel({
       ...params,
       profileId,
-      sourceId,
     });
 
     dispatchIntemptEvent('intempt:consent', {
@@ -661,23 +623,22 @@ export class IntemptJs extends IntemptJsGuard {
    * Resolves when the page's `/flags/all` load answered (at most 2 s), or after `timeoutMs`,
    * whichever is first. Never rejects: a failed load still resolves, and reads answer defaults.
    */
-  async waitForInitialization(timeoutMs?: number): Promise<void> {
-    return this._flags.ready(timeoutMs);
+  async waitForInitialization(_timeoutMs?: number): Promise<void> {
+    return this._flags.ready();
   }
 
   async recommendation(params: RecommendationParams) {
     if (!this.isUserOptIn()) return null;
 
-    const { sourceId, writeKey, token } = this._config;
+    const { token } = this._config;
     const { id, quantity, fields, userId } = params;
-    const url = buildRouteUrl(this._api, this._config, `/feeds/${id}/data`);
+    const url = buildRouteUrl(this._api, `/feeds/${id}/data`);
     const productId = localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
       : { id: this._autoTracker.getProfileId(), type: 'profile' };
     const body = {
       ...subject,
-      sourceId,
       limit: quantity,
       fields,
       productId: productId?.toString(),
@@ -688,7 +649,7 @@ export class IntemptJs extends IntemptJsGuard {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: authorizationHeader({ token, writeKey }),
+          Authorization: authorizationHeader(token),
         },
         body: JSON.stringify({ ...body }),
         keepalive: true,

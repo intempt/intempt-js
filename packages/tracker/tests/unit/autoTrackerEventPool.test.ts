@@ -26,10 +26,7 @@ import { DeliveryFailure } from '../../src/shared/queue/requestBatcher.ts';
 const API = 'https://api.example.com/v1';
 
 const CONFIG = {
-  organization: 'acme',
-  project: 'proj-1',
-  sourceId: 'src-1',
-  writeKey: 'user-part.password-part',
+  token: 'abcdefghjkmnpqrstvwxyz01',
   shopify: false,
   magento: false,
 } as IntemptConfig;
@@ -37,7 +34,7 @@ const CONFIG = {
 // `?ip=1` asks the platform to derive country/region/city from the address the request
 // arrives on. The browser no longer looks that up itself. `?ip=0` when the customer sets
 // useIpAddressForGeolocation: false.
-const TRACK_URL = `${API}/acme/projects/proj-1/sources/src-1/track?ip=1`;
+const TRACK_URL = `${API}/track?ip=1`;
 
 function okResponse() {
   return { ok: true, status: 200 };
@@ -171,9 +168,7 @@ describe('flush — the request it builds', () => {
     pool.push({ name: 'Page view' });
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      `${API}/acme/projects/proj-1/sources/src-1/track?ip=0`,
-    );
+    expect(fetchMock.mock.calls[0][0]).toBe(`${API}/track?ip=0`);
   });
 
   it('sends ip=1 when the option is absent, so the default is geolocation on', async () => {
@@ -184,15 +179,13 @@ describe('flush — the request it builds', () => {
     expect(fetchMock.mock.calls[0][0]).toContain('?ip=1');
   });
 
-  it('splits the write key on the dot into Basic credentials', async () => {
+  it('authenticates with the Source token', async () => {
     const pool = new AutoTrackerEventPool(CONFIG, API);
     pool.push({ name: 'Page view' });
     await vi.advanceTimersByTimeAsync(1000);
 
-    // `writeKey` is `user.password`; the header is base64 of `user:password`.
-    // Getting the separator wrong authenticates as nobody and every event 401s.
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe(
-      `Basic ${btoa('user-part:password-part')}`,
+      'Source abcdefghjkmnpqrstvwxyz01',
     );
   });
 

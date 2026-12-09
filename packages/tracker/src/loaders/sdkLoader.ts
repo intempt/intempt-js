@@ -8,7 +8,7 @@ import {
   type AutocaptureSetting,
   parseAutocaptureParam,
 } from '../shared/autocaptureFamilies.ts';
-import { readTokenClaims } from '../modification/shared/sourceAuth.ts';
+import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { findSdkScript } from '../shared/findSdkScript.ts';
 export { readBooleanParam };
 
@@ -67,13 +67,12 @@ function readAutocapture(
 }
 
 /**
- * The new embed is `cdn.intempt.com/<token>` (contracts.md C-7.4): the token is the last path
- * segment. The old `/v1/intempt.min.js?organization=...` form has no three-part last segment, so
- * it falls through to the query parameters.
+ * The embed is `cdn.intempt.com/<token>` (contracts.md C-7.4): the short source token is the last
+ * path segment. Anything else (the old `?organization=...&key=...` form included) yields ''.
  */
-function readEmbedToken(url: URL): string | null {
+function readEmbedToken(url: URL): string {
   const last = url.pathname.split('/').filter(Boolean).pop() ?? '';
-  return last.split('.').length === 3 && readTokenClaims(last) ? last : null;
+  return isShortToken(last) ? last : '';
 }
 
 function getIntemptConfig(): IntemptConfig {
@@ -94,25 +93,15 @@ function getIntemptConfig(): IntemptConfig {
     // eslint-disable-next-line no-console -- deliberate: see the comment above.
     console.error("CAN'T FIND SCRIPT");
     return {
-      project: '',
-      writeKey: '',
-      sourceId: '',
-      organization: '',
+      token: '',
       shopify: false,
       magento: false,
     };
   }
 
   const source = new URL(intemptScript.src);
-  const token = readEmbedToken(source);
-  const claims = token ? readTokenClaims(token) : null;
   return {
-    ...(claims && token ? { token } : {}),
-    project: claims?.project ?? source.searchParams.get('project') ?? '',
-    writeKey: source.searchParams.get('key') ?? '',
-    sourceId: claims?.sourceId ?? source.searchParams.get('source') ?? '',
-    organization:
-      claims?.organization ?? source.searchParams.get('organization') ?? '',
+    token: readEmbedToken(source),
     shopify: readBooleanParam(source.searchParams, 'shopify') ?? false,
     magento: readBooleanParam(source.searchParams, 'magento') ?? false,
 

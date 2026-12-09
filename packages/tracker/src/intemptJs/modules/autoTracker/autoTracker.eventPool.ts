@@ -326,15 +326,13 @@ export class AutoTrackerEventPool {
      * */
     const data = JSON.parse(JSON.stringify(events));
 
-    const { writeKey, token } = this._config;
-
     const url = buildTrackUrl(this._api, this._config);
 
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: authorizationHeader({ token, writeKey }),
+        Authorization: authorizationHeader(this._config.token),
       },
       body: JSON.stringify({ track: data }),
       keepalive,

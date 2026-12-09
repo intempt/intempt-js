@@ -50,15 +50,6 @@ class MockAutoTracker {
   }
 }
 
-const choicesInstances: MockChoices[] = [];
-
-class MockChoices {
-  init = vi.fn(async () => undefined);
-  constructor(public config: Record<string, unknown>) {
-    choicesInstances.push(this);
-  }
-}
-
 vi.mock(
   '../../src/intemptJs/modules/autoTracker/autoTracker.module.ts',
   () => ({
@@ -66,18 +57,11 @@ vi.mock(
   }),
 );
 
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: MockChoices,
-}));
-
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 const { SDK_VERSION } = await import('../../src/shared/version.ts');
 
 const CONFIG = {
-  organization: 'acme',
-  sourceId: 'src-1',
-  project: 'proj-1',
-  writeKey: 'user.pass',
+  token: 'abcdefghjkmnpqrstvwxyz01',
   // shopify/magento are REQUIRED on IntemptConfig, not optional. Added because
   // `tsc` rejects the literal without them while vitest happily transpiles it —
   // the unit tier does not typecheck, so a test can pass locally and still break
@@ -121,7 +105,6 @@ describe('IntemptJs — the public API class', () => {
 
   beforeEach(() => {
     autoTrackerInstances.length = 0;
-    choicesInstances.length = 0;
     capture = captureDispatches(ALL_EVENT_NAMES);
     sdk = new IntemptJs({ ...CONFIG });
   });
@@ -149,46 +132,18 @@ describe('IntemptJs — the public API class', () => {
     it('passes a copy of the config, not the caller’s object', () => {
       // The config is spread into `_config`. A customer mutating the object they
       // passed (a framework re-using a settings object, say) must not be able to
-      // repoint the SDK's credentials or source id after init.
+      // repoint the SDK's credentials after init.
       const original = { ...CONFIG };
       const instance = new IntemptJs(original);
-      (original as any).sourceId = 'mutated';
+      (original as any).token = 'mutated';
       expect(autoTrackerInstances.at(-1)!.config).toMatchObject({
-        sourceId: 'src-1',
+        token: CONFIG.token,
       });
       expect(instance).toBeDefined();
     });
 
-    it('seeds the choices engine with the resolved profile and session ids', () => {
-      // The choices engine personalises with these ids. If they were read before
-      // the auto-tracker resolved them, every visitor would request experiences
-      // as an anonymous/blank profile and personalisation would silently degrade
-      // to control for everyone.
-      expect(choicesInstances).toHaveLength(1);
-      expect(choicesInstances[0]!.config).toMatchObject({
-        profileId: 'profile-1',
-        sessionId: 'session-1',
-        sourceId: 'src-1',
-      });
-      expect(choicesInstances[0]!.init).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not ask choose-web for experiences while the visitor is opted out (INT-7457)', () => {
-      // A choose-web call carries the profile and session ids and records an exposure, so it is
-      // tracking. A persisted opt-out or a DNT/GPC signal is already resolved by the time the
-      // auto-tracker is built, so the constructor can honour it.
-      MockAutoTracker.startOptedOut = true;
-      try {
-        new IntemptJs({ ...CONFIG });
-      } finally {
-        MockAutoTracker.startOptedOut = false;
-      }
-      expect(choicesInstances).toHaveLength(2);
-      expect(choicesInstances[1]!.init).not.toHaveBeenCalled();
-    });
-
     it('throws out of the constructor on an empty config field, so no half-built instance escapes', () => {
-      expect(() => new IntemptJs({ ...CONFIG, writeKey: '' })).toThrow(
+      expect(() => new IntemptJs({ ...CONFIG, token: '' })).toThrow(
         'IntemptJs initialization failed: All config fields must be provided.',
       );
       // Nothing was constructed, which is the safe outcome: no tracker, no
@@ -506,7 +461,7 @@ describe('IntemptJs — the public API class', () => {
   });
 
   describe('consent', () => {
-    it('is a flat model — no payload array, and it carries sourceId from config', () => {
+    it('is a flat model — no payload array, and no source id', () => {
       // Consent goes to a *different* endpoint (`/consents/data`) with the model
       // spread at the top level, not wrapped in `{track:[...]}`. That routing is
       // driven entirely by `type === 'consent'` in the auto-tracker's event pool,
@@ -527,7 +482,6 @@ describe('IntemptJs — the public API class', () => {
         email: 'a@b.c',
         message: 'Accepted terms',
         category: 'marketing',
-        sourceId: 'src-1',
         profileId: 'profile-1',
         source: 'web',
       });
@@ -725,7 +679,8 @@ describe('IntemptJs — the public API class', () => {
         RequestInit,
       ];
       const body = JSON.parse(init.body as string);
-      expect(body).toMatchObject({ id: 'u1', type: 'user', sourceId: 'src-1' });
+      expect(body).toMatchObject({ id: 'u1', type: 'user' });
+      expect(body).not.toHaveProperty('sourceId');
       expect(body).not.toHaveProperty('userId');
     });
 
@@ -745,7 +700,7 @@ describe('IntemptJs — the public API class', () => {
       });
     });
 
-    it('posts to the feed endpoint with basic auth built from the write key', async () => {
+    it('posts to the feed endpoint with the Source token', async () => {
       const fetchSpy = vi.fn(async () => okResponse({ items: [1] }));
       vi.stubGlobal('fetch', fetchSpy);
 
@@ -760,15 +715,15 @@ describe('IntemptJs — the public API class', () => {
         string,
         RequestInit,
       ];
-      expect(url).toContain('/acme/projects/proj-1/feeds/feed-7/data');
+      expect(url).toMatch(/\/feeds\/feed-7\/data$/);
+      expect(url).not.toContain('/projects/');
       expect((init.headers as Record<string, string>).Authorization).toBe(
-        `Basic ${btoa('user:pass')}`,
+        `Source ${CONFIG.token}`,
       );
       const body = JSON.parse(init.body as string);
       expect(body).toMatchObject({
         id: 'profile-1',
         type: 'profile',
-        sourceId: 'src-1',
         limit: 5,
         fields: ['a'],
       });
@@ -889,25 +844,16 @@ describe('IntemptJs — the public API class', () => {
       // handle. FIXED (D-24) by calling the guard as a statement, keeping the
       // throw contract that 80 guard tests pin. The observable behaviour asserted
       // below is unchanged — that is the point of the fix.
-      for (const field of ['organization', 'sourceId', 'project', 'writeKey']) {
-        expect(() => new IntemptJs({ ...CONFIG, [field]: '' })).toThrow(
+      for (const token of ['', 'a.b.c', 'user.pass']) {
+        expect(() => new IntemptJs({ ...CONFIG, token })).toThrow(
           'IntemptJs initialization failed: All config fields must be provided.',
         );
       }
     });
 
-    it('a config with a field missing entirely now throws too — D-25 fixed', () => {
-      // The guard checked `=== ''`, so `undefined` passed and the instance built
-      // itself, failing later as a 401 from ingest. It now fails at init with the
-      // same message as an empty field — so both halves of "all config fields
-      // must be provided" are actually enforced.
+    it('a config with the token missing entirely throws too — D-25 fixed', () => {
       expect(
-        () =>
-          new IntemptJs({
-            organization: 'acme',
-            sourceId: 'src-1',
-            project: 'proj-1',
-          } as any),
+        () => new IntemptJs({ shopify: false, magento: false } as any),
       ).toThrow(
         'IntemptJs initialization failed: All config fields must be provided.',
       );

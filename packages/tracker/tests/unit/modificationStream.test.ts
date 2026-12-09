@@ -113,10 +113,7 @@ describe('startSession', () => {
       store,
       deps: {
         api: 'https://api.test',
-        organization: 'o',
-        project: 'p',
-        sourceId: 'x',
-        clientToken: 'a.b.c',
+        clientToken: 'abcdefghjkmnpqrstvwxyz01',
         store,
         fetchImpl,
         makeStream: (url: string) => {
@@ -133,13 +130,13 @@ describe('startSession', () => {
   };
   const flush = () => new Promise((r) => setTimeout(r, 0));
 
-  it('opens the stream with the session token after the handshake', async () => {
+  it('opens the short /stream with the Source token and the session token in headers', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
     startSession(t.deps);
     await flush();
     expect((t.streams[0] as unknown as { url: string }).url).toBe(
-      'https://api.test/o/projects/p/experiences/stream?token=sess',
+      'https://api.test/stream',
     );
   });
 
@@ -363,31 +360,17 @@ describe('startSession', () => {
     expect(t.timers.map((x) => x.ms)).toEqual([60_000]);
   });
 
-  it('uses EventSource and the global timers when none are injected', async () => {
-    const urls: string[] = [];
-    class FakeEventSource {
-      readyState = 1;
-      onerror = null;
-      constructor(url: string) {
-        urls.push(url);
-      }
-      close() {}
-      addEventListener() {}
-    }
-    vi.stubGlobal('EventSource', FakeEventSource);
+  it('uses the global timers when none are injected', async () => {
     const set = vi.spyOn(globalThis, 'setTimeout');
     const clear = vi.spyOn(globalThis, 'clearTimeout');
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch, {
-      makeStream: undefined,
       setTimer: undefined,
       clearTimer: undefined,
     });
     const h = startSession(t.deps);
     await flush();
-    expect(urls).toEqual([
-      'https://api.test/o/projects/p/experiences/stream?token=sess',
-    ]);
+    expect(t.streams).toHaveLength(1);
     const i = set.mock.calls.findIndex((c) => (c[1] as number) > 100_000);
     expect(i).toBeGreaterThanOrEqual(0);
     const id = set.mock.results[i]!.value;

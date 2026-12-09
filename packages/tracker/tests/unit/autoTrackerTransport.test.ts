@@ -24,10 +24,7 @@ function makeTransport(
   overrides: Partial<IntemptConfig> = {},
 ): AutoTrackerTransport {
   const config: IntemptConfig = {
-    organization: 'org',
-    sourceId: 'src',
-    project: 'proj',
-    writeKey: 'user.pass',
+    token: 'abcdefghjkmnpqrstvwxyz01',
     ...overrides,
   } as IntemptConfig;
   return new AutoTrackerTransport(config, 'https://api.example.com');

@@ -20,10 +20,7 @@ function readQueue(): Promise<any[]> {
 describe('AutoTrackerModule - Batcher Integration', () => {
   let autoTracker: AutoTrackerModule;
   const mockConfig: IntemptConfig = {
-    organization: 'test-org',
-    sourceId: 'test-source',
-    project: 'test-project',
-    writeKey: 'test.user',
+    token: 'abcdefghjkmnpqrstvwxyz01',
     shopify: false,
     magento: false,
   };

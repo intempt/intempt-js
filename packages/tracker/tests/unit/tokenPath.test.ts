@@ -34,10 +34,6 @@ describe('short-token path (CJS-6)', () => {
   it('never calls choose-web or the flags route with legacy empty org/project URLs', async () => {
     new IntemptJs({
       token: SHORT,
-      organization: '',
-      project: '',
-      sourceId: '',
-      writeKey: '',
       shopify: false,
       magento: false,
     });

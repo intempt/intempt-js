@@ -27,16 +27,12 @@ describe('init({ token, ...options })', () => {
     const { init } = await import('../../src/entries/tracker.ts');
     expect(init({ token: TOKEN })).not.toBeNull();
     expect(ctor).toHaveBeenCalledWith(
-      expect.objectContaining({
-        token: TOKEN,
-        organization: '',
-        project: '',
-        sourceId: '',
-        writeKey: '',
-        shopify: false,
-        magento: false,
-      }),
+      expect.objectContaining({ token: TOKEN, shopify: false, magento: false }),
     );
+    const config = ctor.mock.calls[0]![0] as Record<string, unknown>;
+    for (const key of ['organization', 'project', 'sourceId', 'writeKey']) {
+      expect(config).not.toHaveProperty(key);
+    }
   });
 
   it('maps every former snippet query parameter to a typed option', async () => {

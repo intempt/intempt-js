@@ -5,6 +5,7 @@ import {
   RecordParams,
   TrackParams,
 } from '../types/intemptJs.types.ts';
+import { isShortToken } from '../../modification/shared/sourceAuth.ts';
 
 export class IntemptJsGuard {
   private readonly _forbiddenEventNames: string[] = [
@@ -18,39 +19,14 @@ export class IntemptJsGuard {
     'consent',
   ];
 
-  /**
-   * The four credential fields the SDK cannot work without. Named rather than
-   * inlined so the check cannot drift from the message it throws.
-   */
-  private readonly _requiredConfigFields: string[] = [
-    'organization',
-    'sourceId',
-    'project',
-    'writeKey',
-  ];
-
-  // `unknown`: this is the SDK's outermost entry point, called with whatever a
-  // snippet or a direct constructor passed, so it must not assume an object at all
-  // — hence the `params?.[field]` read below.
+  // `unknown`: this is the SDK's outermost entry point, called with whatever a snippet or a direct
+  // constructor passed, so it must not assume an object at all.
+  // D-25: a missing credential must fail at init, not as a 401 the customer sees only in the
+  // network tab. The only credential is the short source token (C-7.2b); a JWT, a write key or the
+  // old organization/project/source fields are refused (plan 110).
   isValidConfig(params: unknown) {
-    // D-25: this used to compare each field against `''` only, so a field that
-    // was *missing* — `undefined`, or absent from the object — passed validation
-    // entirely and the instance built itself, sending events that ingest rejects
-    // with a 401 the customer sees only in the network tab. Unreachable from the
-    // script-tag path, which supplies `?? ''` for every field, but reachable by
-    // anyone constructing `IntemptJs` directly. Now a missing field fails exactly
-    // like an empty one, with the same message — an init-time throw naming the
-    // problem beats a runtime 401 that does not.
     const config = (params ?? {}) as Record<string, unknown>;
-    // A token carries org, project and source itself, so it replaces all four fields.
-    const hasToken = typeof config.token === 'string' && config.token !== '';
-    const missing =
-      !hasToken &&
-      this._requiredConfigFields.some(
-        (field) => typeof config[field] !== 'string' || config[field] === '',
-      );
-
-    if (missing) {
+    if (!isShortToken(config.token as string)) {
       throw new Error(
         'IntemptJs initialization failed: All config fields must be provided.',
       );

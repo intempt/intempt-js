@@ -8,6 +8,12 @@ import { buildTrackUrl } from './autoTracker.url.ts';
 
 const log = createLogger('AutoTracker');
 
+// These were keyed on the source id, which the SDK no longer holds (plan 110). The id was already
+// '' on the token path, so the literal names are kept: a different name would orphan the events
+// a visitor's browser has queued.
+const QUEUE_KEY = '__intempt_queue___';
+const DB_NAME = 'intempt_';
+
 /**
  * The keepalive budget: browsers reject a keepalive request whose body would
  * take the page's in-flight keepalive bodies over 64 KiB.
@@ -168,7 +174,7 @@ export class AutoTrackerTransport {
 
   initialize(): void {
     try {
-      const storageKey = `__intempt_queue_${this._config.sourceId}__`;
+      const storageKey = QUEUE_KEY;
 
       this._requestBatcher = new RequestBatcher({
         storageKey,
@@ -192,7 +198,7 @@ export class AutoTrackerTransport {
         // detect until a write throws. PersistentStore keeps the same interface,
         // so the queue is unaware of which tier it is on.
         queueStorage: new PersistentStore({
-          dbName: `intempt_${this._config.sourceId}`,
+          dbName: DB_NAME,
           // PersistentStore has no logger of its own, so this is where its
           // storage-tier failures (quota, blocked IndexedDB) become visible.
           errorReporter: (msg, err) => log.error(msg, err),
@@ -244,9 +250,8 @@ export class AutoTrackerTransport {
     data: unknown[],
     options: BatchSendOptions,
   ): Promise<BatchSendResult> {
-    const { writeKey, token } = this._config;
     const url = buildTrackUrl(this._api, this._config);
-    const authHeader = authorizationHeader({ token, writeKey });
+    const authHeader = authorizationHeader(this._config.token);
     const body = JSON.stringify({ track: data });
     // For unload scenarios, use shorter timeout to avoid blocking navigation
     const timeout = options.unloading ? 5000 : options.timeout_ms || 90000;
