@@ -196,13 +196,36 @@ describe('launcher (plan.md item 96: config file first, no link tag)', () => {
   });
 
   it('injects the sibling modification bundle once the config file is valid', async () => {
-    const { d, injected } = deps();
+    const { d, injected, loads } = deps();
     runLauncher(CFG, d);
     await settle();
+    loads[0]?.();
     expect(injected).toEqual([
       coreUrl(CFG, CDN_LINK),
       'https://cdn.example.com/v1/modification.min.js',
     ]);
+  });
+
+  it('holds the modification bundle until core has loaded, whichever finishes first (CJS-RA1 #2)', async () => {
+    const { d, injected, loads } = deps();
+    runLauncher(CFG, d);
+    await settle();
+    expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
+    loads[0]?.();
+    expect(injected).toHaveLength(2);
+  });
+
+  it('injects modification when core finished before the config arrived', async () => {
+    let resolveConfig: (v: unknown) => void = () => {};
+    const { d, injected, loads } = deps({
+      fetchConfig: () => new Promise((r) => (resolveConfig = r)),
+    });
+    runLauncher(CFG, d);
+    loads[0]?.();
+    expect(injected).toHaveLength(1);
+    resolveConfig(PAYLOAD);
+    await settle();
+    expect(injected).toHaveLength(2);
   });
 
   it.each([
@@ -232,6 +255,7 @@ describe('launcher (plan.md item 96: config file first, no link tag)', () => {
     const { d, loads } = deps({ modification: () => ({ init }) });
     runLauncher({ ...CFG, extra: { shopify: 'true' } }, d);
     await settle();
+    loads[0]?.();
     loads[1]?.();
     expect(init).toHaveBeenCalledWith({
       token: TOKEN,
@@ -245,6 +269,7 @@ describe('launcher (plan.md item 96: config file first, no link tag)', () => {
     const { d, loads } = deps({ modification: () => ({ init }) });
     runLauncher(CFG, d);
     await settle();
+    loads[0]?.();
     loads[1]?.();
     expect(init).toHaveBeenCalledWith({
       token: TOKEN,

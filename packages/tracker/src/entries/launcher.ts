@@ -88,18 +88,27 @@ export function runLauncher(cfg: SourceConfig, deps: LauncherDeps): void {
   const config = deps
     .fetchConfig(configUrl(cfg.token, deps.cdnLink))
     .catch((): unknown => null);
-  deps.inject(coreUrl(cfg, deps.cdnLink));
+  let coreSettled = false;
+  let startModification: (() => void) | null = null;
+  // Core assigns window.intempt while its script evaluates and modification reads it once at init
+  // (opt-in, variant()): two unordered async scripts lost that race on every cached reload.
+  deps.inject(coreUrl(cfg, deps.cdnLink), () => {
+    coreSettled = true;
+    startModification?.();
+  });
   void config.then((payload) => {
     if (!isDomainPayload(payload)) return;
     // An IIFE cannot code-split: modification is a sibling file of the launcher's CDN directory.
     const modUrl = new URL('modification.min.js', deps.cdnLink).href;
-    deps.inject(modUrl, () => {
-      void deps.modification()?.init({
-        token: cfg.token,
-        shopify: Boolean(cfg.extra?.shopify),
-        payload,
+    startModification = () =>
+      deps.inject(modUrl, () => {
+        void deps.modification()?.init({
+          token: cfg.token,
+          shopify: Boolean(cfg.extra?.shopify),
+          payload,
+        });
       });
-    });
+    if (coreSettled) startModification();
   });
 }
 
@@ -119,7 +128,10 @@ export function browserDeps(nonce: string | undefined): LauncherDeps {
       el.async = true;
       if (nonce) el.nonce = nonce;
       if (onLoad) el.onload = onLoad;
-      el.onerror = () => log.warn(`script failed to load: ${src}`);
+      el.onerror = () => {
+        log.warn(`script failed to load: ${src}`);
+        onLoad?.();
+      };
       document.head.appendChild(el);
     },
     modification: () =>
