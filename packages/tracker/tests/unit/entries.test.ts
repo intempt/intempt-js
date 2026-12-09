@@ -438,3 +438,41 @@ describe('modification init wiring', () => {
     });
   });
 });
+
+describe('modification init exposes variant() on the launcher path (CJS-VAR1)', () => {
+  type Win = { intempt?: Record<string, unknown> };
+  const win = () => window as unknown as Win;
+  const run = async () => {
+    claimTrackerRole();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => PAYLOAD })),
+    );
+    await init({ token: TOKEN, payload: PAYLOAD });
+  };
+  afterEach(() => {
+    delete win().intempt;
+    delete (globalThis as Record<string, unknown>).__intemptVariantRelease;
+  });
+
+  it('adds variant to the core window.intempt that lacks it, and a registered block runs on the answer', async () => {
+    win().intempt = { isUserOptIn: () => true };
+    await run();
+    const block = vi.fn();
+    (win().intempt!.variant as (...a: unknown[]) => void)('e1', 'B', block);
+    getSharedStore().set('answers', { e1: { variantKey: 'B', at: 1 } });
+    expect(block).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a variant the npm IntemptJs already has', async () => {
+    const own = vi.fn();
+    win().intempt = { variant: own };
+    await run();
+    expect(win().intempt!.variant).toBe(own);
+  });
+
+  it('does not create window.intempt when core never set it', async () => {
+    await run();
+    expect(win().intempt).toBeUndefined();
+  });
+});

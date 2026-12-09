@@ -10,7 +10,7 @@ import {
   readTokenClaims,
 } from '../modification/shared/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
-import { startRelease } from '../modification/variant.ts';
+import { startRelease, variant } from '../modification/variant.ts';
 import { defineVariantElement } from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
@@ -22,6 +22,7 @@ import {
 } from '../modification/bridge.ts';
 
 type CoreApi = {
+  variant?: typeof variant;
   isUserOptIn?: () => boolean;
   productView?: (id: string) => void;
 };
@@ -29,6 +30,13 @@ const core = (): CoreApi | undefined =>
   (window as Window & { intempt?: CoreApi }).intempt;
 
 const PAGE_EVENT = 'intempt:page';
+
+// The frozen core has no variant(); the launcher path gives the page the same signature as the
+// npm IntemptJs. Retried on each page event because core's script can run after this bundle.
+function exposeVariant(): void {
+  const c = core();
+  if (c && typeof c.variant !== 'function') c.variant = variant;
+}
 
 const log = createLogger('Modification');
 
@@ -121,7 +129,9 @@ export async function init({
           store,
           emit: (id) => core()?.productView?.(id),
         });
+    exposeVariant();
     const onPage = (e: Event): void => {
+      exposeVariant();
       const name = (e as CustomEvent<{ eventName?: string }>).detail?.eventName;
       if (name !== 'Leave Page') views?.onNewPage();
     };
