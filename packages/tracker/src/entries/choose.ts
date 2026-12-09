@@ -106,12 +106,14 @@ export async function init({
     defineVariantElement();
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
-    const stopRelease = startRelease(store);
     const stopExposure = startExposureSender({
       store,
       api,
       isOptedIn: () => core()?.isUserOptIn?.() ?? false,
     });
+    // After the sender: stored answers release their blocks inside startRelease, and an exposure
+    // raised before the sender listens is lost (CJS-EXPOSE3).
+    const stopRelease = startRelease(store);
     // Shopify pages already send `Product viewed` from the platform integration.
     const views = shopify
       ? null
