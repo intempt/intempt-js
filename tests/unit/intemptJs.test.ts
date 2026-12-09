@@ -40,6 +40,7 @@ class MockAutoTracker {
   getProfileId = vi.fn(() => 'profile-1');
   getSessionId = vi.fn(() => 'session-1');
   touchSession = vi.fn();
+  publishIds = vi.fn();
   getPageId = vi.fn(() => 'page-1');
   constructor(
     public config: unknown,
@@ -227,6 +228,35 @@ describe('IntemptJs — the public API class', () => {
         (instance as unknown as { allowBots: boolean }).allowBots = true;
       }).toThrow(TypeError);
       expect(instance.allowBots).toBe(false);
+    });
+  });
+
+  describe('getIds', () => {
+    it('returns the tracker profile and session ids', () => {
+      expect(sdk.getIds()).toEqual({
+        profileId: 'profile-1',
+        sessionId: 'session-1',
+      });
+    });
+
+    it('re-reads on every call so a session rollover shows up', () => {
+      tracker().getSessionId.mockReturnValueOnce('session-2');
+      expect(sdk.getIds().sessionId).toBe('session-2');
+      expect(sdk.getIds().sessionId).toBe('session-1');
+    });
+
+    it('records no session activity and dispatches no event', () => {
+      sdk.getIds();
+      expect(tracker().touchSession).not.toHaveBeenCalled();
+      expect(capture.seen).toEqual([]);
+    });
+
+    it('still answers for an opted-out visitor (ids are not tracking)', () => {
+      sdk.optOut();
+      expect(sdk.getIds()).toEqual({
+        profileId: 'profile-1',
+        sessionId: 'session-1',
+      });
     });
   });
 
@@ -660,6 +690,23 @@ describe('IntemptJs — the public API class', () => {
       } as never);
 
       expect(result).toBeNull();
+    });
+
+    it('reads a feed from the short /v1 route with a bare source token (C-7.2b)', async () => {
+      const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
+      vi.stubGlobal('fetch', fetchSpy);
+      const short = new IntemptJs({
+        ...CONFIG,
+        token: '0123456789abcdefghjkmnpq',
+      });
+
+      await short.recommendation({ id: 7, quantity: 3, fields: [] });
+
+      const url = (fetchSpy.mock.calls as unknown[][])
+        .map((c) => String(c[0]))
+        .find((u) => u.includes('/feeds/'))!;
+      expect(url).toMatch(/\/feeds\/7\/data$/);
+      expect(url).not.toContain('/projects/');
     });
 
     it('asks for the identified user when a userId is given (INT-7443)', async () => {

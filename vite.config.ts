@@ -8,6 +8,40 @@ const { version } = JSON.parse(readFileSync('./package.json', 'utf-8')) as {
   version: string;
 };
 
+// One config, four builds selected by BUILD_TARGET (an IIFE cannot code-split, so each CDN bundle
+// is its own build): unset = core `intempt.min.js` (staging's entry, unchanged), `launcher` =
+// the per-source launcher body `launcher.min.js`, `modification` = `modification.min.js`,
+// `lib` = ES modules for the npm packages `intempt-tracker` and `intempt-modification`.
+const target = process.env.BUILD_TARGET ?? 'core';
+
+const iife = (input: string, file: string, name: string) => ({
+  input,
+  output: { entryFileNames: file, format: 'iife' as const, name },
+});
+
+const rollupByTarget = {
+  core: iife('src/main.ts', 'intempt.min.js', 'IntemptSDK'),
+  launcher: iife(
+    'src/entries/launcher.iife.ts',
+    'launcher.min.js',
+    'IntemptLauncher',
+  ),
+  modification: iife(
+    'src/entries/modification.iife.ts',
+    'modification.min.js',
+    'IntemptModificationBundle',
+  ),
+  lib: {
+    input: {
+      tracker: 'src/entries/tracker.ts',
+      modification: 'src/entries/modification.ts',
+    },
+    output: { entryFileNames: '[name].js', format: 'es' as const },
+  },
+}[target];
+
+if (!rollupByTarget) throw new Error(`unknown BUILD_TARGET "${target}"`);
+
 export default defineConfig({
   define: {
     __SDK_VERSION__: JSON.stringify(version),
@@ -19,15 +53,12 @@ export default defineConfig({
   },
 
   build: {
-    outDir: 'dist/',
+    outDir: target === 'lib' ? 'dist/lib/' : 'dist/',
+    // The core build runs first and clears dist/; the others add to it.
+    emptyOutDir: target === 'core',
     minify: 'terser', // Switch to terser for better control
     rollupOptions: {
-      input: 'src/main.ts',
-      output: {
-        entryFileNames: 'intempt.min.js',
-        format: 'iife', // Use IIFE format to wrap code
-        name: 'IntemptSDK', // Optional name for the IIFE
-      },
+      ...rollupByTarget,
       plugins: [
         terser({
           mangle: {
