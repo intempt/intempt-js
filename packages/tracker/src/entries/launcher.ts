@@ -40,6 +40,7 @@ export interface LauncherDeps {
   syncIds: () => void;
   inject: (src: string, onLoad?: () => void) => void;
   modification: () => ModificationGlobal | undefined;
+  coreReady: () => Promise<void>;
 }
 
 export function isSourceConfig(value: unknown): value is SourceConfig {
@@ -88,27 +89,37 @@ export function runLauncher(cfg: SourceConfig, deps: LauncherDeps): void {
   const config = deps
     .fetchConfig(configUrl(cfg.token, deps.cdnLink))
     .catch((): unknown => null);
-  let coreSettled = false;
-  let startModification: (() => void) | null = null;
-  // Core assigns window.intempt while its script evaluates and modification reads it once at init
-  // (opt-in, variant()): two unordered async scripts lost that race on every cached reload.
-  deps.inject(coreUrl(cfg, deps.cdnLink), () => {
-    coreSettled = true;
-    startModification?.();
-  });
-  void config.then((payload) => {
+  deps.inject(coreUrl(cfg, deps.cdnLink));
+  void config.then(async (payload) => {
     if (!isDomainPayload(payload)) return;
+    // Core's script load event fires before its async init assigns window.intempt, and
+    // modification reads that once at init (opt-in, variant()): wait for the object, not the script.
+    await deps.coreReady();
     // An IIFE cannot code-split: modification is a sibling file of the launcher's CDN directory.
     const modUrl = new URL('modification.min.js', deps.cdnLink).href;
-    startModification = () =>
-      deps.inject(modUrl, () => {
-        void deps.modification()?.init({
-          token: cfg.token,
-          shopify: Boolean(cfg.extra?.shopify),
-          payload,
-        });
+    deps.inject(modUrl, () => {
+      void deps.modification()?.init({
+        token: cfg.token,
+        shopify: Boolean(cfg.extra?.shopify),
+        payload,
       });
-    if (coreSettled) startModification();
+    });
+  });
+}
+
+/** Resolves when `window.intempt` exists, or after `timeoutMs` so a failed core cannot block modification. */
+export function waitForCore(
+  win: { intempt?: unknown } = window,
+  timeoutMs = 3000,
+  stepMs = 25,
+): Promise<void> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const tick = (): void => {
+      if (win.intempt || Date.now() - started >= timeoutMs) return resolve();
+      setTimeout(tick, stepMs);
+    };
+    tick();
   });
 }
 
@@ -128,12 +139,10 @@ export function browserDeps(nonce: string | undefined): LauncherDeps {
       el.async = true;
       if (nonce) el.nonce = nonce;
       if (onLoad) el.onload = onLoad;
-      el.onerror = () => {
-        log.warn(`script failed to load: ${src}`);
-        onLoad?.();
-      };
+      el.onerror = () => log.warn(`script failed to load: ${src}`);
       document.head.appendChild(el);
     },
+    coreReady: () => waitForCore(),
     modification: () =>
       (window as Window & { IntemptModification?: ModificationGlobal })
         .IntemptModification,

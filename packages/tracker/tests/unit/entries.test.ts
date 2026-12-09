@@ -17,6 +17,7 @@ import {
   isSourceConfig,
   configUrl,
   runLauncher,
+  waitForCore,
   type LauncherDeps,
   type SourceConfig,
 } from '../../src/entries/launcher.ts';
@@ -137,6 +138,7 @@ function deps(over: Partial<LauncherDeps> = {}) {
       loads.push(onLoad);
     },
     modification: () => undefined,
+    coreReady: async () => {},
     ...over,
   };
   return { d, injected, loads };
@@ -206,26 +208,35 @@ describe('launcher (plan.md item 96: config file first, no link tag)', () => {
     ]);
   });
 
-  it('holds the modification bundle until core has loaded, whichever finishes first (CJS-RA1 #2)', async () => {
-    const { d, injected, loads } = deps();
+  it('holds the modification bundle until core has assigned window.intempt (CJS-RA1 #2)', async () => {
+    let ready: () => void = () => {};
+    const { d, injected } = deps({
+      coreReady: () => new Promise<void>((r) => (ready = r)),
+    });
     runLauncher(CFG, d);
     await settle();
     expect(injected).toEqual([coreUrl(CFG, CDN_LINK)]);
-    loads[0]?.();
+    ready();
+    await settle();
     expect(injected).toHaveLength(2);
   });
 
-  it('injects modification when core finished before the config arrived', async () => {
-    let resolveConfig: (v: unknown) => void = () => {};
-    const { d, injected, loads } = deps({
-      fetchConfig: () => new Promise((r) => (resolveConfig = r)),
-    });
-    runLauncher(CFG, d);
-    loads[0]?.();
-    expect(injected).toHaveLength(1);
-    resolveConfig(PAYLOAD);
-    await settle();
-    expect(injected).toHaveLength(2);
+  it('waitForCore resolves at once when window.intempt exists, else after the timeout', async () => {
+    vi.useFakeTimers();
+    await waitForCore({ intempt: {} });
+    const win: { intempt?: unknown } = {};
+    const done = vi.fn();
+    void waitForCore(win, 1000, 25).then(done);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(done).not.toHaveBeenCalled();
+    win.intempt = {};
+    await vi.advanceTimersByTimeAsync(25);
+    expect(done).toHaveBeenCalled();
+    const late = vi.fn();
+    void waitForCore({}, 100, 25).then(late);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(late).toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it.each([
