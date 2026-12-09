@@ -224,7 +224,8 @@ jobs:
       # Runs in this job because it needs the built artifact, and building twice
       # would double the slowest step. Limits in .size-limit.json are pinned
       # ~2% over the measured 23.06 kB gzip / 20.11 kB brotli / 81.81 kB raw;
-      # ratchet them DOWN as the bundle shrinks.
+      # ratchet them DOWN as the bundle shrinks. intempt-launcher.js: 34.02 kB gzip /
+      # 29.62 kB brotli / 113.54 kB raw, limits ~2% over.
       - name: Size budget
         run: pnpm run size
 
