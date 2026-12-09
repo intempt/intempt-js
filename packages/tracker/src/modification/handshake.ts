@@ -94,12 +94,14 @@ export async function handshake(
       return { status: 'failed' };
     }
     const response = parsed as HandshakeResponse;
-    applyHandshake(deps.store, response, deps.now?.());
+    // Session first: publishing the answers releases a variant block in the same tick, and its
+    // exposure is dropped (and never retried) when the session is not in the store yet.
     deps.store.set('session', {
       token: response.token,
       expiresAt: String(response.expiresAt),
       clientToken: deps.clientToken,
     });
+    applyHandshake(deps.store, response, deps.now?.());
     return { status: 'ok', response };
   } catch (error) {
     log.warn('handshake failed', error);

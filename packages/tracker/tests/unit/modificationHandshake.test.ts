@@ -29,6 +29,31 @@ const reply = (status: number, body: unknown) =>
   vi.fn(async () => new Response(JSON.stringify(body), { status }));
 
 describe('handshake', () => {
+  it('has the session in the store before the answers are published (CJS-EXP1: a block released by the answer exposes with it)', async () => {
+    const d = deps(
+      reply(200, {
+        token: 'sess',
+        expiresAt: 1600,
+        segments: [],
+        assignments: [
+          {
+            experienceId: 'e1',
+            variantId: 'v1',
+            variantKey: 'k1',
+            control: false,
+            stored: false,
+          },
+        ],
+      }),
+    );
+    let sessionAtAnswer: unknown = 'never';
+    d.store.subscribe('answers', () => {
+      sessionAtAnswer = d.store.get('session');
+    });
+    await handshake(d, ids);
+    expect(sessionAtAnswer).toMatchObject({ token: 'sess' });
+  });
+
   it('posts identity with the Source token and stores the session and assignments', async () => {
     const f = reply(200, {
       token: 'sess',
