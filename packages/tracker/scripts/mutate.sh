@@ -13,17 +13,18 @@
 # Usage:  scripts/mutate.sh [git-ref] [stryker args...]
 # e.g.    scripts/mutate.sh
 #         scripts/mutate.sh HEAD --mutate "src/modification/**/*.ts,src/shared/store.ts"
-#         scripts/mutate.sh HEAD -c stryker.full.conf.json
+#         scripts/mutate.sh HEAD -c stryker.full.conf.mjs
 set -euo pipefail
 
 REF="${1:-HEAD}"
 [ "$#" -gt 0 ] && shift
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-cd "$REPO_ROOT"
+TRACKER_DIR="$REPO_ROOT/packages/tracker"
+cd "$TRACKER_DIR"
 
-if [ ! -f stryker.conf.json ]; then
-  echo "error: no stryker.conf.json at $REPO_ROOT" >&2
+if [ ! -f stryker.conf.mjs ]; then
+  echo "error: no stryker.conf.mjs at $TRACKER_DIR" >&2
   exit 1
 fi
 
@@ -42,18 +43,18 @@ trap cleanup EXIT INT TERM
 echo "-> worktree: $WORKTREE  (ref: $REF)"
 git worktree add --detach "$WORKTREE" "$REF" >/dev/null
 
-cd "$WORKTREE"
-echo "-> npm ci"
-npm ci --silent --prefer-offline
+cd "$WORKTREE/packages/tracker"
+echo "-> pnpm install --frozen-lockfile"
+pnpm install --frozen-lockfile
 
 echo "-> stryker run $*"
 status=0
 npx stryker run "$@" || status=$?
 
 if [ -d reports/mutation ]; then
-  mkdir -p "$REPO_ROOT/reports"
-  rm -rf "$REPO_ROOT/reports/mutation"
-  cp -r reports/mutation "$REPO_ROOT/reports/mutation"
-  echo "-> report: $REPO_ROOT/reports/mutation/index.html"
+  mkdir -p "$TRACKER_DIR/reports"
+  rm -rf "$TRACKER_DIR/reports/mutation"
+  cp -r reports/mutation "$TRACKER_DIR/reports/mutation"
+  echo "-> report: $TRACKER_DIR/reports/mutation/index.html"
 fi
 exit "$status"

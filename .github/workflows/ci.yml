@@ -286,7 +286,7 @@ jobs:
     # actually gating every merge instead of only the PRs someone remembers to
     # label.
     #
-    # The gate itself: `break: 85` in stryker.conf.json fails this job on a
+    # The gate itself: `break: 85` in stryker.conf.mjs fails this job on a
     # regression below the floor. It is a ratchet, raised only to just under a
     # measured score, and reached 85 on 2026-08-12 at a measured 86.57% (86.68%
     # on the PR #191 run).

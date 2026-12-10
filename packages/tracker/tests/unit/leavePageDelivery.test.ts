@@ -100,7 +100,7 @@ describe('Leave Page delivery (INT-5939, INT-5942)', () => {
   let sdk: InstanceType<typeof IntemptJs>;
   let firstView: WireEntry;
 
-  // `tests/unit/setup.ts` expires every cookie before each test. The steps here
+  // `@intempt/test-utils/setup-jsdom` expires every cookie before each test. The steps here
   // are one visit to one site, so the session and page cookies are carried
   // across instead of every test starting a new session mid-page.
   let cookies: string[] = [];

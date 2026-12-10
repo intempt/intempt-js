@@ -64,7 +64,7 @@
     "test:unit:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:mutation": "stryker run",
-    "test:mutation:full": "stryker run stryker.full.conf.json",
+    "test:mutation:full": "stryker run stryker.full.conf.mjs",
     "test:e2e": "cypress run",
     "test:browser": "playwright test",
     "test:browser:webkit": "playwright test --project=webkit",
@@ -79,6 +79,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@intempt/config": "workspace:*",
+    "@intempt/test-utils": "workspace:*",
     "@playwright/test": "^1.62.1",
     "@rollup/plugin-terser": "^1.0.0",
     "@size-limit/file": "^11.2.0",

@@ -51,7 +51,7 @@ npm run build:dev        # development, unminified
 npm test                 # cypress run (__tests__/**/*.cy.ts)
 npm run test:unit        # vitest, tests/unit/**/*.test.ts
 npm run test:coverage    # vitest + the per-glob thresholds in vitest.config.ts
-npm run test:mutation    # stryker, the narrow scope in stryker.conf.json
+npm run test:mutation    # stryker, the narrow scope in stryker.conf.mjs
 npm run lint             # eslint . --max-warnings=0
 npm run format:check     # prettier --check .
 ```

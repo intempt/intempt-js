@@ -14,6 +14,8 @@
     "intemptjs": "workspace:*"
   },
   "devDependencies": {
+    "@intempt/config": "workspace:*",
+    "@intempt/test-utils": "workspace:*",
     "jsdom": "^30.0.1",
     "prettier": "^3.9.6",
     "typescript": "^5.4.4",
