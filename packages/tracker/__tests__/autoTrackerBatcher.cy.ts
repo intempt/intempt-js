@@ -2,7 +2,9 @@ import { AutoTrackerModule } from '../src/intemptJs/modules/autoTracker/autoTrac
 import { IntemptConfig } from '../src/intemptJs/types/intemptJs.types.ts';
 import { PersistentStore } from '../src/shared/storage/persistentStore.ts';
 
-const QUEUE_KEY = '__intempt_queue_test-source__';
+// Plan 110 removed the source id, so the transport keys the queue and the
+// database by fixed names now; this spec reads the same ones the SDK writes.
+const QUEUE_KEY = '__intempt_queue___';
 
 /**
  * Read the queue through the same storage abstraction the SDK uses, rather than
@@ -12,7 +14,7 @@ const QUEUE_KEY = '__intempt_queue_test-source__';
  */
 function readQueue(): Promise<any[]> {
   // One record per event under a key prefix, not one array under QUEUE_KEY.
-  return new PersistentStore({ dbName: 'intempt_test-source' })
+  return new PersistentStore({ dbName: 'intempt_' })
     .entries(`${QUEUE_KEY}:i:`)
     .then((entries) => entries.map((e) => e.value));
 }
