@@ -23,3 +23,14 @@ export function withSectionId<T extends Record<string, unknown>>(
   if (!sectionId || data?.section_id !== undefined) return data;
   return { ...(data ?? {}), section_id: sectionId } as unknown as T;
 }
+
+export const OID_ATTR = 'data-oid';
+
+export function oidOf(target: unknown): string | undefined {
+  if (typeof Node === 'undefined' || !(target instanceof Node)) {
+    return undefined;
+  }
+  const start = target instanceof Element ? target : target.parentElement;
+  const oid = start?.closest(`[${OID_ATTR}]`)?.getAttribute(OID_ATTR);
+  return oid ? oid : undefined;
+}
