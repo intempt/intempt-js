@@ -12,6 +12,8 @@ export class ConsentModel implements ConsentTrack {
   readonly email?: string = undefined!;
   readonly message?: string = undefined!;
   readonly category?: string = undefined!;
+  readonly list?: string = undefined!;
+  readonly doubleOptIn?: boolean = undefined!;
   readonly sourceId: string = undefined!;
   readonly profileId: string = undefined!;
   readonly userId?: string = undefined!;
@@ -24,6 +26,8 @@ export class ConsentModel implements ConsentTrack {
     this.email = params.email;
     this.message = params.message;
     this.category = params.category;
+    this.list = params.list;
+    this.doubleOptIn = params.doubleOptIn;
     this.sourceId = params.sourceId!;
     this.profileId = params.profileId!;
     this.userId = params.userId;

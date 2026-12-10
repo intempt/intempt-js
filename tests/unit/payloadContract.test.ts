@@ -639,6 +639,30 @@ describe('outbound payload contract', () => {
       expectMatchesGolden('consent', body);
     });
 
+    it('SITE-HUB-006 SITE-HUB-041 carries the newsletter list and doubleOptIn on the wire', async () => {
+      sdk.consent({
+        action: 'accept',
+        category: 'marketing',
+        list: 'list-news',
+        doubleOptIn: true,
+        validUntil: 1893456000000,
+      });
+      const consentCalls = await flushAndCapture('/consents/data');
+      expect(consentCalls).toHaveLength(1);
+      const body = JSON.parse(consentCalls[0]!.init.body as string);
+      expect(body.list).toBe('list-news');
+      expect(body.doubleOptIn).toBe(true);
+      expect(body.category).toBe('marketing');
+    });
+
+    it('SITE-HUB-006 leaves list and doubleOptIn off the wire when not passed', async () => {
+      sdk.consent({ action: 'accept', validUntil: 1893456000000 });
+      const consentCalls = await flushAndCapture('/consents/data');
+      const body = JSON.parse(consentCalls[0]!.init.body as string);
+      expect('list' in body).toBe(false);
+      expect('doubleOptIn' in body).toBe(false);
+    });
+
     it('carries the caller’s userId and the time of the decision (INT-7442, R8)', async () => {
       // Asserted on the wire, not on the model: the consent POST is built from the model by the
       // auto-tracker, and a field the model holds but that path drops would never reach ingest.
