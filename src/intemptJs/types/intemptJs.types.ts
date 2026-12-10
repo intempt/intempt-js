@@ -277,6 +277,13 @@ export type RecommendationParams = {
    * not remember the id passed to `identify()`, so pass it here when the visitor is signed in.
    */
   userId?: string;
+  context?: RecommendationContext;
+};
+
+export type RecommendationContext = {
+  productId?: string;
+  cartItems?: string[];
+  category?: string;
 };
 
 export type IdentifyParams = {

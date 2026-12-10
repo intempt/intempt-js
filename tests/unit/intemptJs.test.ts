@@ -729,6 +729,71 @@ describe('IntemptJs — the public API class', () => {
       expect(body).not.toHaveProperty('userId');
     });
 
+    it('SITE-HUB-019 passes placement context to the feed request', async () => {
+      const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
+      vi.stubGlobal('fetch', fetchSpy);
+
+      await sdk.recommendation({
+        id: 7,
+        quantity: 4,
+        fields: ['name'],
+        context: {
+          productId: 'p-9',
+          cartItems: ['c-1', 'c-2'],
+          category: 'shoes',
+        },
+      });
+
+      const [, init] = fetchSpy.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
+      const body = JSON.parse(init.body as string);
+      expect(body.context).toEqual({
+        productId: 'p-9',
+        cartItems: ['c-1', 'c-2'],
+        category: 'shoes',
+      });
+      expect(body.productId).toBe('p-9');
+    });
+
+    it('SITE-HUB-019 sends no context when none is given', async () => {
+      const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
+      vi.stubGlobal('fetch', fetchSpy);
+
+      await sdk.recommendation({ id: 7, quantity: 3, fields: [] });
+
+      const [, init] = fetchSpy.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
+      expect(JSON.parse(init.body as string)).not.toHaveProperty('context');
+    });
+
+    it('SITE-HUB-019 drops empty and malformed context values', async () => {
+      const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
+      vi.stubGlobal('fetch', fetchSpy);
+
+      await sdk.recommendation({
+        id: 7,
+        quantity: 3,
+        fields: [],
+        context: {
+          productId: '',
+          cartItems: ['a', '', 5 as never],
+          category: 7 as never,
+        },
+      });
+
+      const [, init] = fetchSpy.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
+      expect(JSON.parse(init.body as string).context).toEqual({
+        cartItems: ['a'],
+      });
+    });
+
     it('keeps asking for the anonymous profile when no userId is given (INT-7443)', async () => {
       const fetchSpy = vi.fn(async () => okResponse({ items: [] }));
       vi.stubGlobal('fetch', fetchSpy);

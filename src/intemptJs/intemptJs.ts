@@ -10,6 +10,7 @@ import {
   IdentifyParams,
   IntemptConfig,
   ProductParams,
+  RecommendationContext,
   RecommendationParams,
   RecordParams,
   TrackParams,
@@ -653,7 +654,8 @@ export class IntemptJs extends IntemptJsGuard {
     const { sourceId, writeKey, token } = this._config;
     const { id, quantity, fields, userId } = params;
     const url = buildRouteUrl(this._api, this._config, `/feeds/${id}/data`);
-    const productId = localStorageCache.get('productId');
+    const context = cleanRecommendationContext(params.context);
+    const productId = context?.productId ?? localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
       : { id: this._autoTracker.getProfileId(), type: 'profile' };
@@ -663,6 +665,7 @@ export class IntemptJs extends IntemptJsGuard {
       limit: quantity,
       fields,
       productId: productId?.toString(),
+      ...(context ? { context } : {}),
     };
 
     try {
@@ -693,4 +696,20 @@ export class IntemptJs extends IntemptJsGuard {
       return null;
     }
   }
+}
+
+function cleanRecommendationContext(
+  context: RecommendationContext | undefined,
+): RecommendationContext | undefined {
+  if (!context || typeof context !== 'object') return undefined;
+  const isText = (value: unknown): value is string =>
+    typeof value === 'string' && value.length > 0;
+  const out: RecommendationContext = {};
+  if (isText(context.productId)) out.productId = context.productId;
+  if (Array.isArray(context.cartItems)) {
+    const cartItems = context.cartItems.filter(isText);
+    if (cartItems.length > 0) out.cartItems = cartItems;
+  }
+  if (isText(context.category)) out.category = context.category;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
