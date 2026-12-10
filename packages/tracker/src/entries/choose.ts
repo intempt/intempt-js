@@ -1,7 +1,8 @@
 import { createLogger } from '../shared/logger/logger.ts';
 import {
-  configUrl,
   isDomainPayload,
+  loadDomainPayload,
+  resolveCdnHost,
 } from '../modification/shared/configUrl.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
 import { SDK_VERSION } from '../shared/version.ts';
@@ -61,10 +62,13 @@ export async function init({
   token,
   shopify = false,
   payload,
+  cdnHost,
 }: {
   token: string;
   shopify?: boolean;
   payload?: DomainPayload;
+  /** Absolute https CDN base for the per-source config files; defaults to the build-time host. */
+  cdnHost?: string;
 }): Promise<void> {
   try {
     if (isCrawlerPage() || isLocalHost()) return;
@@ -82,7 +86,12 @@ export async function init({
       );
     }
     const body: unknown =
-      payload ?? (await fetchConfig(configUrl(token, EnvConfig.getCdnLink())));
+      payload ??
+      (await loadDomainPayload({
+        token,
+        cdnHost: resolveCdnHost(cdnHost, EnvConfig.getCdnLink()),
+        fetchConfig,
+      }));
     if (!isDomainPayload(body)) {
       log.warn('config file missing or not v1; modification idle');
       store.releaseRole('modification');

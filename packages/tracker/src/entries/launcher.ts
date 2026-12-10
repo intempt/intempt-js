@@ -1,6 +1,6 @@
 import {
-  configUrl,
-  isDomainPayload,
+  loadDomainPayload,
+  resolveCdnHost,
 } from '../modification/shared/configUrl.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
@@ -22,7 +22,7 @@ export interface LauncherConfig {
 }
 
 export interface LauncherDeps {
-  cdnLink: string;
+  cdnHost: string;
   fetchConfig: (url: string) => Promise<unknown>;
   /** False when this instance must stand down (another tracker owns the page, a crawler, SSR). */
   startTracker: (cfg: LauncherConfig) => boolean;
@@ -74,11 +74,13 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
     log.debug('another tracker owns this page; launcher stands down');
     return;
   }
-  const config = deps
-    .fetchConfig(configUrl(cfg.token, deps.cdnLink))
-    .catch((): unknown => null);
+  const config = loadDomainPayload({
+    token: cfg.token,
+    cdnHost: deps.cdnHost,
+    fetchConfig: deps.fetchConfig,
+  }).catch(() => null);
   void config.then((payload) => {
-    if (!isDomainPayload(payload)) return;
+    if (!payload) return;
     void deps.startChoose({
       token: cfg.token,
       shopify: cfg.shopify === true,
@@ -87,11 +89,9 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
   });
 }
 
-export { configUrl };
-
 export function browserDeps(): LauncherDeps {
   return {
-    cdnLink: EnvConfig.getCdnLink(),
+    cdnHost: resolveCdnHost(undefined, EnvConfig.getCdnLink()),
     fetchConfig: async (url) => {
       const res = await fetch(url, { credentials: 'omit' });
       if (!res.ok) return null;

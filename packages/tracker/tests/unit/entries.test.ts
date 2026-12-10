@@ -13,12 +13,12 @@ import {
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
 import { getLoadedPayload, init } from '../../src/entries/choose.ts';
 import {
-  configUrl,
   readLauncherConfig,
   runLauncher,
   type LauncherConfig,
   type LauncherDeps,
 } from '../../src/entries/launcher.ts';
+import { configIndexUrl } from '../../src/modification/shared/configUrl.ts';
 
 // jsdom's origin is localhost, which the tracker now refuses (plan 111); localhostGuard.test.ts covers it.
 vi.mock('../../src/shared/localhostGuard.ts', () => ({
@@ -27,6 +27,7 @@ vi.mock('../../src/shared/localhostGuard.ts', () => ({
 
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
+const CDN_HOST = 'https://cdn.example.com/';
 const PAYLOAD = {
   v: 1 as const,
   sourceId: '1841503112918048768',
@@ -70,10 +71,36 @@ describe('modification init (C-6.3)', () => {
     vi.stubGlobal('fetch', fetchMock);
     await init({ token: TOKEN });
     expect((fetchMock.mock.calls[0] as unknown[])[0]).toBe(
-      `https://cdn.example.com/experiences/${TOKEN}.json`,
+      `https://cdn.example.com/${TOKEN}/experiences/index.json`,
     );
     expect(getLoadedPayload()).toEqual(PAYLOAD);
     expect(getSharedStore().ownsRole('modification')).toBe(true);
+  });
+
+  it('fetches the index, then every listed experience file', async () => {
+    claimTrackerRole();
+    const experience = { id: 'e1', type: 'web', variants: [] };
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith('/experiences/index.json')) {
+        return {
+          ok: true,
+          json: async () => ({
+            v: 1,
+            orgTimezone: 'UTC',
+            experiences: [{ id: 'e1' }],
+          }),
+        };
+      }
+      if (u.includes('/experiences/e1.json')) {
+        return { ok: true, json: async () => experience };
+      }
+      return { ok: false, json: async () => null };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await init({ token: TOKEN });
+    expect(getLoadedPayload()?.experiences).toEqual([experience]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('uses the payload the launcher already fetched and requests nothing', async () => {
@@ -102,6 +129,33 @@ describe('modification init (C-6.3)', () => {
     expect(getSharedStore().hasRole('modification')).toBe(false);
   });
 
+  it('refuses a missing token, before any request', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await init({ token: '' });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getSharedStore().hasRole('modification')).toBe(false);
+  });
+
+  it('uses the runtime cdnHost for the config file', async () => {
+    claimTrackerRole();
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => PAYLOAD,
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    await init({
+      token: TOKEN,
+      cdnHost: 'https://cdn.staging.intempt.com/',
+    });
+    expect((fetchMock.mock.calls[0] as unknown[])[0]).toBe(
+      `https://cdn.staging.intempt.com/${TOKEN}/experiences/index.json`,
+    );
+    expect((fetchMock.mock.calls[0] as unknown[])[0]).not.toContain(
+      'experiences.json',
+    );
+  });
+
   it('never throws when the payload request fails', async () => {
     vi.stubGlobal(
       'fetch',
@@ -118,7 +172,7 @@ const CFG: LauncherConfig = { token: SHORT };
 
 function deps(over: Partial<LauncherDeps> = {}) {
   const d: LauncherDeps = {
-    cdnLink: CDN_LINK,
+    cdnHost: CDN_HOST,
     fetchConfig: vi.fn(async () => PAYLOAD),
     startTracker: vi.fn(() => true),
     startChoose: vi.fn(async () => {}),
@@ -143,7 +197,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
       token: SHORT,
       shopify: true,
     });
-    expect(d.fetchConfig).toHaveBeenCalledWith(configUrl(SHORT, CDN_LINK));
+    expect(d.fetchConfig).toHaveBeenCalledWith(configIndexUrl(SHORT, CDN_HOST));
   });
 
   it('loads no second script file and no URL it touches carries org, project, source or key', async () => {
@@ -153,7 +207,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     const urls = (d.fetchConfig as ReturnType<typeof vi.fn>).mock.calls.map(
       (c) => c[0] as string,
     );
-    expect(urls).toEqual([configUrl(SHORT, CDN_LINK)]);
+    expect(urls).toEqual([configIndexUrl(SHORT, CDN_HOST)]);
     for (const u of urls) {
       expect(u).not.toMatch(
         /projects\/|sources\/|[?&](organization|project|source|key)=/,
@@ -161,9 +215,9 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     }
   });
 
-  it('puts the config url in one place: the CDN root experiences folder, by token', () => {
-    expect(configUrl(TOKEN, CDN_LINK)).toBe(
-      `https://cdn.example.com/experiences/${TOKEN}.json`,
+  it('puts the config url in one place: CDN host, token folder, index', () => {
+    expect(configIndexUrl(TOKEN, CDN_HOST)).toBe(
+      `https://cdn.example.com/${TOKEN}/experiences/index.json`,
     );
   });
 
