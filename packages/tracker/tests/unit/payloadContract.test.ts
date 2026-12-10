@@ -187,7 +187,7 @@ describe('outbound payload contract', () => {
   let sdk: InstanceType<typeof IntemptJs>;
 
   // A plain function rather than `vi.fn`: the suite runs with `restoreMocks`
-  // and `tests/unit/setup.ts` calls `vi.restoreAllMocks()` after every test,
+  // and `@intempt/test-utils/setup` calls `vi.restoreAllMocks()` after every test,
   // which would strip the implementation off a `vi.fn` and leave the
   // long-lived SDK instance calling a no-op `fetch` from the second test on.
   const fetchStub = async (url: string, init: RequestInit) => {

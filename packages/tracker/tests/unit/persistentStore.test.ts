@@ -14,7 +14,7 @@ function pl(entry: { payload: unknown }): Record<string, any> {
 }
 
 /**
- * `fake-indexeddb` is installed globally by tests/unit/setup.ts, so these run
+ * `fake-indexeddb` is installed globally by `@intempt/test-utils/setup`, so these run
  * against a real IndexedDB implementation rather than a hand-written double.
  * The fallback paths are exercised by breaking the real thing, not by mocking
  * the module — a mock would only prove the mock works.

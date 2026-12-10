@@ -1,0 +1,24 @@
+{
+  "name": "@intempt/test-utils",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared test setup, mocks and browser fixtures. Private, never published, consumed as source.",
+  "scripts": {
+    "format:check": "prettier --check ."
+  },
+  "exports": {
+    "./setup": "./src/setup.ts",
+    "./setup-jsdom": "./src/setup-jsdom.ts",
+    "./setup-indexeddb": "./src/setup-indexeddb.ts",
+    "./browser/fixtures": "./src/browser/fixtures.ts"
+  },
+  "dependencies": {
+    "@playwright/test": "^1.62.1",
+    "fake-indexeddb": "^6.2.5",
+    "vitest": "^4.1.12"
+  },
+  "devDependencies": {
+    "prettier": "^3.9.6"
+  }
+}

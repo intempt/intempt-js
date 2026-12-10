@@ -1,7 +1,7 @@
 /**
  * @vitest-environment-options { "url": "https://shop.example.com/" }
  *
- * D-26 regression guard for `tests/unit/setup.ts`.
+ * D-26 regression guard for `@intempt/test-utils/setup-jsdom`.
  *
  * The teardown in that file used to expire every cookie with `path=/` and no
  * `domain=`, which does not match a cookie written *with* a domain attribute —
