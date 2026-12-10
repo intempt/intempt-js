@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPiiScrubber,
   DEFAULT_REDACTION,
+  DEFAULT_REDACT_KEYS,
   passesLuhn,
 } from '../../src/shared/privacy/piiScrubber.ts';
 
@@ -327,5 +328,201 @@ describe('failure posture', () => {
     expect(withExtra({ note: 'EMP-12345 wrote to a@b.com' })).toEqual({
       note: `${DEFAULT_REDACTION} wrote to ${DEFAULT_REDACTION}`,
     });
+  });
+});
+
+const ALWAYS_EXEMPT_KEYS = [
+  'profileid',
+  'sessionid',
+  'pageid',
+  'sourceid',
+  'eventid',
+  'type',
+  'name',
+  'action',
+  'source',
+  'timestamp',
+  'validuntil',
+];
+
+describe('default tables — every entry is load-bearing', () => {
+  beforeEach(() => vi.resetModules());
+
+  async function load() {
+    return await import('../../src/shared/privacy/piiScrubber.ts');
+  }
+
+  it('ships the documented redaction marker', async () => {
+    const { DEFAULT_REDACTION: marker } = await load();
+    expect(marker).toBe('[REDACTED]');
+  });
+
+  it.each(DEFAULT_REDACT_KEYS)('redacts the default key %s', async (key) => {
+    const { createPiiScrubber: make, DEFAULT_REDACTION: marker } = await load();
+    expect(make({ enabled: true })({ [key]: 'sensitive' })).toEqual({
+      [key]: marker,
+    });
+  });
+
+  it.each(ALWAYS_EXEMPT_KEYS)(
+    'keeps structural key %s exempt even when named as sensitive',
+    async (key) => {
+      const { createPiiScrubber: make } = await load();
+      const s = make({ enabled: true, redactKeys: [key] });
+      expect(s({ [key]: 'opaque' })).toEqual({ [key]: 'opaque' });
+    },
+  );
+
+  it('ships the documented pattern names in order', async () => {
+    const { DEFAULT_PII_PATTERNS: patterns } = await load();
+    expect(patterns.map((p) => p.name)).toEqual([
+      'email',
+      'credit-card',
+      'phone',
+    ]);
+  });
+});
+
+describe('default patterns — dynamic load lets each case kill its table entry', () => {
+  beforeEach(() => vi.resetModules());
+
+  it.each([
+    'a@b.co',
+    'first.last+tag@sub.example.co.uk',
+    'x_y%z@a-b.example.io',
+  ])('redacts the email %s', async (note) => {
+    const { createPiiScrubber: make, DEFAULT_REDACTION: marker } =
+      await import('../../src/shared/privacy/piiScrubber.ts');
+    expect(make({ enabled: true })({ note })).toEqual({ note: marker });
+  });
+
+  it('redacts an email embedded in text without eating the text', async () => {
+    const { createPiiScrubber: make, DEFAULT_REDACTION: marker } =
+      await import('../../src/shared/privacy/piiScrubber.ts');
+    expect(make({ enabled: true })({ note: 'mail me at a@b.co now' })).toEqual({
+      note: `mail me at ${marker} now`,
+    });
+  });
+
+  it.each([
+    '4111111111111111',
+    '4111 1111 1111 1111',
+    '4111-1111-1111-1111',
+    '5500005555555559',
+    '378282246310005',
+    '3074185296300',
+    '3074185296307418528',
+  ])('redacts the card %s', async (note) => {
+    const { createPiiScrubber: make, DEFAULT_REDACTION: marker } =
+      await import('../../src/shared/privacy/piiScrubber.ts');
+    expect(make({ enabled: true })({ note })).toEqual({ note: marker });
+  });
+
+  it.each([
+    '+1 415 555 2671',
+    '+14155552671',
+    '+44 20 7183 8750',
+    '(415) 555-2671',
+    '415-555-2671',
+    '415.555.2671',
+  ])('redacts the phone %s', async (note) => {
+    const { createPiiScrubber: make, DEFAULT_REDACTION: marker } =
+      await import('../../src/shared/privacy/piiScrubber.ts');
+    expect(make({ enabled: true })({ note })).toEqual({ note: marker });
+  });
+});
+
+describe('Luhn boundaries', () => {
+  it.each([
+    ['307418529631', false], // 12 digits, valid checksum — too short
+    ['3074185296300', true], // 13 digits — the lower bound
+    ['30741852963076', true], // 14 digits
+    ['3074185296307418528', true], // 19 digits — the upper bound
+    ['30741852963074185290', false], // 20 digits, valid checksum — too long
+    ['30741852963077', false], // in range, bad checksum
+  ])('passesLuhn(%s) is %s', (digits, expected) => {
+    expect(passesLuhn(digits)).toBe(expected);
+  });
+});
+
+describe('pattern capture edge cases', () => {
+  it('leaves a match whose captured group is absent', () => {
+    const s = createPiiScrubber({
+      enabled: true,
+      patterns: [{ name: 'optional', pattern: /(x)?foo/g, sensitiveGroup: 1 }],
+    });
+
+    expect(s({ note: 'foo' })).toEqual({ note: 'foo' });
+  });
+
+  it('leaves a match whose captured group is empty', () => {
+    const s = createPiiScrubber({
+      enabled: true,
+      patterns: [{ name: 'empty', pattern: /(x*)/g, sensitiveGroup: 1 }],
+    });
+
+    expect(s({ note: 'foo' })).toEqual({ note: 'foo' });
+  });
+
+  it('redacts only when verify accepts the group', () => {
+    const seen: string[] = [];
+    const s = createPiiScrubber({
+      enabled: true,
+      patterns: [
+        {
+          name: 'checked',
+          pattern: /(\d{4})/g,
+          sensitiveGroup: 1,
+          verify: (value) => {
+            seen.push(value);
+            return value === '1234';
+          },
+        },
+      ],
+    });
+
+    expect(s({ note: '1234 5678' })).toEqual({
+      note: `${DEFAULT_REDACTION} 5678`,
+    });
+    expect(seen).toEqual(['1234', '5678']);
+  });
+});
+
+describe('depth cap boundary', () => {
+  it('redacts a sensitive key at exactly MAX_DEPTH', () => {
+    let payload: Record<string, unknown> = { email: 'a@b.com' };
+    for (let i = 0; i < 12; i++) payload = { nested: payload };
+
+    expect(scrub(payload)).toEqual({
+      nested: {
+        nested: {
+          nested: {
+            nested: {
+              nested: {
+                nested: {
+                  nested: {
+                    nested: {
+                      nested: {
+                        nested: {
+                          nested: { nested: { email: DEFAULT_REDACTION } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('leaves a sensitive key past MAX_DEPTH unscrubbed', () => {
+    let payload: Record<string, unknown> = { email: 'a@b.com' };
+    for (let i = 0; i < 13; i++) payload = { nested: payload };
+
+    const result = JSON.stringify(scrub(payload));
+    expect(result).toContain('a@b.com');
   });
 });
