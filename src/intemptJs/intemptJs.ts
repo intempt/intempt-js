@@ -37,6 +37,7 @@ import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
 import { authorizationHeader } from '../modification/shared/sourceAuth.ts';
 import { buildRouteUrl } from './modules/autoTracker/autoTracker.url.ts';
+import { withSectionId } from '../shared/sectionId.ts';
 
 const log = createLogger('Intempt');
 
@@ -374,8 +375,10 @@ export class IntemptJs extends IntemptJsGuard {
 
     const { profileId, sessionId, pageId } = this._ids(params.eventTitle);
 
+    const { element, ...rest } = params;
     const eventData = new TrackModel({
-      ...params,
+      ...rest,
+      data: withSectionId(params.data, element)!,
       profileId,
       sessionId,
       pageId,
@@ -400,8 +403,10 @@ export class IntemptJs extends IntemptJsGuard {
 
     const { profileId, sessionId, pageId } = this._ids(params.eventTitle);
 
+    const { element, ...rest } = params;
     const eventData = new RecordModel({
-      ...params,
+      ...rest,
+      data: withSectionId(params.data, element),
       profileId,
       sessionId,
       pageId,

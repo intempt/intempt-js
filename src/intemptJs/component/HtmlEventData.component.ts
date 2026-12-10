@@ -1,4 +1,5 @@
 import { DomEventName } from '../types/autoTracker.types.ts';
+import { sectionIdOf } from '../../shared/sectionId.ts';
 
 export class HtmlElementDataComponent {
   href: string | undefined = undefined!;
@@ -8,6 +9,7 @@ export class HtmlElementDataComponent {
   targetText: string | undefined = undefined!;
   formDataText: { key: string; value: string }[] | undefined = undefined!;
   hierarchy: string = undefined!;
+  declare section_id?: string;
 
   // `HTMLElement`, not `any`. Every read below is a DOM read, and the ones that are
   // not on `Element` — `value`, `type`, `action`, `classList` on a form — are
@@ -22,6 +24,8 @@ export class HtmlElementDataComponent {
     this.targetText = this.getHtmlElementText(element, domEventName);
     this.hierarchy = this.generateHierarchy(element);
     this.formDataText = this.getSubmittedData(element, domEventName);
+    const sectionId = sectionIdOf(element);
+    if (sectionId) this.section_id = sectionId;
   }
 
   /**

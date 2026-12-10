@@ -108,6 +108,8 @@ export type IntemptConfig = {
 
   autocapture?: AutocaptureSetting;
 
+  studioCapture?: boolean;
+
   /**
    * Ingest base URL override, for data residency.
    *
@@ -293,6 +295,7 @@ export type GroupParams = {
 export type TrackParams = {
   eventTitle: string;
   data: AttributeBag;
+  element?: Element;
 };
 
 export type RecordParams = {
@@ -302,6 +305,7 @@ export type RecordParams = {
   accountAttributes?: AttributeBag;
   userAttributes?: AttributeBag;
   data?: AttributeBag;
+  element?: Element;
 };
 
 export type AuthConfig = {

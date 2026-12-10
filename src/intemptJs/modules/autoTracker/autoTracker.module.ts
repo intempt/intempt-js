@@ -14,6 +14,8 @@ import { HtmlEventModel } from './models/HtmlEvent.model.ts';
 import { HtmlTrackerModule } from './modules/htmlTracker/htmlTracker.module.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import { ShopifyTrackerModule } from './modules/shopifyTracker/shopifyTracker.module.ts';
+import { StudioTrackerModule } from './modules/studioTracker/studioTracker.module.ts';
+import { TrackModel } from '../../models/track.model.ts';
 import {
   IntemptEventListenerName,
   IntemptEventName,
@@ -75,6 +77,7 @@ export class AutoTrackerModule {
   private readonly _pagesTrackerModule = new PageTrackerModule();
   private readonly _htmlTrackerModule = new HtmlTrackerModule();
   private readonly _shopifyTrackerModule: ShopifyTrackerModule | undefined;
+  private readonly _studioTrackerModule: StudioTrackerModule | undefined;
 
   /** Consent state and the consent-record POST — see `autoTracker.consent.ts`. */
   private readonly _consent: AutoTrackerConsent;
@@ -152,6 +155,9 @@ export class AutoTrackerModule {
     } = detail;
 
     this.handleShopifyEvent(eventName);
+    if (eventName === IntemptEventName.PAGE_VIEW) {
+      this._studioTrackerModule?.newPageView();
+    }
 
     if (!this._autocapture.has('pageview')) return;
 
@@ -177,6 +183,29 @@ export class AutoTrackerModule {
     });
 
     dispatchIntemptEvent(IntemptEventListenerName.EVENT, { event: pageEvent });
+  };
+
+  private readonly _emitStudioEvent = (
+    eventTitle: string,
+    data: Record<string, unknown>,
+  ): void => {
+    if (!this.isUserOptIn()) return;
+
+    const profileId = this.getProfileId();
+    const sessionId = this.getSessionId();
+    const pageId = this.getPageId();
+
+    if (!profileId || !sessionId || !pageId) return;
+
+    const eventData = new TrackModel({
+      eventTitle,
+      data,
+      profileId,
+      sessionId,
+      pageId,
+    });
+
+    dispatchIntemptEvent(IntemptEventListenerName.EVENT, { event: eventData });
   };
 
   private readonly _onSessionEvent = (event: Event): void => {
@@ -254,6 +283,11 @@ export class AutoTrackerModule {
       ? new ShopifyTrackerModule()
       : undefined;
 
+    this._studioTrackerModule =
+      intemptConfig.studioCapture === true
+        ? new StudioTrackerModule(this._emitStudioEvent)
+        : undefined;
+
     // Initialize batcher
     this._transport.initialize();
 
@@ -313,6 +347,7 @@ export class AutoTrackerModule {
       this._onHtmlEvent,
     );
 
+    this._studioTrackerModule?.stop();
     this._transport.dispose();
 
     this._disposed = true;
@@ -336,6 +371,7 @@ export class AutoTrackerModule {
     // no-batcher path; `end()` sends once per view, so both firing is a no-op.
     this._transport.setUnloadHook(() => this._pagesTrackerModule.end());
     this._htmlTrackerModule.init();
+    this._studioTrackerModule?.start();
   }
 
   // Consent is delegated in full to `AutoTrackerConsent`; these four members are

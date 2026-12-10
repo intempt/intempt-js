@@ -66,6 +66,10 @@ function readAutocapture(
   return setting;
 }
 
+export function readStudioCapture(params: URLSearchParams): boolean {
+  return readBooleanParam(params, 'studio_capture') ?? false;
+}
+
 /**
  * The new embed is `cdn.intempt.com/<token>` (contracts.md C-7.4): the token is the last path
  * segment. The old `/v1/intempt.min.js?organization=...` form has no three-part last segment, so
@@ -127,6 +131,7 @@ function getIntemptConfig(): IntemptConfig {
     ignore_dnt: readBooleanParam(source.searchParams, 'ignore_dnt'),
     piiScrubbing: readBooleanParam(source.searchParams, 'pii_scrubbing'),
     autocapture: readAutocapture(source.searchParams),
+    studioCapture: readStudioCapture(source.searchParams),
     // Absent means on, matching the platform: the ingestion side treats a missing
     // `?ip=` as "derive location", so an unset switch and an unpatched server agree.
     //
