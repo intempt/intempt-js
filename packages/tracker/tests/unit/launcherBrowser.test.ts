@@ -20,9 +20,9 @@ beforeEach(() => {
 afterEach(reset);
 
 describe('browserDeps', () => {
-  it('reads the CDN link and starts choose through the bundled entry', () => {
+  it('reads the CDN base and starts choose through the bundled entry', () => {
     const d = browserDeps();
-    expect(d.cdnLink).toBe(CDN);
+    expect(d.cdnHost).toBe('https://cdn.example.com/');
     expect(typeof d.startChoose).toBe('function');
   });
 
