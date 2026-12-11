@@ -47,6 +47,10 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: packages/tracker
+
 jobs:
   release:
     name: Publish to npm
@@ -66,28 +70,32 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # 21.x matches what build.yaml deploys on, so the tarball's bundle is
           # byte-comparable with the one on the CDN.
           node-version: 21.x
-          cache: npm
-          # Writes the .npmrc that `npm publish` needs to find NODE_AUTH_TOKEN.
+          cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
-      - run: npm ci
+      # npm trusted publishing (OIDC) needs npm >= 11.5; setup-node's Node ships an older one.
+      # Same as intempt-node's release.yml: no NPM_TOKEN, the token is the OIDC exchange.
+      - run: npm install -g npm@latest
+
+      - run: pnpm install --frozen-lockfile
 
       # Re-gate here rather than trusting that CI ran on this commit. A tag can
       # be pushed at any commit, including one that never saw a pull request,
       # and an npm version cannot be withdrawn once it exists.
       - name: Lint
-        run: npm run lint
+        run: pnpm run lint
 
       - name: Unit tests + coverage
-        run: npm run test:coverage
+        run: pnpm run test:coverage
 
       - name: Build
-        run: npm run build
+        run: pnpm run build
 
       - name: Check reserved words in bundle
         run: node scripts/checkReservedWords.js
@@ -95,10 +103,10 @@ jobs:
       # A published tarball is permanent and world-readable, so this scan matters
       # more here than anywhere else in the repo.
       - name: Scan bundle for credentials
-        run: npm run scan:secrets
+        run: pnpm run scan:secrets
 
       - name: Size budget
-        run: npm run size
+        run: pnpm run size
 
       # `files` in package.json is an allowlist (dist, README.md, USAGE.md,
       # LICENSE), so this is the check that it actually resolved to those and
@@ -132,7 +140,6 @@ jobs:
         # here so the intent is visible at the call site.
         run: npm publish --provenance --access public --tag "$NPM_TAG"
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_TAG: ${{ inputs.tag || 'latest' }}
 
       - name: Dry run — nothing was published
@@ -143,5 +150,5 @@ jobs:
         if: success() || failure()
         with:
           name: release-dist
-          path: dist/
+          path: packages/tracker/dist/
           retention-days: 90
