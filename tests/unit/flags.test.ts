@@ -330,6 +330,29 @@ describe('exposure: first read of each flag per page (ruling 13)', () => {
     });
   });
 
+  it('SITE-DEANON-010 stamps noEnrich on the exposure only when the page opted out', async () => {
+    const fetchMock = router({ '/flags/all': ok(SERVED) });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = sdk();
+    const page = globalThis as { __intemptNoEnrich?: unknown };
+
+    try {
+      await client.variation('banner', 'red');
+      await flush();
+      page.__intemptNoEnrich = true;
+      await client.variation('checkout_v2', false);
+      await flush();
+    } finally {
+      delete page.__intemptNoEnrich;
+    }
+
+    const exposes = callsTo(fetchMock, '/flags/expose');
+    expect(exposes.map((e) => [e.body.key, e.body.noEnrich])).toEqual([
+      ['banner', undefined],
+      ['checkout_v2', true],
+    ]);
+  });
+
   it('sends nothing for disableExposure, an unserved key, a served key without a variation, or a type mismatch', async () => {
     const fetchMock = router({ '/flags/all': ok(SERVED) });
     vi.stubGlobal('fetch', fetchMock);

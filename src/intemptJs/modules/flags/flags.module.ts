@@ -7,6 +7,7 @@ import {
   FlagReason,
 } from '../../types/intemptJs.types.ts';
 import { detectDevice } from '../../../shared/shared.utils.ts';
+import { noEnrichRequested } from '../autoTracker/autoTracker.noEnrich.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
 import {
   BACKOFF_MAX_MS,
@@ -301,6 +302,7 @@ export class FlagsModule {
     };
     const sessionId = this.deps.sessionId();
     if (sessionId) body.sessionId = sessionId;
+    if (noEnrichRequested()) body.noEnrich = true;
     const lost = (reason: string) =>
       this.warnOnce(
         `expose:${reason}`,
