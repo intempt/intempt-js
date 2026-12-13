@@ -37,7 +37,7 @@ Derived work in this repository, with the nature of the derivation:
       are that implementation's; GPC support, the TypeScript and the never-throw
       posture are original.
 
-  tests/unit/setup.ts
+  packages/test-utils/src/setup-jsdom.ts
       Adapted from mixpanel-js `tests/unit/jsdom-setup.js`.
 
 The eTLD+1 heuristic in src/shared/publicSuffix.ts was informed by the approach

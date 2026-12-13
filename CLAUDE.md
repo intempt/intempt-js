@@ -51,7 +51,7 @@ npm run build:dev        # development, unminified
 npm test                 # cypress run (__tests__/**/*.cy.ts)
 npm run test:unit        # vitest, tests/unit/**/*.test.ts
 npm run test:coverage    # vitest + the per-glob thresholds in vitest.config.ts
-npm run test:mutation    # stryker, the narrow scope in stryker.conf.json
+npm run test:mutation    # stryker, the narrow scope in stryker.conf.mjs
 npm run lint             # eslint . --max-warnings=0
 npm run format:check     # prettier --check .
 ```
@@ -75,19 +75,19 @@ mutates a fixed set, so a green score can be silent about every line a PR adds.
 
 ## Branch & deploy model
 
-`feature branch` → `staging` → `main`. **Production deploys only from `main`**
-(`.github/workflows/build.yaml`), which uploads `dist/intempt.min.js` to the
-`/v1` CDN path on S3 through `scripts/publish-cdn.sh`, which also writes
-`v1/intempt.min.js.manifest.json` (sha256, size, S3 version ids, commit, run). The
-legacy root `intempt.min.js` is only overwritten by a manual `workflow_dispatch` on
-`main` with `publish-root` ticked.
+`feature branch` → `staging` → `main`. The tracker ships to npm only (`release.yml`, `v*` tag).
+The launcher ships from `main` by `.github/workflows/launcher.yml` (only when the tracker version or
+`apps/launcher/**` changed, or on dispatch) to `v1/intempt-js-launcher.js` through
+`apps/launcher/scripts/publish-cdn.sh`, which also writes `v1/intempt-js-launcher.js.manifest.json`
+(sha256, size, tracker version, S3 version id, commit, run). No workflow writes, deletes or
+invalidates the legacy `v1/intempt.min.js` or root `intempt.min.js` (frozen, plan.md decisions 84, 138).
 
 In production the bucket policy denies writes to `intempt.min.js`, `v1/*` and
 `web-editor/*` for every principal except `GithubActionsIntemptJSDeployer` /
 `GithubActionsWebEditorDeployer`, those roles trust only `main`, and every write
 emails `audit-tamper-alarms` (infra `layers/edge/cdn.intempt.com/sdk-lockdown.tf`,
 `layers/account/cdn-sdk-alerts.tf`). Check the live bundle against the manifest:
-`curl -s https://cdn.intempt.com/v1/intempt.min.js | sha256sum`.
+`curl -s https://cdn.intempt.com/v1/intempt-js-launcher.js | sha256sum`.
 
 Consequences to respect:
 

@@ -1,0 +1,28 @@
+{
+  "name": "@intempt/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared tool presets for the intempt-js workspace. Private, never published, consumed as source.",
+  "scripts": {
+    "format:check": "prettier --check ."
+  },
+  "exports": {
+    "./eslint": "./eslint.config.js",
+    "./vitest": "./vitest.base.mjs",
+    "./stryker": "./stryker.base.mjs",
+    "./tsconfig.base.json": "./tsconfig.base.json"
+  },
+  "dependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "typescript-eslint": "^8.67.0"
+  },
+  "peerDependencies": {
+    "eslint": "^9.39.5"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "prettier": "^3.9.6"
+  }
+}

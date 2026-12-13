@@ -1,0 +1,90 @@
+import { resolve } from 'node:path';
+import { createSdkHarness } from '@intempt/test-utils/browser/fixtures';
+
+/**
+ * Tracker configuration for the shared Playwright harness.
+ *
+ * **Why route interception rather than a dev server.** The bundle finds its own
+ * `<script>` tag by matching `VITE_CDN_LINK` and failing that path is the known
+ * signature behind the `CAN'T FIND SCRIPT` incidents. Serving the bundle from
+ * `localhost` would mean testing a bundle no customer receives and skipping the
+ * detection path entirely. `page.route()` serves the **production artifact** at
+ * the **production URL**, offline.
+ *
+ * **Why a real https origin rather than `about:blank`.** Storage and cookies are
+ * unavailable or opaque on `about:blank`, and storage is what this tier exists
+ * to exercise on a second engine.
+ *
+ * The generic routing/capture logic lives in @intempt/test-utils; this file is
+ * the tracker's fixture page, CDN/ingest URLs and pre-init stub.
+ */
+
+const HOST = 'https://sdk-browser-tier.example.com';
+const CDN = 'https://cdn.intempt.com/v1/intempt.min.js';
+const INGEST = 'https://api.intempt.com/v1';
+const CONFIG_QUERY =
+  'project=browser-tier&key=test-write-key&source=test-source&organization=test-org';
+
+/**
+ * The pre-init queue stub installed ahead of the SDK tag on `/stub`, which is
+ * how the real snippet is deployed: a tiny inline shim records calls in
+ * `window.intempt._queue` (and holds the promise for the async `recommendation`)
+ * so nothing the page does before the bundle arrives is lost.
+ *
+ * `defer` on the SDK tag is what makes the window real: without it the bundle
+ * executes immediately, nothing is ever queued, and the test would pass while
+ * proving nothing.
+ */
+const STUB_SCRIPT = `<script>
+  window.intempt = {
+    _queue: [],
+    _pendingPromises: [],
+    track: function () {
+      this._queue.push({ method: 'track', args: [].slice.call(arguments) });
+    },
+    recommendation: function () {
+      var self = this;
+      this._queue.push({ method: 'recommendation', args: [].slice.call(arguments) });
+      return new Promise(function (resolve, reject) {
+        self._pendingPromises.push({ resolve: resolve, reject: reject });
+      });
+    },
+  };
+  window.__stubSettled = [];
+  window.__stubIsStub = true;
+  window.intempt.track({ eventTitle: 'Queued before load', data: { via: 'stub' } });
+  // Recorded synchronously, at the moment of the call: proof that this call went
+  // into the queue rather than straight to a bundle that had already loaded. The
+  // test cannot observe that window afterwards — the bundle is served from disk and
+  // replaces the stub almost immediately — so the stub has to leave the evidence.
+  window.__stubQueueLengthAtCall = window.intempt._queue.length;
+  window.intempt
+    .recommendation({ id: 'rec-1' })
+    .then(function () { window.__stubSettled.push('resolved'); })
+    .catch(function () { window.__stubSettled.push('rejected'); });
+</script>`;
+
+const { test, expect, loadSdk } = createSdkHarness({
+  host: HOST,
+  cdnUrl: CDN,
+  ingestBase: INGEST,
+  bundlePath: resolve(process.cwd(), 'dist/intempt.min.js'),
+  configQuery: CONFIG_QUERY,
+  stubScript: STUB_SCRIPT,
+  pageHtml: ({ wantsStub, stubScript, cdnUrl, configQuery }) =>
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SDK browser tier</title>
+${wantsStub ? stubScript : ''}
+<script ${wantsStub ? 'defer ' : ''}src="${cdnUrl}?${configQuery}"></script>
+</head><body>
+  <h1>Fixture</h1>
+  <a id="cta" class="btn" href="/pricing">Pricing</a>
+  <form id="login" action="/login">
+    <input name="user" value="ada" />
+    <input name="pw" type="password" value="hunter2" />
+    <button type="submit">Sign in</button>
+  </form>
+</body></html>`,
+});
+
+export { test, expect, HOST, CDN, loadSdk };
+export type { Harness } from '@intempt/test-utils/browser/fixtures';

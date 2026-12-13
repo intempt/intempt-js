@@ -1,0 +1,194 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { handshake, waitForIds } from '../../src/modification/handshake.ts';
+import {
+  configureLogger,
+  resetLogger,
+  type DiagnosticRecord,
+} from '../../src/shared/logger/logger.ts';
+import { createStore } from '../../src/modification/shared/store.ts';
+
+const SHORT = 'abcdefghjkmnpqrstvwxyz01';
+const records: DiagnosticRecord[] = [];
+const captureLogs = () => {
+  records.length = 0;
+  configureLogger({ sink: (r) => records.push(r) });
+};
+afterEach(() => resetLogger());
+
+const ids = { profileId: 'p1', sessionId: 's1' };
+const deps = (fetchImpl: typeof fetch) => ({
+  api: 'https://api.test',
+  clientToken: SHORT,
+  store: createStore(),
+  fetchImpl,
+  now: () => 1000,
+});
+const reply = (status: number, body: unknown) =>
+  vi.fn(async () => new Response(JSON.stringify(body), { status }));
+
+describe('handshake', () => {
+  it('has the session in the store before the answers are published (CJS-EXP1: a block released by the answer exposes with it)', async () => {
+    const d = deps(
+      reply(200, {
+        token: 'sess',
+        expiresAt: 1600,
+        segments: [],
+        assignments: [
+          {
+            experienceId: 'e1',
+            variantId: 'v1',
+            variantKey: 'k1',
+            control: false,
+            stored: false,
+          },
+        ],
+      }),
+    );
+    let sessionAtAnswer: unknown = 'never';
+    d.store.subscribe('answers', () => {
+      sessionAtAnswer = d.store.get('session');
+    });
+    await handshake(d, ids);
+    expect(sessionAtAnswer).toMatchObject({ token: 'sess' });
+  });
+
+  it('posts identity with the Source token and stores the session and assignments', async () => {
+    const f = reply(200, {
+      token: 'sess',
+      expiresAt: '2030-01-01T00:00:00Z',
+      segments: [4],
+      assignments: [
+        {
+          experienceId: 'e1',
+          variantId: 'v1',
+          variantKey: 'k1',
+          control: false,
+          stored: false,
+        },
+      ],
+    });
+    const d = deps(f as unknown as typeof fetch);
+    const out = await handshake(d, { ...ids, userId: 'u1' });
+    expect(out.status).toBe('ok');
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.test/handshake');
+    expect((init.headers as Record<string, string>).Authorization).toBe(
+      `Source ${SHORT}`,
+    );
+    const body = JSON.parse(init.body as string);
+    expect(body.identification).toEqual({
+      profileId: 'p1',
+      userId: 'u1',
+    });
+    expect(body.sessionId).toBe('s1');
+    expect(d.store.get('session')).toEqual({
+      token: 'sess',
+      expiresAt: '2030-01-01T00:00:00Z',
+      clientToken: SHORT,
+    });
+  });
+
+  it('stores nothing for a bot answer', async () => {
+    const d = deps(
+      reply(200, {
+        token: null,
+        expiresAt: 0,
+        segments: [],
+        assignments: [],
+      }) as unknown as typeof fetch,
+    );
+    expect(await handshake(d, ids)).toEqual({ status: 'bot' });
+    expect(d.store.get('session')).toBeNull();
+    expect(d.store.get('answers')).toBeNull();
+  });
+
+  it('reports failure on 401, bad bodies and network errors', async () => {
+    for (const f of [
+      reply(401, {}),
+      reply(200, { nope: true }),
+      vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    ]) {
+      const d = deps(f as unknown as typeof fetch);
+      expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+      expect(d.store.get('session')).toBeNull();
+    }
+  });
+});
+
+describe('handshake request and failure logging', () => {
+  const okBody = {
+    token: 'sess',
+    expiresAt: '2030-01-01T00:00:00Z',
+    segments: [],
+    assignments: [],
+  };
+
+  it('sends a JSON POST with an upper-case device', async () => {
+    const f = reply(200, okBody);
+    await handshake(deps(f as unknown as typeof fetch), ids);
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe(
+      'application/json',
+    );
+    expect(JSON.parse(init.body as string).device).toBe('DESKTOP');
+  });
+
+  it('logs the status of a refused handshake', async () => {
+    captureLogs();
+    const d = deps(reply(401, okBody) as unknown as typeof fetch);
+    expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(d.store.get('session')).toBeNull();
+    expect(records.map((r) => r.message)).toEqual(['handshake answered 401']);
+  });
+
+  it('logs a network failure with its error', async () => {
+    captureLogs();
+    const boom = new Error('offline');
+    const d = deps(
+      vi.fn(async () => {
+        throw boom;
+      }) as unknown as typeof fetch,
+    );
+    expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      message: 'handshake failed',
+      detail: boom,
+    });
+  });
+
+  it.each([
+    ['a null body', null],
+    ['a numeric token', { ...okBody, token: 5 }],
+    ['a missing token', { segments: [], assignments: [] }],
+    ['segments that are not a list', { ...okBody, segments: 'x' }],
+    ['assignments that are not a list', { ...okBody, assignments: {} }],
+  ])('rejects %s as failed without logging or storing', async (_n, body) => {
+    captureLogs();
+    const d = deps(reply(200, body) as unknown as typeof fetch);
+    expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(d.store.get('session')).toBeNull();
+    expect(records).toEqual([]);
+  });
+});
+
+describe('waitForIds', () => {
+  it('ignores an empty ids value and waits for a real one', async () => {
+    const store = createStore();
+    const pending = waitForIds(store, 200);
+    store.set('ids', null as never);
+    store.set('ids', ids);
+    expect(await pending).toEqual(ids);
+  });
+
+  it('resolves when the tracker publishes later, and null on timeout', async () => {
+    const store = createStore();
+    const pending = waitForIds(store, 50);
+    store.set('ids', ids);
+    expect(await pending).toEqual(ids);
+    expect(await waitForIds(createStore({ win: null }), 5)).toBeNull();
+  });
+});

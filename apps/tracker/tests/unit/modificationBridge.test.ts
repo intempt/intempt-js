@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  createProductViewTracker,
+  startExposureSender,
+} from '../../src/modification/bridge.ts';
+import { dispatchExposure } from '../../src/modification/shared/events.ts';
+import { createStore } from '../../src/modification/shared/store.ts';
+
+const SHORT = 'abcdefghjkmnpqrstvwxyz01';
+
+describe('startExposureSender', () => {
+  let stop: (() => void) | null = null;
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    stop?.();
+    vi.useRealTimers();
+  });
+
+  const setup = (
+    opts: { handshake?: boolean; optedIn?: boolean; userId?: string } = {},
+  ) => {
+    const store = createStore();
+    store.set('ids', {
+      profileId: 'p',
+      sessionId: 's',
+      ...(opts.userId ? { userId: opts.userId } : {}),
+    });
+    if (opts.handshake !== false) {
+      store.set('session', {
+        token: 'sess',
+        expiresAt: 'x',
+        clientToken: SHORT,
+      });
+    }
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      isOptedIn: () => opts.optedIn !== false,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 42,
+    });
+    return f;
+  };
+  const sent = async (f: ReturnType<typeof setup>) => {
+    await vi.advanceTimersByTimeAsync(100);
+    return f.mock.calls[0] as unknown as [string, RequestInit];
+  };
+
+  it('posts to the short /v1/expose with the Source token and the session header', async () => {
+    const f = setup();
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'k',
+      variantId: 'v',
+      source: 'block',
+    });
+    const [url, init] = await sent(f);
+    expect(url).toBe('https://api.test/v1/expose');
+    const h = init.headers as Record<string, string>;
+    expect(h['X-Intempt-Session']).toBe('sess');
+    expect(h.Authorization).toBe(`Source ${SHORT}`);
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      sessionId: 's',
+      exposures: [
+        expect.objectContaining({
+          experienceId: 'e1',
+          variantId: 'v',
+          variantKey: 'k',
+        }),
+      ],
+    });
+  });
+
+  it('sends POST json keepalive, an uppercase device, and no source id', async () => {
+    const f = setup();
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'k',
+      variantId: 'v',
+      source: 'block',
+    });
+    const [, init] = await sent(f);
+    expect(init.method).toBe('POST');
+    expect(init.keepalive).toBe(true);
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe(
+      'application/json',
+    );
+    const body = JSON.parse(init.body as string);
+    expect(body.device).toBe('DESKTOP');
+    expect(body.identification).toEqual({ profileId: 'p' });
+  });
+
+  it('includes the userId once identified', async () => {
+    const f = setup({ userId: 'u1' });
+    dispatchExposure({ experienceId: 'e', variantKey: null, source: 'block' });
+    const [, init] = await sent(f);
+    expect(JSON.parse(init.body as string).identification.userId).toBe('u1');
+  });
+
+  it('sends null variant fields for control', async () => {
+    const f = setup();
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+    const [, init] = await sent(f);
+    const [item] = JSON.parse(init.body as string).exposures;
+    expect(item.variantId ?? null).toBeNull();
+    expect(item.variantKey).toBeNull();
+  });
+
+  it('holds an exposure raised before the handshake and sends it once the session is stored (CJS-EXPOSE2)', async () => {
+    const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 42,
+    });
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'k',
+      variantId: 'v',
+      source: 'block',
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).not.toHaveBeenCalled();
+    store.set('session', { token: 'sess', expiresAt: 'x', clientToken: SHORT });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(
+      (f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(body.exposures).toHaveLength(1);
+    expect(body.exposures[0].experienceId).toBe('e1');
+  });
+
+  it('sends nothing after opt-out, even once the session exists', async () => {
+    const f = setup({ optedIn: false });
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe('createProductViewTracker', () => {
+  const patterns = [
+    {
+      pattern: '^/products/[^/]+$',
+      kind: 'product' as const,
+      idFrom: 'path:id',
+    },
+  ];
+  const mk = (path: string) => {
+    const store = createStore();
+    const emit = vi.fn();
+    let loc = { pathname: path, search: '' };
+    const t = createProductViewTracker({
+      store,
+      emit,
+      loc: () => loc,
+      doc: () => ({ querySelector: () => null }),
+    });
+    return {
+      store,
+      emit,
+      t,
+      go: (p: string) => (loc = { pathname: p, search: '' }),
+    };
+  };
+
+  it('emits once per page view when the pattern matches', () => {
+    const { store, emit, t } = mk('/products/shoe-1');
+    store.set('pagePatterns', patterns);
+    t.onPage();
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith('shoe-1');
+  });
+
+  it('emits for patterns that arrive after the page loaded, and for a new page', () => {
+    const { store, emit, t, go } = mk('/products/a');
+    t.onNewPage();
+    expect(emit).not.toHaveBeenCalled();
+    store.set('pagePatterns', patterns);
+    expect(emit).toHaveBeenCalledWith('a');
+    go('/products/b');
+    t.onNewPage();
+    expect(emit).toHaveBeenLastCalledWith('b');
+  });
+
+  it('stays quiet on a non-product page', () => {
+    const { store, emit, t } = mk('/about');
+    store.set('pagePatterns', patterns);
+    t.onNewPage();
+    expect(emit).not.toHaveBeenCalled();
+  });
+});

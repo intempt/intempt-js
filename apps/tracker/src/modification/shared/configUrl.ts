@@ -1,0 +1,194 @@
+import type { DomainPayload, PayloadExperience } from '../payload.types.ts';
+import type { PagePattern } from './productPage.ts';
+
+/**
+ * Per-source config files (plan decision 121, amended 10 Dec).
+ *
+ * Layout: everything of a source lives under its client token:
+ *   `<cdnHost>/<token>/experiences/index.json`   source-level part
+ *   `<cdnHost>/<token>/experiences/<id>.json`    one file per live experience
+ *
+ * The index carries the format version, pagePatterns, flags, timezone and the
+ * live experience ids with their version. The SDK fetches the index first, then
+ * every listed experience file in parallel and assembles the C-5.1 payload the
+ * rest of the modification code already consumes.
+ *
+ * `cdnHost` is the CDN *base*, not the launcher's script URL: it may carry a
+ * path prefix locally (e.g. `https://x/cdn-local/`), and resolving against it
+ * with a leading `/` would drop that prefix. Always normalise it to end with `/`
+ * and resolve relatively.
+ */
+export const DEFAULT_CDN_HOST = 'https://cdn.intempt.com/';
+
+export type ConfigExperienceRef = {
+  id: string;
+  /** Opaque version from the publisher; used as a cache-busting `?v=` value. */
+  version?: string;
+};
+
+export type ConfigIndex = {
+  v: 1;
+  sourceId?: string;
+  orgTimezone?: string;
+  /** Amended-layout spelling; `orgTimezone` wins when both are present. */
+  timezone?: string;
+  generatedAt?: string;
+  pagePatterns?: PagePattern[];
+  flags?: DomainPayload['flags'];
+  experiences: ConfigExperienceRef[];
+};
+
+function asHttpsBase(value: string | undefined | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return null;
+    if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The config base: an explicit runtime `cdnHost` (absolute https) wins, else the
+ * origin of the build-time CDN script URL (`VITE_CDN_LINK`), else the production
+ * default. Local builds therefore keep their build-time host; staging can pass
+ * `cdnHost: 'https://cdn.staging.intempt.com/'` at runtime.
+ */
+export function resolveCdnHost(cdnHost?: string, cdnLink?: string): string {
+  const explicit = asHttpsBase(cdnHost);
+  if (explicit) return explicit;
+
+  if (cdnLink) {
+    try {
+      return new URL('/', cdnLink).href;
+    } catch {
+      // Not a URL: fall through to the default.
+    }
+  }
+
+  return DEFAULT_CDN_HOST;
+}
+
+/** `<cdnHost>/<token>/experiences/index.json`; null when the token is missing. */
+export function configIndexUrl(
+  token: string | undefined | null,
+  cdnHost?: string,
+): string | null {
+  if (!token) return null;
+  const base = asHttpsBase(cdnHost) ?? DEFAULT_CDN_HOST;
+  return new URL(`${token}/experiences/index.json`, base).href;
+}
+
+/**
+ * `<cdnHost>/<token>/experiences/<id>.json`, with `?v=<version>` when the index
+ * carries one. Null for a missing token or experience id.
+ */
+export function experienceUrl(
+  token: string | undefined | null,
+  experienceId: string | undefined | null,
+  cdnHost?: string,
+  version?: string,
+): string | null {
+  if (!token || !experienceId) return null;
+  const base = asHttpsBase(cdnHost) ?? DEFAULT_CDN_HOST;
+  const url = new URL(`${token}/experiences/${experienceId}.json`, base);
+  if (version) url.searchParams.set('v', version);
+  return url.href;
+}
+
+export function isConfigIndex(value: unknown): value is ConfigIndex {
+  const p = value as Partial<ConfigIndex> | null;
+  return (
+    p !== null &&
+    typeof p === 'object' &&
+    p.v === 1 &&
+    Array.isArray(p.experiences) &&
+    p.experiences.every(
+      (entry) =>
+        entry !== null &&
+        typeof entry === 'object' &&
+        typeof (entry as ConfigExperienceRef).id === 'string',
+    )
+  );
+}
+
+export function isPayloadExperience(
+  value: unknown,
+): value is PayloadExperience {
+  const p = value as Partial<PayloadExperience> | null;
+  return (
+    p !== null &&
+    typeof p === 'object' &&
+    typeof p.id === 'string' &&
+    typeof p.type === 'string' &&
+    Array.isArray(p.variants)
+  );
+}
+
+export type ConfigFetcher = (url: string) => Promise<unknown>;
+
+/**
+ * Fetch the index, then every listed experience file in parallel, and assemble
+ * the C-5.1 `DomainPayload` the modification code consumes. Any failed or
+ * mismatched experience file is skipped rather than dropping the whole source:
+ * an update writes the experience file and the index, and a file that is not
+ * there yet must not take every other live experience down with it.
+ */
+export async function loadDomainPayload({
+  token,
+  cdnHost,
+  fetchConfig,
+}: {
+  token: string;
+  cdnHost?: string;
+  fetchConfig: ConfigFetcher;
+}): Promise<DomainPayload | null> {
+  const indexUrl = configIndexUrl(token, cdnHost);
+  if (!indexUrl) return null;
+
+  let index: unknown = null;
+  try {
+    index = await fetchConfig(indexUrl);
+  } catch {
+    return null;
+  }
+  if (!isConfigIndex(index)) return null;
+
+  const experiences = await Promise.all(
+    index.experiences.map(async (ref) => {
+      const url = experienceUrl(token, ref.id, cdnHost, ref.version);
+      if (!url) return null;
+      try {
+        const file = await fetchConfig(url);
+        return isPayloadExperience(file) && file.id === ref.id ? file : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  const payload: DomainPayload = {
+    v: 1,
+    sourceId: index.sourceId ?? '',
+    orgTimezone: index.orgTimezone ?? index.timezone ?? '',
+    generatedAt: index.generatedAt ?? '',
+    experiences: experiences.filter(
+      (experience): experience is PayloadExperience => experience !== null,
+    ),
+  };
+  if (index.pagePatterns) payload.pagePatterns = index.pagePatterns;
+  if (index.flags) payload.flags = index.flags;
+  return payload;
+}
+
+export function isDomainPayload(value: unknown): value is DomainPayload {
+  const p = value as Partial<DomainPayload> | null;
+  return (
+    p !== null &&
+    typeof p === 'object' &&
+    p.v === 1 &&
+    Array.isArray(p.experiences)
+  );
+}
