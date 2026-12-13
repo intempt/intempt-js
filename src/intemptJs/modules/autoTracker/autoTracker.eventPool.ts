@@ -4,6 +4,7 @@ import { createLogger } from '../../../shared/logger/logger.ts';
 import { DeliveryFailure } from '../../../shared/queue/requestBatcher.ts';
 import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { buildTrackUrl } from './autoTracker.url.ts';
+import { withNoEnrich } from './autoTracker.noEnrich.ts';
 
 const log = createLogger('AutoTracker');
 
@@ -336,7 +337,7 @@ export class AutoTrackerEventPool {
         'Content-Type': 'application/json',
         Authorization: authorizationHeader({ token, writeKey }),
       },
-      body: JSON.stringify({ track: data }),
+      body: JSON.stringify({ track: withNoEnrich(data) }),
       keepalive,
     });
 

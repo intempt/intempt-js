@@ -5,6 +5,7 @@ import { createLogger } from '../../../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../../../shared/logger/metrics.ts';
 import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { buildTrackUrl } from './autoTracker.url.ts';
+import { withNoEnrich } from './autoTracker.noEnrich.ts';
 
 const log = createLogger('AutoTracker');
 
@@ -247,7 +248,7 @@ export class AutoTrackerTransport {
     const { writeKey, token } = this._config;
     const url = buildTrackUrl(this._api, this._config);
     const authHeader = authorizationHeader({ token, writeKey });
-    const body = JSON.stringify({ track: data });
+    const body = JSON.stringify({ track: withNoEnrich(data) });
     // For unload scenarios, use shorter timeout to avoid blocking navigation
     const timeout = options.unloading ? 5000 : options.timeout_ms || 90000;
 

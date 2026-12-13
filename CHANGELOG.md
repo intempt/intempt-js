@@ -4,6 +4,7 @@
 
 ### Changed (behaviour)
 
+- **Every outgoing event carries `noEnrich: true` when the page set `window.__intemptNoEnrich`** (2026-12-13, SITE-DEANON-010). Studio sites set the flag under Do Not Track, Global Privacy Control or a US privacy opt-out; the batch transport and the fallback event pool now stamp it on autocapture, pageview and internal events too, not only on the wrapped public methods.
 - **BREAKING: flags come from `/flags/*`, not choose-api** (D20, SDK-ALIGN ruling 13). On load the
   SDK posts `/flags/all` beside choose-web (in parallel, no added wait); `variation`,
   `variationDetail`, the typed reads, the new `jsonVariation` and `allFlags` answer from that load
