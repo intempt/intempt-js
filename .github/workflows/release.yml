@@ -6,10 +6,8 @@
 # `v*` tag or an explicit human `workflow_dispatch`. A `push: branches:` trigger
 # here would mean every merge publishes; do not add one.
 #
-# Relationship to build.yaml: build.yaml deploys the CDN bundle to the mutable
-# /v1 path and is invariant (CHECKPOINT §6.2). This file is a SEPARATE
-# distribution channel — the npm package — and does not touch S3 or the CDN.
-# Publishing here has no effect on existing CDN customers.
+# Relationship to launcher.yml: launcher.yml publishes the launcher to the CDN. This file is a
+# SEPARATE distribution channel — the npm package — and does not touch S3 or the CDN.
 #
 # WHAT IS NOT YET TRUE, read before first use: `package.json` deliberately has
 # no `main` / `module` / `exports` / `types`, because the only build output is a
