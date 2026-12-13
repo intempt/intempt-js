@@ -28,5 +28,5 @@ runs:
       shell: bash
       env:
         NPM_SCRIPT: ${{ inputs.npm-script }}
-      working-directory: packages/tracker
+      working-directory: apps/tracker
       run: xvfb-run -a pnpm run "$NPM_SCRIPT"

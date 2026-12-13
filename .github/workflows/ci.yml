@@ -38,7 +38,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: packages/tracker
+    working-directory: apps/tracker
 
 jobs:
   # R36: the platform decides which variant a person gets. An SDK that derives its own
@@ -112,7 +112,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage
-          path: packages/tracker/coverage/
+          path: apps/tracker/coverage/
           retention-days: 14
 
   examples:
@@ -140,7 +140,7 @@ jobs:
       # `npm ci`, not `npm install`: the example commits its own lock, and
       # `npm install` would silently rewrite a drifted one instead of failing.
       - name: Next.js example
-        working-directory: packages/tracker/examples/nextjs
+        working-directory: apps/tracker/examples/nextjs
         run: |
           npm ci --no-audit --no-fund
           npm run typecheck
@@ -232,7 +232,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist
-          path: packages/tracker/dist/
+          path: apps/tracker/dist/
           retention-days: 14
 
   audit:
@@ -308,7 +308,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mutation-report
-          path: packages/tracker/reports/mutation/
+          path: apps/tracker/reports/mutation/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -344,7 +344,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cypress-screenshots
-          path: packages/tracker/cypress/screenshots/
+          path: apps/tracker/cypress/screenshots/
           if-no-files-found: ignore
           retention-days: 7
 

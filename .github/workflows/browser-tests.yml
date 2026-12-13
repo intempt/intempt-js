@@ -30,7 +30,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: packages/tracker
+    working-directory: apps/tracker
 
 jobs:
   webkit:

@@ -20,7 +20,7 @@ REF="${1:-HEAD}"
 [ "$#" -gt 0 ] && shift
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-TRACKER_DIR="$REPO_ROOT/packages/tracker"
+TRACKER_DIR="$REPO_ROOT/apps/tracker"
 cd "$TRACKER_DIR"
 
 if [ ! -f stryker.conf.mjs ]; then
@@ -43,7 +43,7 @@ trap cleanup EXIT INT TERM
 echo "-> worktree: $WORKTREE  (ref: $REF)"
 git worktree add --detach "$WORKTREE" "$REF" >/dev/null
 
-cd "$WORKTREE/packages/tracker"
+cd "$WORKTREE/apps/tracker"
 echo "-> pnpm install --frozen-lockfile"
 pnpm install --frozen-lockfile
 

@@ -18,7 +18,7 @@ on:
 
 defaults:
   run:
-    working-directory: packages/tracker
+    working-directory: apps/tracker
 
 jobs:
   Build-and-Test:
@@ -116,8 +116,8 @@ jobs:
         with:
           name: cdn-production-${{ github.sha }}
           path: |
-            packages/tracker/dist/intempt.min.js
-            packages/tracker/dist-manifest/intempt.min.js.manifest.json
+            apps/tracker/dist/intempt.min.js
+            apps/tracker/dist-manifest/intempt.min.js.manifest.json
             apps/launcher/dist/launcher.js
           retention-days: 90
 
