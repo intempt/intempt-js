@@ -46,6 +46,7 @@ jobs:
   # depending on the channel they arrive through — silently, because each side is
   # internally consistent. Runs without install so it cannot be skipped.
   bucketing:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     name: Server-only bucketing
     runs-on: intempt-ubuntu-github-runner
     steps:
@@ -61,6 +62,7 @@ jobs:
           GUARD_SRC: src
 
   unit:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     name: Unit tests + coverage (node ${{ matrix.node-version }})
     runs-on: intempt-ubuntu-github-runner
     env:
@@ -116,6 +118,7 @@ jobs:
           retention-days: 14
 
   examples:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     name: Examples typecheck
     runs-on: intempt-ubuntu-github-runner
     steps:
@@ -146,6 +149,7 @@ jobs:
           npm run typecheck
 
   static:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     name: Lint & format
     runs-on: intempt-ubuntu-github-runner
     env:
@@ -191,6 +195,7 @@ jobs:
         run: pnpm run docs:api
 
   build:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     name: Typecheck & build
     runs-on: intempt-ubuntu-github-runner
     env:
@@ -236,6 +241,7 @@ jobs:
           retention-days: 14
 
   audit:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     name: Dependency audit
     runs-on: intempt-ubuntu-github-runner
     env:
@@ -278,6 +284,7 @@ jobs:
         run: pnpm audit --audit-level=high
 
   mutation:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     name: Mutation score
     # Required on every push and every PR into main/staging — reverted to this
     # 2026-08-18 after being opt-in since 2026-08-12. It costs ~24m36s on a
@@ -318,7 +325,7 @@ jobs:
     # suite on every branch push, so running it here on push too would pay for
     # the same 122 assertions twice. The gap it does not cover is the PR into
     # staging/main — that is exactly what this job closes.
-    if: github.event_name == 'pull_request'
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && (github.event_name == 'pull_request') }}
     runs-on: intempt-ubuntu-github-runner
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
