@@ -71,15 +71,15 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          # 21.x matches what build.yaml deploys on, so the tarball's bundle is
-          # byte-comparable with the one on the CDN.
-          node-version: 21.x
+          # 24.x matches ci.yml's unit-test matrix (22.x/24.x); build.yaml
+          # deploys on 22.x, so this bundle is not byte-comparable with the CDN.
+          node-version: 24.x
           cache: pnpm
           registry-url: 'https://registry.npmjs.org'
 
       # npm trusted publishing (OIDC) needs npm >= 11.5; setup-node's Node ships an older one.
       # Same as intempt-node's release.yml: no NPM_TOKEN, the token is the OIDC exchange.
-      - run: npm install -g npm@latest
+      - run: npm install -g npm@^11.5.1
 
       - run: pnpm install --frozen-lockfile
 

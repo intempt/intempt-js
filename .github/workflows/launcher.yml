@@ -44,6 +44,14 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      # The gate below shells out to node: provision the toolchain before it.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Use Node.js 22.x
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.x
+          cache: 'pnpm'
+
       - name: Decide whether to publish
         id: gate
         env:
@@ -69,15 +77,6 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "tracker version $current unchanged and apps/launcher untouched: nothing to publish"
           fi
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: steps.gate.outputs.publish == 'true'
-      - name: Use Node.js 22.x
-        if: steps.gate.outputs.publish == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22.x
-          cache: 'pnpm'
 
       - name: Install Dependencies
         if: steps.gate.outputs.publish == 'true'
