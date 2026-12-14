@@ -7,6 +7,8 @@ export default defineConfig({
     defineSdkVersion: false,
     include: ['tests/**/*.test.ts'],
     setupFiles: ['@intempt/test-utils/setup-jsdom'],
+    // The publish-script test runs in the node tier, see vitest.node.config.ts.
+    test: { exclude: ['tests/publish-cdn.test.ts'] },
   }),
   build: {
     outDir: 'dist',
