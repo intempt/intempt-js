@@ -1,6 +1,23 @@
 # Changelog
 
-## 7.0.0 — unreleased
+## 7.0.1 — 2026-12-14
+
+### Fixed
+
+- **Launcher CDN freshness:** the launcher publish now sets
+  `Cache-Control: public, max-age=60` and invalidates `/v1/intempt-js-launcher.js` and its
+  manifest immediately after the upload, so a new launcher cannot sit behind the `v1/*`
+  behaviour's 1 h default TTL.
+- **ALL-scoped experiences come from the project index** (decision 127(c)): after a source
+  index, the SDK fetches the project index its `projectToken` points at and merges its
+  ALL-scoped experiences (source order first, deduped by id, the source copy wins). The
+  source file fetches run concurrently; a missing, 404 or invalid project index keeps the
+  source results without an error.
+- **Config reads require `Content-Type: application/json`** (decision 123 D4): the launcher
+  and choose config fetches share `fetchJsonConfig`, which accepts a reply only when its
+  Content-Type is exactly `application/json` and it parses.
+
+## 7.0.0 — 2026-12-14
 
 ### Changed (behaviour)
 
