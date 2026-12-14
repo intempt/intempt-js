@@ -30,6 +30,7 @@ version="$(aws s3api put-object \
   --key "$key" \
   --body "$file" \
   --content-type application/javascript \
+  --cache-control "public, max-age=60" \
   --checksum-algorithm SHA256 \
   --checksum-sha256 "$sha256_b64" \
   --query VersionId --output text)"

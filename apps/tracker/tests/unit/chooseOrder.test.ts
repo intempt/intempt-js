@@ -60,7 +60,10 @@ describe('choose init wiring order (CJS-EXPOSE3)', () => {
     const fetchMock = vi.fn(async (url: string) =>
       String(url).endsWith('/expose')
         ? new Response(JSON.stringify({ results: [] }), { status: 200 })
-        : new Response(JSON.stringify(PAYLOAD), { status: 200 }),
+        : new Response(JSON.stringify(PAYLOAD), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const { init } = await import('../../src/entries/choose.ts');

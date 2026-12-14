@@ -96,6 +96,7 @@ describe('modification init and crawlers', () => {
     addLink();
     const fetchMock = vi.fn(async () => ({
       ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
       json: async () => PAYLOAD,
     }));
     vi.stubGlobal('fetch', fetchMock);

@@ -185,3 +185,142 @@ describe('loadDomainPayload (index, then experience files in parallel)', () => {
     ).toBeNull();
   });
 });
+
+describe('loadDomainPayload project-index chain (decision 127c)', () => {
+  const PROJECT_TOKEN = 'abcdefghjkmnpqrstvwxyz02';
+  const BASE = 'https://x.test/cdn-local/';
+  const SOURCE_INDEX_URL = configIndexUrl(TOKEN, BASE) as string;
+  const PROJECT_INDEX_URL = configIndexUrl(PROJECT_TOKEN, BASE) as string;
+  const SOURCE_WITH_POINTER = { ...INDEX, projectToken: PROJECT_TOKEN };
+  const PROJECT_INDEX = {
+    v: 1 as const,
+    orgTimezone: 'UTC',
+    generatedAt: '2026-12-10T00:00:00Z',
+    experiences: [{ id: 'a1', version: '9' }],
+  };
+  const A1 = { ...E1, id: 'a1' };
+
+  it('fetches the project index and appends its ALL experiences after the source ones', async () => {
+    const seen: string[] = [];
+    const payload = await loadDomainPayload({
+      token: TOKEN,
+      cdnHost: BASE,
+      fetchConfig: async (url) => {
+        seen.push(url);
+        if (url === SOURCE_INDEX_URL) return SOURCE_WITH_POINTER;
+        if (url === PROJECT_INDEX_URL) return PROJECT_INDEX;
+        if (url.includes('/a1.json')) return A1;
+        return url.includes('/e1.json') ? E1 : E2;
+      },
+    });
+
+    expect(seen[0]).toBe(SOURCE_INDEX_URL);
+    expect(seen).toContain(PROJECT_INDEX_URL);
+    expect(seen).toContain(experienceUrl(PROJECT_TOKEN, 'a1', BASE, '9'));
+    expect(payload?.experiences).toEqual([E1, E2, A1]);
+  });
+
+  it('starts the source files before the project-index request (127c latency ordering)', async () => {
+    const seen: string[] = [];
+    await loadDomainPayload({
+      token: TOKEN,
+      cdnHost: BASE,
+      fetchConfig: async (url) => {
+        seen.push(url);
+        if (url === SOURCE_INDEX_URL) return SOURCE_WITH_POINTER;
+        if (url === PROJECT_INDEX_URL) return PROJECT_INDEX;
+        if (url.includes('/a1.json')) return A1;
+        return url.includes('/e1.json') ? E1 : E2;
+      },
+    });
+
+    const sourceFileUrl = experienceUrl(TOKEN, 'e2', BASE) as string;
+    expect(seen.indexOf(sourceFileUrl)).toBeGreaterThanOrEqual(0);
+    expect(seen.indexOf(sourceFileUrl)).toBeLessThan(
+      seen.indexOf(PROJECT_INDEX_URL),
+    );
+  });
+
+  it('dedupes by experience id, keeping the source copy first', async () => {
+    const sourceE1 = { ...E1, type: 'web' };
+    const projectE1 = { ...E1, type: 'api' };
+    const payload = await loadDomainPayload({
+      token: TOKEN,
+      cdnHost: BASE,
+      fetchConfig: async (url) => {
+        if (url === SOURCE_INDEX_URL) {
+          return {
+            v: 1,
+            orgTimezone: 'UTC',
+            projectToken: PROJECT_TOKEN,
+            experiences: [{ id: 'e1' }],
+          };
+        }
+        if (url === PROJECT_INDEX_URL) {
+          return {
+            v: 1,
+            orgTimezone: 'UTC',
+            experiences: [{ id: 'e1' }, { id: 'a1' }],
+          };
+        }
+        if (url.includes(`/${PROJECT_TOKEN}/experiences/e1.json`)) {
+          return projectE1;
+        }
+        if (url.includes('/a1.json')) return A1;
+        return sourceE1;
+      },
+    });
+
+    expect(payload?.experiences.map((experience) => experience.id)).toEqual([
+      'e1',
+      'a1',
+    ]);
+    expect(payload?.experiences[0]).toEqual(sourceE1);
+  });
+
+  it('keeps the source experiences when the project index is missing, invalid or throws', async () => {
+    const variants: Array<unknown | Error> = [
+      null,
+      { v: 2, experiences: [] },
+      new Error('offline'),
+    ];
+    for (const projectIndex of variants) {
+      const payload = await loadDomainPayload({
+        token: TOKEN,
+        cdnHost: BASE,
+        fetchConfig: async (url) => {
+          if (url === SOURCE_INDEX_URL) return SOURCE_WITH_POINTER;
+          if (url === PROJECT_INDEX_URL) {
+            if (projectIndex instanceof Error) throw projectIndex;
+            return projectIndex;
+          }
+          return url.includes('/e1.json') ? E1 : E2;
+        },
+      });
+      expect(payload?.experiences).toEqual([E1, E2]);
+    }
+  });
+
+  it('does not fetch a project index when the pointer is missing or malformed', async () => {
+    for (const projectToken of [
+      undefined,
+      'not-a-short-token',
+      'short.but.dotted',
+    ]) {
+      const seen: string[] = [];
+      const payload = await loadDomainPayload({
+        token: TOKEN,
+        cdnHost: BASE,
+        fetchConfig: async (url) => {
+          seen.push(url);
+          if (url === SOURCE_INDEX_URL) return { ...INDEX, projectToken };
+          return url.includes('/e1.json') ? E1 : E2;
+        },
+      });
+      expect(
+        seen.filter((url) => url.endsWith('/experiences/index.json')),
+      ).toEqual([SOURCE_INDEX_URL]);
+      expect(payload?.experiences).toEqual([E1, E2]);
+    }
+  });
+});

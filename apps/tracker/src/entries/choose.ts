@@ -1,5 +1,6 @@
 import { createLogger } from '../shared/logger/logger.ts';
 import {
+  fetchJsonConfig,
   isDomainPayload,
   loadDomainPayload,
   resolveCdnHost,
@@ -38,11 +39,6 @@ function exposeVariant(): void {
 }
 
 const log = createLogger('Modification');
-
-async function fetchConfig(url: string): Promise<unknown> {
-  const res = await fetch(url, { credentials: 'omit' });
-  return res.ok ? res.json().catch(() => null) : null;
-}
 
 let loaded: DomainPayload | null = null;
 let session: SessionHandle | null = null;
@@ -90,7 +86,7 @@ export async function init({
       (await loadDomainPayload({
         token,
         cdnHost: resolveCdnHost(cdnHost, EnvConfig.getCdnLink()),
-        fetchConfig,
+        fetchConfig: fetchJsonConfig,
       }));
     if (!isDomainPayload(body)) {
       log.warn('config file missing or not v1; modification idle');

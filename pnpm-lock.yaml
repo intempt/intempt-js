@@ -182,6 +182,9 @@ importers:
       '@intempt/test-utils':
         specifier: workspace:*
         version: link:../../packages/test-utils
+      '@types/node':
+        specifier: ^20.12.5
+        version: 20.12.5
       jsdom:
         specifier: ^30.0.1
         version: 30.0.1
