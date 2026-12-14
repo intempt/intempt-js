@@ -317,9 +317,9 @@ describe('loadDomainPayload project-index chain (decision 127c)', () => {
           return url.includes('/e1.json') ? E1 : E2;
         },
       });
-      expect(seen.filter((url) => url.endsWith('/experiences/index.json'))).toEqual(
-        [SOURCE_INDEX_URL],
-      );
+      expect(
+        seen.filter((url) => url.endsWith('/experiences/index.json')),
+      ).toEqual([SOURCE_INDEX_URL]);
       expect(payload?.experiences).toEqual([E1, E2]);
     }
   });

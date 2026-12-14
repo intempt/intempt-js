@@ -60,7 +60,10 @@ describe('browserDeps', () => {
       () => new Response('{"v":1}', { status: 200 }),
     ];
     for (const make of responses) {
-      vi.stubGlobal('fetch', vi.fn(async () => make()));
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => make()),
+      );
       expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
     }
     vi.unstubAllGlobals();
@@ -90,6 +93,22 @@ describe('browserDeps', () => {
         async () =>
           new Response('not json', {
             status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    );
+    expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('fetchConfig returns null for a non-ok response', async () => {
+    const d = browserDeps();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('x', {
+            status: 404,
             headers: { 'content-type': 'application/json' },
           }),
       ),
