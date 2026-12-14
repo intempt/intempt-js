@@ -38,6 +38,8 @@ jobs:
       AWS_REGION: 'us-east-1'
       AWS_S3_BUCKET_NAME: '253548970387.cdn.intempt.com'
       AWS_S3_ROLE_NAME: 'IntemptJSDeployer'
+      # Prod cdn.intempt.com. The deployer role cannot list distributions, so the id is known.
+      CLOUDFRONT_DISTRIBUTION_ID: 'E1E1XM6MRZKA1G'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -104,6 +106,10 @@ jobs:
         working-directory: apps/launcher
         run: scripts/publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}"
 
+      - name: Create invalidation
+        if: steps.gate.outputs.publish == 'true'
+        run: aws cloudfront create-invalidation --distribution-id "${{ env.CLOUDFRONT_DISTRIBUTION_ID }}" --paths '/v1/intempt-js-launcher.js' '/v1/intempt-js-launcher.js.manifest.json'
+
       - name: Keep the published file and manifest
         if: steps.gate.outputs.publish == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -113,7 +119,3 @@ jobs:
             apps/launcher/dist/launcher.js
             apps/launcher/dist-manifest/intempt-js-launcher.js.manifest.json
           retention-days: 90
-
-      - name: Create invalidation
-        if: steps.gate.outputs.publish == 'true'
-        run: aws cloudfront create-invalidation --distribution-id "E1E1XM6MRZKA1G" --paths '/v1/intempt-js-launcher.js' '/v1/intempt-js-launcher.js.manifest.json'
