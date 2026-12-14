@@ -26,22 +26,73 @@ describe('browserDeps', () => {
     expect(typeof d.startChoose).toBe('function');
   });
 
-  it('fetchConfig returns the parsed body, and null for a failed or unparsable answer', async () => {
+  it('fetchConfig fetches with credentials omit and returns the parsed application/json body', async () => {
     const d = browserDeps();
-    const f = vi.fn(async () => new Response('{"v":1}', { status: 200 }));
+    const f = vi.fn(
+      async () =>
+        new Response('{"v":1}', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
     vi.stubGlobal('fetch', f);
     expect(await d.fetchConfig('https://x.test/c.json')).toEqual({ v: 1 });
     expect(f).toHaveBeenCalledWith('https://x.test/c.json', {
       credentials: 'omit',
     });
+    vi.unstubAllGlobals();
+  });
+
+  it('fetchConfig rejects a non-JSON Content-Type even when the body is JSON (123 D4)', async () => {
+    const d = browserDeps();
+    const responses = [
+      () =>
+        new Response('{"v":1}', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+      () =>
+        new Response('{"v":1}', {
+          status: 200,
+          headers: { 'content-type': 'text/plain;charset=UTF-8' },
+        }),
+      // No explicit Content-Type: Response defaults to text/plain.
+      () => new Response('{"v":1}', { status: 200 }),
+    ];
+    for (const make of responses) {
+      vi.stubGlobal('fetch', vi.fn(async () => make()));
+      expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it('fetchConfig accepts application/json with a charset parameter', async () => {
+    const d = browserDeps();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('x', { status: 404 })),
+      vi.fn(
+        async () =>
+          new Response('{"v":1}', {
+            status: 200,
+            headers: { 'content-type': 'application/json; charset=utf-8' },
+          }),
+      ),
     );
-    expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
+    expect(await d.fetchConfig('https://x.test/c.json')).toEqual({ v: 1 });
+    vi.unstubAllGlobals();
+  });
+
+  it('fetchConfig returns null for application/json with an unparseable body', async () => {
+    const d = browserDeps();
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('not json', { status: 200 })),
+      vi.fn(
+        async () =>
+          new Response('not json', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
     );
     expect(await d.fetchConfig('https://x.test/c.json')).toBeNull();
     vi.unstubAllGlobals();
