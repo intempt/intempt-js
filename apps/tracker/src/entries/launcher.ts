@@ -1,4 +1,5 @@
 import {
+  fetchJsonConfig,
   loadDomainPayload,
   resolveCdnHost,
 } from '../modification/shared/configUrl.ts';
@@ -92,11 +93,7 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
 export function browserDeps(): LauncherDeps {
   return {
     cdnHost: resolveCdnHost(undefined, EnvConfig.getCdnLink()),
-    fetchConfig: async (url) => {
-      const res = await fetch(url, { credentials: 'omit' });
-      if (!res.ok) return null;
-      return res.json().catch(() => null);
-    },
+    fetchConfig: fetchJsonConfig,
     startTracker: (cfg) =>
       initTracker({ token: cfg.token, shopify: cfg.shopify }) !== null,
     startChoose: (args) => initChoose(args),
