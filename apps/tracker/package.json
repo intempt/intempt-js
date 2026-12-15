@@ -60,6 +60,7 @@
     "build:dev": "tsc && vite build --mode development --minify false && BUILD_TARGET=launcher vite build --mode development --minify false && BUILD_TARGET=lib vite build --mode development --minify false",
     "test": "cypress run",
     "test:unit": "vitest run",
+    "test:node": "vitest run --config vitest.node.config.ts",
     "test:ssr": "vitest run --config vitest.ssr.config.ts",
     "test:unit:watch": "vitest",
     "test:coverage": "vitest run --coverage",

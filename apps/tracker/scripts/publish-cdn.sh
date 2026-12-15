@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Publishes dist/launcher.js to the CDN bucket as v1/intempt-js-launcher.js and writes a sha256
-# manifest next to it (v1/intempt-js-launcher.js.manifest.json: tracker version, commit, run).
+# Publishes dist/intempt-launcher.js to the CDN bucket as v1/intempt-js-launcher.js and writes a
+# sha256 manifest next to it (v1/intempt-js-launcher.js.manifest.json: tracker version, commit, run).
 #
-# Usage: scripts/publish-cdn.sh <bucket>   (run from apps/launcher, after `pnpm run build`)
+# Usage: scripts/publish-cdn.sh <bucket>
+#   (run from apps/tracker, after `BUILD_TARGET=launcher pnpm exec vite build --mode production --minify`)
 #
 # The bucket policy denies writes to v1/* for every principal except
 # GithubActionsIntemptJSDeployer (infra: layers/edge/cdn.intempt.com/sdk-lockdown.tf), and every
@@ -15,7 +16,7 @@
 set -euo pipefail
 
 bucket="${1:?bucket}"
-file="dist/launcher.js"
+file="dist/intempt-launcher.js"
 key="v1/intempt-js-launcher.js"
 
 test -s "$file" || { echo "$file is missing or empty" >&2; exit 1; }
@@ -23,7 +24,7 @@ test -s "$file" || { echo "$file is missing or empty" >&2; exit 1; }
 sha256_hex="$(sha256sum "$file" | cut -d' ' -f1)"
 sha256_b64="$(node -e 'process.stdout.write(Buffer.from(process.argv[1], "hex").toString("base64"))' "$sha256_hex")"
 size="$(stat -c %s "$file")"
-tracker_version="$(node -p 'require("../tracker/package.json").version')"
+tracker_version="$(node -p 'require("./package.json").version')"
 
 version="$(aws s3api put-object \
   --bucket "$bucket" \
