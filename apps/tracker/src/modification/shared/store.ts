@@ -17,6 +17,40 @@ export const ROLE_REGISTRY_KEY = '__intemptRoles';
 /** In-page bus: the `storage` event never fires in the writing document, and two bundles hold separate listener maps. */
 export const STORE_BUS_EVENT = 'intempt:store';
 
+/**
+ * Page-scoped flag readiness (C-5.2): whether modification wrote this page's flags map once.
+ * Not persisted: a returning visitor's cached `flags` in storage must not satisfy this page's wait.
+ * The timeout is remembered separately so a tracker-only page does not pay 2 s per flag read.
+ */
+export const FLAGS_PAGE_STATE_KEY = '__intemptFlagsPage';
+
+export interface FlagsPageState {
+  ready: boolean;
+  timedOut: boolean;
+}
+
+/** Null on a server render (no window), where flag reads never wait. */
+export function flagsPageState(): FlagsPageState | null {
+  if (typeof window === 'undefined') return null;
+  const holder = window as unknown as Record<
+    string,
+    FlagsPageState | undefined
+  >;
+  return (holder[FLAGS_PAGE_STATE_KEY] ??= { ready: false, timedOut: false });
+}
+
+/** modification wrote this page's flags map (handshake, or an SSE flags update). */
+export function markFlagsReady(): void {
+  const state = flagsPageState();
+  if (state) state.ready = true;
+}
+
+/** A standard flag wait already hit its cap on this page; later standard waits answer at once. */
+export function markFlagsWaitTimedOut(): void {
+  const state = flagsPageState();
+  if (state) state.timedOut = true;
+}
+
 export type StoreRole = 'tracker' | 'modification';
 
 export interface StoreKeys {
@@ -269,7 +303,10 @@ export function getSharedStore(): Store {
   return (sharedStore ??= createStore());
 }
 
-/** Tests only: drop the cached instance. */
+/** Tests only: drop the cached instance and the page-scoped flags state. */
 export function resetSharedStore(): void {
   sharedStore = null;
+  if (typeof window !== 'undefined') {
+    delete (window as unknown as Record<string, unknown>)[FLAGS_PAGE_STATE_KEY];
+  }
 }

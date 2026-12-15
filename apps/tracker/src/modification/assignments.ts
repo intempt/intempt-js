@@ -1,4 +1,4 @@
-import type { Store, StoreKeys } from './shared/store.ts';
+import { markFlagsReady, type Store, type StoreKeys } from './shared/store.ts';
 
 /** contracts.md C-5.2 / C-5.3. The SDK stores what the server decided; it never buckets. */
 export interface Assignment {
@@ -66,6 +66,8 @@ export function applyFlags(
   store: Store,
   flags: StoreKeys['flags'] | undefined,
 ): void {
+  // Before the write: subscribers on the `flags` event see readiness already set when it publishes.
+  markFlagsReady();
   store.set('flags', flags && typeof flags === 'object' ? flags : {});
 }
 
