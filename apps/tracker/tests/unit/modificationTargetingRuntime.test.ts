@@ -515,6 +515,36 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(await loadVariant('e1', { store, timeoutMs: 3000 })).toBeNull();
   });
 
+  it('does not report a gate pending when the experience itself fails targeting', async () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { display: 'once', device: 'mobile' })]),
+    );
+    reconcile(store);
+    expect(store.get('answers')).toEqual({});
+    expect(gatePendingFor(store, 'e1')).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await loadVariant('e1', { store, timeoutMs: 3000 })).toBeNull();
+  });
+
+  it('<intempt-variant> stays hidden before any effective answer exists', () => {
+    const store = useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+
+    store.set('answers', { e1: { variantKey: null, at: 1 } });
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+  });
+
   it('exposeRendered marks display once, after dedupe, and never without a tracker', () => {
     const noTracker = createStore({ onWarn: () => {} });
     noTracker.set('orgTimezone', 'UTC');

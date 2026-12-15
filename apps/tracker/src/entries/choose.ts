@@ -129,8 +129,7 @@ export async function init({
         }
       }
     }
-    if (Object.keys(flagDefs).length > 0) store.set('flagDefs', flagDefs);
-    else store.set('flagDefs', {});
+    store.set('flagDefs', flagDefs);
     store.set('flagTargets', flagTargets);
     store.set('orgTimezone', body.orgTimezone ?? '');
     store.remove('timezone');

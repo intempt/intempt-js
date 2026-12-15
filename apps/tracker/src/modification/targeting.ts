@@ -70,6 +70,8 @@ function matchesDays(days: unknown, day: number): boolean {
   const raw = days;
   if (raw === '[]') return true;
   if (raw === '') return false;
+  const trimmed = raw.trim();
+  if (trimmed !== raw && trimmed.startsWith('[')) return false;
   const dayName = DAY_NAMES[day] as string;
   if (raw.startsWith('[')) {
     try {

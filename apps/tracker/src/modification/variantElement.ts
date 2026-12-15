@@ -39,7 +39,7 @@ export function defineVariantElement(): void {
           }
         };
         const render = (): void => {
-          if (gatePendingFor(store, id)) {
+          if (gatePendingFor(store, id) || !hasAnswer(id, store)) {
             hideAll();
             return;
           }

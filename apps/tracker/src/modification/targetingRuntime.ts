@@ -32,6 +32,8 @@ interface TargetingPageState {
   timezoneTimer: ReturnType<typeof setTimeout> | null;
   frequencyTimer: ReturnType<typeof setTimeout> | null;
   waiters: Set<() => void>;
+  /** Timestamp of the last reconcile, shared by gate checks for boundary parity. */
+  lastNow: number;
 }
 
 const states = new WeakMap<Store, TargetingPageState>();
@@ -49,6 +51,7 @@ function state(store: Store): TargetingPageState {
       timezoneTimer: null,
       frequencyTimer: null,
       waiters: new Set(),
+      lastNow: Date.now(),
     };
     states.set(store, s);
     liveStates.add(s);
@@ -320,6 +323,7 @@ interface Candidate {
 export function reconcile(store: Store, nowMs: number = Date.now()): void {
   if (!store.active) return;
   const s = state(store);
+  s.lastNow = nowMs;
   const payload = s.payload;
   const now = new Date(nowMs);
   const rawMap = store.get('assignments') ?? {};
@@ -446,8 +450,12 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
     !s.timezoneReady &&
     !s.timezoneFallback;
   let variantFails = false;
-  if (!timezoneWaiting && raw.variantKey !== null && variant) {
-    if (!variantApplies(variant, buildContext(store))) variantFails = true;
+  if (!timezoneWaiting) {
+    const ctx = buildContext(store, new Date(s.lastNow));
+    if (!experienceApplies(exp, ctx)) return false;
+    if (raw.variantKey !== null && variant) {
+      if (!variantApplies(variant, ctx)) variantFails = true;
+    }
   }
   const gated =
     !variantFails &&
