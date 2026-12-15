@@ -15,8 +15,10 @@ import { EnvConfig } from '../../src/shared/envConfig.ts';
 import { getLoadedPayload, init } from '../../src/entries/choose.ts';
 import {
   ROLE_REGISTRY_KEY,
+  getSharedStore,
   resetSharedStore,
 } from '../../src/modification/shared/store.ts';
+import type { DomainPayload } from '../../src/modification/payload.types.ts';
 
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
@@ -64,4 +66,47 @@ describe('choose init Content-Type guard (decision 123 D4)', () => {
       expect(getLoadedPayload()).toBeNull();
     },
   );
+
+  it('promotes persisted pending push state on page load before release', async () => {
+    reset();
+    const store = getSharedStore();
+    store.set('pendingSegments', { ids: [4], at: 9 });
+    store.set('pendingAssignments', {
+      e1: {
+        experienceId: 'e1',
+        variantId: 'v1',
+        variantKey: 'k1',
+        control: false,
+        stored: false,
+        priority: null,
+        at: 10,
+      },
+    });
+    const payload: DomainPayload = {
+      v: 1,
+      sourceId: 's',
+      orgTimezone: 'UTC',
+      generatedAt: 'g',
+      experiences: [
+        {
+          id: 'e1',
+          type: 'personalization',
+          priority: null,
+          exclusionGroup: null,
+          segmentId: -1,
+          device: 'all',
+          dateRange: null,
+          timeWindow: null,
+          urlConditions: [],
+          display: 'always',
+          variants: [],
+          control: { split: 100 },
+        },
+      ],
+    };
+    await init({ token: TOKEN, payload });
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('segments')).toEqual({ ids: [4], at: 9 });
+    expect(store.get('pendingAssignments')).toBeNull();
+  });
 });

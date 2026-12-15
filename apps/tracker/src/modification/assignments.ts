@@ -1,4 +1,15 @@
-import { markFlagsReady, type Store, type StoreKeys } from './shared/store.ts';
+import {
+  markFlagsReady,
+  type FrequencySeed,
+  type RawAssignment,
+  type Store,
+  type StoreKeys,
+} from './shared/store.ts';
+import {
+  applyFrequencySeeds,
+  onHandshakeApplied,
+  reconcile,
+} from './targetingRuntime.ts';
 
 /** contracts.md C-5.2 / C-5.3. The SDK stores what the server decided; it never buckets. */
 export interface Assignment {
@@ -7,58 +18,80 @@ export interface Assignment {
   variantKey: string | null;
   control: boolean;
   stored: boolean;
+  priority?: number | null;
 }
 
-/**
- * ASSUMPTION (C-5.2 writes `once|perVisit`): each entry lists a displayable the server
- * already counts as shown, with the flag saying which gate it satisfies.
- */
-export interface FrequencySeed {
-  displayableId: string;
-  once?: boolean;
-  perVisit?: boolean;
-}
+export type { FrequencySeed } from './shared/store.ts';
 
 export interface HandshakeResponse {
   token: string;
   expiresAt: string | number;
   segments: number[];
   assignments: Assignment[];
+  /** Project timezone (decision 134); payload orgTimezone is only a fallback. */
+  timezone?: string;
   frequency?: FrequencySeed[];
   flags?: StoreKeys['flags'];
 }
 
-function writeAssignments(
-  store: Store,
-  assignments: Assignment[],
-  base: {
-    answers: Record<string, { variantKey: string | null; at: number }>;
-    arms: Record<string, string>;
-  },
-  now: number,
-): void {
-  const answers = { ...base.answers };
-  const arms: Record<string, string> = { ...base.arms };
-  for (const a of assignments) {
-    answers[a.experienceId] = { variantKey: a.variantKey, at: now };
-    if (a.variantId) arms[a.experienceId] = a.variantId;
-    else delete arms[a.experienceId];
-  }
-  // arms first: setting answers releases variant blocks, whose exposure reads the arm.
-  store.set('arms', arms);
-  store.set('answers', answers);
+export interface ApplyHandshakeOptions {
+  /** Reconnect: store the response for the next navigation instead of swapping the page. */
+  stage?: boolean;
 }
 
-/** The first event is the full state: the store ends up holding exactly these assignments. */
+function toRaw(a: Assignment, now: number): RawAssignment {
+  return {
+    experienceId: a.experienceId,
+    variantId: a.variantId,
+    variantKey: a.variantKey,
+    control: a.control,
+    stored: a.stored,
+    priority: a.priority ?? null,
+    at: now,
+  };
+}
+
+function mapAssignments(
+  assignments: Assignment[],
+  now: number,
+): Record<string, RawAssignment> {
+  const out: Record<string, RawAssignment> = {};
+  for (const a of assignments) out[a.experienceId] = toRaw(a, now);
+  return out;
+}
+
+/**
+ * The first event is the full state. A non-staged handshake replaces raw assignments, project
+ * timezone, frequency seeds and flags, then reconciles effective `answers` (which releases
+ * blocks); a staged handshake (reconnect) stores `pending*` state only and never swaps the page.
+ */
 export function applyHandshake(
   store: Store,
   res: HandshakeResponse,
   now: number = Date.now(),
+  options: ApplyHandshakeOptions = {},
 ): void {
+  if (options.stage === true) {
+    store.set('pendingSegments', { ids: res.segments, at: now });
+    store.set('pendingAssignments', mapAssignments(res.assignments, now));
+    store.set('pendingFrequency', res.frequency ?? []);
+    if (typeof res.timezone === 'string' && res.timezone.trim() !== '') {
+      store.set('pendingTimezone', res.timezone.trim());
+    }
+    applyFlags(store, res.flags);
+    return;
+  }
+  store.remove('pendingSegments');
+  store.remove('pendingAssignments');
+  store.remove('pendingFrequency');
+  store.remove('pendingTimezone');
   store.set('segments', { ids: res.segments, at: now });
-  writeAssignments(store, res.assignments, { answers: {}, arms: {} }, now);
-  for (const f of res.frequency ?? []) seedDisplay(store, f);
+  store.set('assignments', mapAssignments(res.assignments, now));
+  applyFrequencySeeds(store, res.frequency);
+  // Timezone before applyFlags: a flag read woken by the flags write must see the project timezone.
+  onHandshakeApplied(store, res.timezone);
   applyFlags(store, res.flags);
+  reconcile(store, now);
 }
 
 /** The server sends the FULL served set each time; a flag no longer served is simply absent. */
@@ -71,18 +104,42 @@ export function applyFlags(
   store.set('flags', flags && typeof flags === 'object' ? flags : {});
 }
 
-/** An experience activated mid-session (SSE `assignments`): merged over what is stored. */
+/** Direct merge (tests / non-staged callers): applies immediately and reconciles. */
 export function mergeAssignments(
   store: Store,
   assignments: Assignment[],
   now: number = Date.now(),
 ): void {
-  writeAssignments(
-    store,
-    assignments,
-    { answers: store.get('answers') ?? {}, arms: store.get('arms') ?? {} },
-    now,
-  );
+  const raw = { ...(store.get('assignments') ?? {}) };
+  for (const a of assignments) raw[a.experienceId] = toRaw(a, now);
+  store.set('assignments', raw);
+  reconcile(store, now);
+}
+
+/** SSE/bridge push path: merge into pending state for the next navigation or page load. */
+export function stageAssignments(
+  store: Store,
+  assignments: Assignment[],
+  now: number = Date.now(),
+): void {
+  const pending = { ...(store.get('pendingAssignments') ?? {}) };
+  for (const a of assignments) pending[a.experienceId] = toRaw(a, now);
+  store.set('pendingAssignments', pending);
+}
+
+export function stageSegments(
+  store: Store,
+  ids: number[],
+  now: number = Date.now(),
+): void {
+  store.set('pendingSegments', { ids, at: now });
+}
+
+export function stageFrequency(
+  store: Store,
+  seeds: FrequencySeed[],
+): void {
+  store.set('pendingFrequency', seeds);
 }
 
 export function applySegments(
@@ -103,16 +160,4 @@ export function getAssignment(
     variantKey: answer.variantKey,
     variantId: store.get('arms')?.[experienceId] ?? null,
   };
-}
-
-function seedDisplay(store: Store, f: FrequencySeed): void {
-  const consent = store.get('consent');
-  if (consent && (consent.optIn === false || consent.dnt)) return;
-  const display = { ...(store.get('display') ?? {}) };
-  const entry = { ...(display[f.displayableId] ?? {}) };
-  if (f.once) entry.once = true;
-  const sessionId = store.get('ids')?.sessionId;
-  if (f.perVisit && sessionId) entry.visit = sessionId;
-  display[f.displayableId] = entry;
-  store.set('display', display);
 }

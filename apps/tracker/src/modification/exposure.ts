@@ -3,6 +3,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { isPreviewing } from './shared/preview.ts';
 import { getSharedStore, type Store } from './shared/store.ts';
 import { getAssignment } from './assignments.ts';
+import { markRendered } from './targetingRuntime.ts';
 
 const log = createLogger('Modification');
 
@@ -30,6 +31,10 @@ export function exposeRendered(
   store: Store = getSharedStore(),
 ): boolean {
   if (isPreviewing(experienceId)) return false;
+  const assignment = getAssignment(store, experienceId);
+  if (assignment?.variantKey) {
+    markRendered(store, experienceId, assignment.variantKey);
+  }
   if (!store.hasRole('tracker')) {
     log.warn(`no tracker on this page; exposure for ${experienceId} not sent`);
     return false;
@@ -37,7 +42,6 @@ export function exposeRendered(
   if (exposed.has(experienceId)) return false;
   exposed.add(experienceId);
 
-  const assignment = getAssignment(store, experienceId);
   const variantKey = assignment?.variantKey ?? null;
   dispatchExposure({
     experienceId,

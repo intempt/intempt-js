@@ -1,9 +1,14 @@
 import { dispatchVariant } from './shared/events.ts';
-import { isPreviewing } from './shared/preview.ts';
 import { createLogger } from '../shared/logger/logger.ts';
 import { readPreview } from './shared/preview.ts';
 import { getSharedStore, type Store } from './shared/store.ts';
 import { exposeRendered } from './exposure.ts';
+import {
+  gatePendingFor,
+  promotePending,
+  reconcile,
+  waitForTargetingGates,
+} from './targetingRuntime.ts';
 
 const log = createLogger('Modification');
 
@@ -115,15 +120,22 @@ export function hasAnswer(
 export function startRelease(store: Store = getSharedStore()): () => void {
   const s = state();
   const release = (experienceId: string): void => {
-    const answer = store.get('answers')?.[experienceId];
-    if (!answer) return;
-    const key = answer.variantKey;
+    const p = readPreview();
+    const previewKey =
+      p && p.experienceId === experienceId && p.variantKey ? p.variantKey : null;
+    let key: string | null;
+    if (previewKey !== null) {
+      key = previewKey;
+    } else {
+      const answer = store.get('answers')?.[experienceId];
+      if (!answer) return;
+      key = answer.variantKey;
+    }
     const prev = s.released.get(experienceId);
     if (prev && prev.key === key) return;
     prev?.cleanup?.();
     const fn = s.blocks.get(experienceId)?.get(key ?? 'control');
     if (fn) {
-      if (isPreviewing(experienceId)) return;
       try {
         const cleanup = fn();
         s.released.set(experienceId, {
@@ -150,13 +162,33 @@ export function startRelease(store: Store = getSharedStore()): () => void {
     }
   };
   const releaseAll = (): void => {
-    for (const id of Object.keys(store.get('answers') ?? {})) release(id);
+    const current = store.get('answers') ?? {};
+    const p = readPreview();
+    for (const [id, prev] of Array.from(s.released.entries())) {
+      const previewKey =
+        p && p.experienceId === id && p.variantKey ? p.variantKey : null;
+      const answer = current[id];
+      const key =
+        previewKey !== null ? previewKey : answer ? answer.variantKey : undefined;
+      if (key === undefined || key !== prev.key) {
+        prev.cleanup?.();
+        s.released.delete(id);
+      }
+    }
+    const order = store.get('answerOrder') ?? [];
+    const orderedIds = [
+      ...order.filter((id) => current[id] !== undefined),
+      ...Object.keys(current).filter((id) => !order.includes(id)),
+    ];
+    for (const id of orderedIds) release(id);
   };
   s.release = release;
   const off = store.subscribe('answers', releaseAll);
   const onNav = (): void => {
     for (const r of s.released.values()) r.cleanup?.();
     s.released.clear();
+    promotePending(store);
+    reconcile(store);
     releaseAll();
   };
   if (typeof window !== 'undefined')
@@ -213,6 +245,14 @@ export async function loadVariant<T = unknown>(
   options: { store?: Store; timeoutMs?: number } = {},
 ): Promise<T | null> {
   const store = options.store ?? getSharedStore();
+  if (gatePendingFor(store, experienceId)) {
+    await waitForTargetingGates(
+      store,
+      experienceId,
+      options.timeoutMs ?? LOAD_TIMEOUT_MS,
+    );
+    reconcile(store);
+  }
   const key = getVariant(experienceId, store);
 
   if (key === null) {

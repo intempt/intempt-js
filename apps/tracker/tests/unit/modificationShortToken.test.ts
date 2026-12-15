@@ -3,6 +3,10 @@ import { handshake } from '../../src/modification/handshake.ts';
 import { startExposureSender } from '../../src/modification/bridge.ts';
 import { dispatchExposure } from '../../src/modification/shared/events.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
+import {
+  promotePending,
+  reconcile,
+} from '../../src/modification/targetingRuntime.ts';
 
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const ids = { profileId: 'p1', sessionId: 's1', userId: 'u1' };
@@ -160,7 +164,7 @@ describe('expose on the short path: session header and arm adoption (C-5.7 ARM R
     );
   });
 
-  it('adopts the stored arm of a deduped item, for the next navigation', async () => {
+  it('stages the stored arm of a deduped item for the next navigation', async () => {
     const { store } = setup([
       {
         index: 0,
@@ -169,6 +173,10 @@ describe('expose on the short path: session header and arm adoption (C-5.7 ARM R
       },
     ]);
     await vi.advanceTimersByTimeAsync(100);
+    expect(store.get('answers')?.e1).toBeUndefined();
+    expect(store.get('pendingAssignments')?.e1?.variantKey).toBe('stored');
+    promotePending(store);
+    reconcile(store);
     expect(store.get('answers')?.e1?.variantKey).toBe('stored');
     expect(store.get('arms')?.e1).toBe('v-stored');
   });

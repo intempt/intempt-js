@@ -1,5 +1,6 @@
 import { createLogger } from '../../shared/logger/logger.ts';
 import type { PagePattern } from './productPage.ts';
+import type { PayloadExperience } from '../payload.types.ts';
 
 const log = createLogger('Store');
 
@@ -53,6 +54,27 @@ export function markFlagsWaitTimedOut(): void {
 
 export type StoreRole = 'tracker' | 'modification';
 
+export interface RawAssignment {
+  experienceId: string;
+  variantId: string | null;
+  variantKey: string | null;
+  control: boolean;
+  stored: boolean;
+  priority?: number | null;
+  at: number;
+}
+
+/**
+ * C-5.2 `frequency` state: each entry lists a displayable the server already counts as shown,
+ * with the flag saying which gate it satisfies. `displayableId` is `ed:<experienceId>` or
+ * `vd:<variantId>` (the kvrocks DisplayKey uses `ed`/`vd` plus the numeric id).
+ */
+export interface FrequencySeed {
+  displayableId: string;
+  once?: boolean;
+  perVisit?: boolean;
+}
+
 export interface StoreKeys {
   contract: { v: number };
   ids: { profileId: string; sessionId: string; userId?: string };
@@ -77,6 +99,20 @@ export interface StoreKeys {
   flagDefs: Record<string, string>;
   /** Written by modification from the domain payload (C-5.1); the tracker reads it for `Product viewed`. */
   pagePatterns: PagePattern[];
+  /** Raw server assignments (staged separately from the effective `answers` map). */
+  assignments: Record<string, RawAssignment>;
+  /** Effective answer release order (priority ascending, nulls last, tie id). */
+  answerOrder: string[];
+  /** Push state stored for the next navigation or load; never swaps what is on screen. */
+  pendingAssignments: Record<string, RawAssignment>;
+  pendingSegments: { ids: number[]; at: number };
+  pendingFrequency: FrequencySeed[];
+  pendingTimezone: string;
+  /** Project timezone from the handshake (decision 134); payload orgTimezone is only fallback. */
+  timezone: string;
+  orgTimezone: string;
+  /** Flag experience targeting from the CDN payload, keyed by flag key. */
+  flagTargets: Record<string, PayloadExperience>;
 }
 
 export type StoreKey = keyof StoreKeys;

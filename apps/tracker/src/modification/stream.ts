@@ -2,12 +2,15 @@ import { createLogger } from '../shared/logger/logger.ts';
 import type { Store } from './shared/store.ts';
 import {
   applyFlags,
-  applySegments,
-  mergeAssignments,
+  stageAssignments,
+  stageFrequency,
+  stageSegments,
   type Assignment,
+  type FrequencySeed,
 } from './assignments.ts';
 import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
+import { hasHandshakeApplied } from './targetingRuntime.ts';
 
 const log = createLogger('Stream');
 
@@ -42,20 +45,30 @@ export function attachStream(
   now: () => number = Date.now,
 ): void {
   stream.addEventListener('segments', (e) => {
-    const d = parse<{ segments?: number[]; arms?: Assignment[] }>(e);
+    const d = parse<{
+      segments?: number[];
+      arms?: Assignment[];
+      frequency?: FrequencySeed[];
+    }>(e);
     if (!d) return;
-    if (Array.isArray(d.segments)) applySegments(store, d.segments, now());
-    if (Array.isArray(d.arms)) mergeAssignments(store, d.arms, now());
+    if (Array.isArray(d.segments)) stageSegments(store, d.segments, now());
+    if (Array.isArray(d.arms)) stageAssignments(store, d.arms, now());
+    if (Array.isArray(d.frequency)) stageFrequency(store, d.frequency);
   });
   stream.addEventListener('flags', (e) => {
     const d = parse<{ flags?: Parameters<typeof applyFlags>[1] }>(e);
     if (d && d.flags && typeof d.flags === 'object') applyFlags(store, d.flags);
   });
   stream.addEventListener('assignments', (e) => {
-    const d = parse<{ assignments?: Assignment[] }>(e);
-    if (d && Array.isArray(d.assignments)) {
-      mergeAssignments(store, d.assignments, now());
+    const d = parse<{
+      assignments?: Assignment[];
+      frequency?: FrequencySeed[];
+    }>(e);
+    if (!d) return;
+    if (Array.isArray(d.assignments)) {
+      stageAssignments(store, d.assignments, now());
     }
+    if (Array.isArray(d.frequency)) stageFrequency(store, d.frequency);
   });
 }
 
@@ -99,6 +112,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
   let stopped = false;
   let timer: unknown = null;
   let stream: StreamLike | null = null;
+  let handshaken = false;
 
   const schedule = (ms: number) => {
     if (stopped) return;
@@ -118,9 +132,11 @@ export function startSession(deps: SessionDeps): SessionHandle {
     const ids = await waitForIds(deps.store);
     if (stopped) return;
     if (!ids) return schedule(POLL_MS);
-    const result = await handshake(deps, ids);
+    const stage = handshaken || hasHandshakeApplied(deps.store);
+    const result = await handshake(deps, ids, { stage });
     if (stopped || result.status === 'bot') return;
     if (result.status === 'failed') return schedule(POLL_MS);
+    handshaken = true;
     const res = result.response;
     try {
       // The token travels in headers, never in a URL (plan.md Decisions 8 Dec item 87a).

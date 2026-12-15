@@ -11,6 +11,7 @@ import {
   markFlagsWaitTimedOut,
 } from '../../../modification/shared/store.ts';
 import { dispatchExposure } from '../../../modification/shared/events.ts';
+import { flagTargetingApplies } from '../../../modification/flagTargeting.ts';
 
 /** A flag read waits this long for this page's first handshake flags map, then answers defaults. */
 export const FLAG_WAIT_MS = 2000;
@@ -76,6 +77,9 @@ export class TokenFlags {
     if (!served && declared === undefined)
       return coded(defaultValue, 'FLAG_NOT_FOUND');
     if (!served) return { value: defaultValue, reason: 'off' };
+    if (!flagTargetingApplies(key, served.variationId, store)) {
+      return { value: defaultValue, reason: 'not_targeted' };
+    }
     const type = declared ?? served.valueType;
     const value = coerce(served.value, type);
     if (value === undefined || !accepts(value, defaultValue)) {
@@ -112,6 +116,7 @@ export class TokenFlags {
     const defs = store.get('flagDefs') ?? {};
     const out: Record<string, unknown> = {};
     for (const [key, s] of Object.entries(flags)) {
+      if (!flagTargetingApplies(key, s.variationId, store)) continue;
       const v = coerce(s.value, defs[key] ?? s.valueType);
       if (v !== undefined) out[key] = v;
     }

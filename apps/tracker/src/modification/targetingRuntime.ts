@@ -1,0 +1,473 @@
+import type {
+  DomainPayload,
+  PayloadExperience,
+  PayloadVariant,
+} from './payload.types.ts';
+import type {
+  FrequencySeed,
+  RawAssignment,
+  Store,
+} from './shared/store.ts';
+import { modificationDevice } from './device.ts';
+import { readPreview } from './shared/preview.ts';
+import { shouldDisplay, markDisplayed } from './frequency.ts';
+import {
+  experienceApplies,
+  variantApplies,
+  type TargetingContext,
+} from './targeting.ts';
+
+/** Server parity for the returning-visitor handshake context wait (plan 3 s cap). */
+export const TARGETING_WAIT_MS = 3000;
+
+type FrequencyState = 'waiting' | 'ready' | 'fallback';
+type DisplayMode = PayloadExperience['display'] | undefined;
+
+interface TargetingPageState {
+  payload: DomainPayload | null;
+  handshakeApplied: boolean;
+  timezoneReady: boolean;
+  timezoneFallback: boolean;
+  frequencyReady: FrequencyState;
+  timezoneTimer: ReturnType<typeof setTimeout> | null;
+  frequencyTimer: ReturnType<typeof setTimeout> | null;
+  waiters: Set<() => void>;
+}
+
+const states = new WeakMap<Store, TargetingPageState>();
+const liveStates = new Set<TargetingPageState>();
+
+function state(store: Store): TargetingPageState {
+  let s = states.get(store);
+  if (!s) {
+    s = {
+      payload: null,
+      handshakeApplied: false,
+      timezoneReady: false,
+      timezoneFallback: false,
+      frequencyReady: 'waiting',
+      timezoneTimer: null,
+      frequencyTimer: null,
+      waiters: new Set(),
+    };
+    states.set(store, s);
+    liveStates.add(s);
+  }
+  return s;
+}
+
+function notify(s: TargetingPageState): void {
+  for (const waiter of Array.from(s.waiters)) {
+    try {
+      waiter();
+    } catch {
+      // a waiter must never break the store update
+    }
+  }
+}
+
+function clearTimer(timer: ReturnType<typeof setTimeout> | null): null {
+  if (timer !== null) clearTimeout(timer);
+  return null;
+}
+
+/** Tests only: drop page state and timers. */
+export function resetTargetingRuntime(store?: Store): void {
+  if (store) {
+    const s = states.get(store);
+    if (s) {
+      clearTimer(s.timezoneTimer);
+      clearTimer(s.frequencyTimer);
+      liveStates.delete(s);
+      states.delete(store);
+    }
+    return;
+  }
+  for (const s of liveStates) {
+    clearTimer(s.timezoneTimer);
+    clearTimer(s.frequencyTimer);
+    s.waiters.clear();
+  }
+  liveStates.clear();
+}
+
+export function setRuntimePayload(
+  store: Store,
+  payload: DomainPayload | null,
+): void {
+  state(store).payload = payload;
+}
+
+export function hasHandshakeApplied(store: Store): boolean {
+  return state(store).handshakeApplied;
+}
+
+/** First non-staged handshake: write the project timezone before flags become readable. */
+export function onHandshakeApplied(store: Store, timezone?: string): void {
+  const s = state(store);
+  s.handshakeApplied = true;
+  if (typeof timezone === 'string' && timezone.trim() !== '') {
+    store.set('timezone', timezone.trim());
+    s.timezoneReady = true;
+    s.timezoneFallback = false;
+  } else {
+    // Older backend without timezone: fall back to the payload orgTimezone without a wait.
+    s.timezoneReady = true;
+    s.timezoneFallback = true;
+  }
+  s.timezoneTimer = clearTimer(s.timezoneTimer);
+  s.frequencyReady = 'ready';
+  s.frequencyTimer = clearTimer(s.frequencyTimer);
+  notify(s);
+}
+
+export function applyFrequencySeeds(
+  store: Store,
+  seeds: FrequencySeed[] | undefined,
+): void {
+  if (!seeds || seeds.length === 0) return;
+  const consent = store.get('consent');
+  if (consent && (consent.optIn === false || consent.dnt)) return;
+  const sessionId = store.get('ids')?.sessionId;
+  const display = { ...(store.get('display') ?? {}) };
+  let touched = false;
+  for (const f of seeds) {
+    const entry = { ...(display[f.displayableId] ?? {}) };
+    if (f.once) entry.once = true;
+    if (f.perVisit && sessionId) entry.visit = sessionId;
+    display[f.displayableId] = entry;
+    touched = true;
+  }
+  if (touched) store.set('display', display);
+}
+
+/** Seed raw assignments from legacy stored `answers`/`arms` on first load. */
+export function seedFromStoredAnswers(store: Store): void {
+  if (store.get('assignments') !== null) return;
+  const answers = store.get('answers');
+  if (!answers) return;
+  const arms = store.get('arms') ?? {};
+  const raw: Record<string, RawAssignment> = {};
+  for (const [experienceId, answer] of Object.entries(answers)) {
+    raw[experienceId] = {
+      experienceId,
+      variantId: arms[experienceId] ?? null,
+      variantKey: answer.variantKey,
+      control: answer.variantKey === null,
+      stored: false,
+      priority: null,
+      at: answer.at,
+    };
+  }
+  store.set('assignments', raw);
+}
+
+/** Apply persisted push state on the next navigation or page load. */
+export function promotePending(store: Store): boolean {
+  let changed = false;
+  const pending = store.get('pendingAssignments');
+  if (pending) {
+    const raw = { ...(store.get('assignments') ?? {}) };
+    for (const [id, assignment] of Object.entries(pending)) raw[id] = assignment;
+    store.set('assignments', raw);
+    store.remove('pendingAssignments');
+    changed = true;
+  }
+  const segments = store.get('pendingSegments');
+  if (segments) {
+    store.set('segments', segments);
+    store.remove('pendingSegments');
+    changed = true;
+  }
+  const frequency = store.get('pendingFrequency');
+  if (frequency) {
+    applyFrequencySeeds(store, frequency);
+    store.remove('pendingFrequency');
+    changed = true;
+  }
+  const timezone = store.get('pendingTimezone');
+  if (timezone) {
+    store.set('timezone', timezone);
+    const s = state(store);
+    s.timezoneReady = true;
+    s.timezoneFallback = false;
+    s.timezoneTimer = clearTimer(s.timezoneTimer);
+    store.remove('pendingTimezone');
+    changed = true;
+  }
+  return changed;
+}
+
+export function buildContext(
+  store: Store,
+  now: Date = new Date(),
+): TargetingContext {
+  const s = state(store);
+  const timezone =
+    store.get('timezone') ??
+    store.get('orgTimezone') ??
+    s.payload?.orgTimezone ??
+    '';
+  return {
+    url:
+      typeof window !== 'undefined' && window.location
+        ? window.location.href
+        : '',
+    device: modificationDevice(),
+    now,
+    timezone,
+    segmentIds: store.get('segments')?.ids ?? [],
+  };
+}
+
+function findExperience(
+  payload: DomainPayload,
+  experienceId: string,
+): PayloadExperience | undefined {
+  return payload.experiences.find((e) => e.id === experienceId);
+}
+
+function findVariant(
+  exp: PayloadExperience,
+  raw: RawAssignment,
+): PayloadVariant | undefined {
+  if (raw.variantId) {
+    const byId = exp.variants.find((v) => String(v.id) === String(raw.variantId));
+    if (byId) return byId;
+  }
+  if (raw.variantKey !== null) {
+    return exp.variants.find((v) => v.key === raw.variantKey);
+  }
+  return undefined;
+}
+
+function needsTimezoneGate(
+  exp: PayloadExperience,
+  variant: PayloadVariant | undefined,
+): boolean {
+  return Boolean(exp.timeWindow || variant?.timeWindow);
+}
+
+function isFrequencyMode(mode: string | undefined): boolean {
+  return mode === 'once' || mode === 'once_per_visit';
+}
+
+function ensureFrequencyTimer(store: Store, s: TargetingPageState): void {
+  if (s.frequencyTimer !== null) return;
+  s.frequencyTimer = setTimeout(() => {
+    s.frequencyTimer = null;
+    s.frequencyReady = 'fallback';
+    notify(s);
+    reconcile(store);
+  }, TARGETING_WAIT_MS);
+}
+
+function ensureTimezoneTimer(store: Store, s: TargetingPageState): void {
+  if (s.timezoneTimer !== null) return;
+  s.timezoneTimer = setTimeout(() => {
+    s.timezoneTimer = null;
+    s.timezoneFallback = true;
+    notify(s);
+    reconcile(store);
+  }, TARGETING_WAIT_MS);
+}
+
+function compareCandidates(
+  a: { id: string; priority: number | null },
+  b: { id: string; priority: number | null },
+): number {
+  if (a.priority === null && b.priority !== null) return 1;
+  if (b.priority === null && a.priority !== null) return -1;
+  if (a.priority !== null && b.priority !== null && a.priority !== b.priority) {
+    return a.priority - b.priority;
+  }
+  return a.id.localeCompare(b.id, undefined, { numeric: true });
+}
+
+interface Candidate {
+  id: string;
+  priority: number | null;
+  answer: { variantKey: string | null; at: number };
+  variantId: string | null;
+}
+
+/**
+ * Rebuilds the effective `answers`/`arms` for the current page from raw server assignments,
+ * payload targeting, page preview, frequency state and project timezone. Pure CPU + store.
+ */
+export function reconcile(store: Store, nowMs: number = Date.now()): void {
+  if (!store.active) return;
+  const s = state(store);
+  const payload = s.payload;
+  const now = new Date(nowMs);
+  const rawMap = store.get('assignments') ?? {};
+  const candidates: Candidate[] = [];
+
+  for (const raw of Object.values(rawMap)) {
+    const id = raw.experienceId;
+    if (!payload) {
+      candidates.push({
+        id,
+        priority: raw.priority ?? null,
+        answer: { variantKey: raw.variantKey, at: raw.at },
+        variantId:
+          raw.variantKey !== null && raw.variantId ? raw.variantId : null,
+      });
+      continue;
+    }
+    const exp = findExperience(payload, id);
+    if (!exp) continue; // an experience absent from the payload is never returned
+    const variant = findVariant(exp, raw);
+    if (
+      needsTimezoneGate(exp, variant) &&
+      !s.timezoneReady &&
+      !s.timezoneFallback
+    ) {
+      ensureTimezoneTimer(store, s);
+      continue;
+    }
+    const ctx = buildContext(store, now);
+    if (!experienceApplies(exp, ctx)) continue;
+
+    let effectiveKey = raw.variantKey;
+    let effectiveVariant = variant;
+    if (effectiveKey !== null && variant) {
+      if (!variantApplies(variant, ctx)) {
+        effectiveKey = null;
+        effectiveVariant = undefined;
+      }
+    }
+    if (effectiveKey !== null) {
+      const modes: Array<[string, DisplayMode]> = [
+        [`ed:${exp.id}`, exp.display],
+      ];
+      if (effectiveVariant) {
+        modes.push([`vd:${effectiveVariant.id}`, effectiveVariant.display]);
+      }
+      const gated = modes.some(([, mode]) => isFrequencyMode(mode));
+      if (gated) {
+        if (s.frequencyReady === 'waiting') {
+          ensureFrequencyTimer(store, s);
+          continue;
+        }
+        if (modes.some(([key, mode]) => !shouldDisplay(store, key, mode))) {
+          continue;
+        }
+      }
+    }
+    candidates.push({
+      id,
+      priority: raw.priority ?? exp.priority ?? null,
+      answer: { variantKey: effectiveKey, at: raw.at },
+      variantId:
+        effectiveKey !== null
+          ? (raw.variantId ?? effectiveVariant?.id ?? null)
+          : null,
+    });
+  }
+
+  const preview = readPreview();
+  if (preview && preview.experienceId && preview.variantKey) {
+    const id = preview.experienceId;
+    const raw = rawMap[id];
+    const exp = payload ? findExperience(payload, id) : undefined;
+    const forced: Candidate = {
+      id,
+      priority: raw?.priority ?? exp?.priority ?? null,
+      answer: { variantKey: preview.variantKey, at: raw?.at ?? nowMs },
+      variantId: raw?.variantId ?? null,
+    };
+    const index = candidates.findIndex((c) => c.id === id);
+    if (index >= 0) candidates[index] = forced;
+    else candidates.push(forced);
+  }
+
+  candidates.sort(compareCandidates);
+  const answers: Record<string, { variantKey: string | null; at: number }> = {};
+  const arms: Record<string, string> = {};
+  for (const c of candidates) {
+    answers[c.id] = c.answer;
+    if (c.variantId) arms[c.id] = c.variantId;
+  }
+  store.set('arms', arms);
+  store.set('answerOrder', candidates.map((c) => c.id));
+  store.set('answers', answers);
+}
+
+/** True when this experience's effective answer is withheld waiting for the handshake context. */
+export function gatePendingFor(store: Store, experienceId: string): boolean {
+  if (!store.active) return false;
+  const s = state(store);
+  const payload = s.payload;
+  if (!payload) return false;
+  const preview = readPreview();
+  if (
+    preview &&
+    preview.experienceId === experienceId &&
+    preview.variantKey
+  ) {
+    return false;
+  }
+  const raw = store.get('assignments')?.[experienceId];
+  if (!raw) return false;
+  const exp = findExperience(payload, experienceId);
+  if (!exp) return false;
+  const variant = findVariant(exp, raw);
+  const timezoneWaiting =
+    needsTimezoneGate(exp, variant) &&
+    !s.timezoneReady &&
+    !s.timezoneFallback;
+  const gated =
+    raw.variantKey !== null &&
+    (isFrequencyMode(exp.display) ||
+      isFrequencyMode(variant?.display));
+  const frequencyWaiting = gated && s.frequencyReady === 'waiting';
+  return timezoneWaiting || frequencyWaiting;
+}
+
+/** Waits for an experience's handshake-context gate up to `timeoutMs`. */
+export function waitForTargetingGates(
+  store: Store,
+  experienceId: string,
+  timeoutMs: number = TARGETING_WAIT_MS,
+): Promise<void> {
+  if (!store.active || !gatePendingFor(store, experienceId)) {
+    return Promise.resolve();
+  }
+  const s = state(store);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      s.waiters.delete(check);
+      resolve();
+    };
+    const check = () => {
+      if (!gatePendingFor(store, experienceId)) finish();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    s.waiters.add(check);
+    check();
+  });
+}
+
+/** Mark a rendered non-control arm as displayed for the local frequency gates. */
+export function markRendered(
+  store: Store,
+  experienceId: string,
+  variantKey: string,
+): void {
+  const s = state(store);
+  const payload = s.payload;
+  if (!payload) return;
+  const exp = findExperience(payload, experienceId);
+  if (!exp) return;
+  const armId = store.get('arms')?.[experienceId];
+  const variant =
+    (armId ? exp.variants.find((v) => String(v.id) === String(armId)) : undefined) ??
+    exp.variants.find((v) => v.key === variantKey);
+  markDisplayed(store, `ed:${exp.id}`, exp.display);
+  if (variant) markDisplayed(store, `vd:${variant.id}`, variant.display);
+}

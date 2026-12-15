@@ -115,6 +115,101 @@ describe('handshake', () => {
       expect(d.store.get('session')).toBeNull();
     }
   });
+
+  it('stores timezone, frequency and priority, and stages a later handshake on the same page', async () => {
+    const store = createStore({ onWarn: () => {} });
+    const first = {
+      token: 'sess',
+      expiresAt: '2030-01-01T00:00:00Z',
+      segments: [1],
+      timezone: 'Asia/Tbilisi',
+      frequency: [{ displayableId: 'ed:e1', once: true }],
+      assignments: [
+        {
+          experienceId: 'e1',
+          variantId: 'v1',
+          variantKey: 'k1',
+          control: false,
+          stored: false,
+          priority: 2,
+        },
+      ],
+    };
+    const second = {
+      ...first,
+      assignments: [
+        {
+          experienceId: 'e1',
+          variantId: 'v2',
+          variantKey: 'k2',
+          control: false,
+          stored: false,
+          priority: 2,
+        },
+      ],
+    };
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(first), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(second), { status: 200 }),
+      );
+    const d = {
+      api: 'https://api.test',
+      clientToken: SHORT,
+      store,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 1000,
+    };
+    await handshake(d, ids);
+    expect(store.get('timezone')).toBe('Asia/Tbilisi');
+    expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
+    expect(store.get('assignments')?.e1?.priority).toBe(2);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+
+    await handshake(d, ids);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
+  });
+
+  it('applies a first successful handshake after a failed attempt (stored answers already rendered)', async () => {
+    const store = createStore({ onWarn: () => {} });
+    store.set('answers', { e0: { variantKey: 'old', at: 1 } });
+    let call = 0;
+    const f = vi.fn(async () => {
+      call += 1;
+      if (call === 1) return new Response('', { status: 503 });
+      return new Response(
+        JSON.stringify({
+          token: 'sess',
+          expiresAt: '2030-01-01T00:00:00Z',
+          segments: [],
+          assignments: [
+            {
+              experienceId: 'e1',
+              variantId: 'v1',
+              variantKey: 'k1',
+              control: false,
+              stored: false,
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const d = {
+      api: 'https://api.test',
+      clientToken: SHORT,
+      store,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 1000,
+    };
+    expect((await handshake(d, ids)).status).toBe('failed');
+    expect((await handshake(d, ids)).status).toBe('ok');
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+  });
 });
 
 describe('handshake request and failure logging', () => {

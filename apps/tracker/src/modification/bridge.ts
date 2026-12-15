@@ -9,7 +9,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { extractProductId } from './shared/productPage.ts';
 import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
-import { mergeAssignments } from './assignments.ts';
+import { stageAssignments } from './assignments.ts';
 
 const log = createLogger('ModificationBridge');
 
@@ -98,7 +98,7 @@ function adoptStoredArms(
       stored: true,
     });
   }
-  if (adopted.length > 0) mergeAssignments(store, adopted);
+  if (adopted.length > 0) stageAssignments(store, adopted);
 }
 
 const EXPOSE_BATCH_MAX = 100;

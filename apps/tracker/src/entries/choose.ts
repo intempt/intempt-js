@@ -8,10 +8,20 @@ import {
 import { getSharedStore } from '../modification/shared/store.ts';
 import { SDK_VERSION } from '../shared/version.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
-import type { DomainPayload } from '../modification/payload.types.ts';
+import type {
+  DomainPayload,
+  PayloadExperience,
+} from '../modification/payload.types.ts';
 import { startRelease, variant } from '../modification/variant.ts';
 import { defineVariantElement } from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
+import {
+  promotePending,
+  reconcile,
+  resetTargetingRuntime,
+  seedFromStoredAnswers,
+  setRuntimePayload,
+} from '../modification/targetingRuntime.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
@@ -97,17 +107,33 @@ export async function init({
     session?.stop();
     stopWiring?.();
     loaded = body;
+    resetTargetingRuntime(store);
     if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
+    const flagDefs: Record<string, string> = {};
     if (Array.isArray(body.flags)) {
-      store.set(
-        'flagDefs',
-        Object.fromEntries(
-          body.flags
-            .filter((f) => f?.kind === 'flag' && typeof f.key === 'string')
-            .map((f) => [f.key, String(f.valueType)]),
-        ),
-      );
+      for (const f of body.flags) {
+        if (f?.kind === 'flag' && typeof f.key === 'string') {
+          flagDefs[f.key] = String(f.valueType);
+        }
+      }
     }
+    const flagTargets: Record<string, PayloadExperience> = {};
+    for (const experience of body.experiences) {
+      if (typeof experience.key === 'string' && experience.key) {
+        flagTargets[experience.key] = experience;
+        if (
+          typeof experience.valueType === 'string' &&
+          experience.valueType
+        ) {
+          flagDefs[experience.key] = experience.valueType;
+        }
+      }
+    }
+    if (Object.keys(flagDefs).length > 0) store.set('flagDefs', flagDefs);
+    store.set('flagTargets', flagTargets);
+    store.set('orgTimezone', body.orgTimezone ?? '');
+    store.remove('timezone');
+    setRuntimePayload(store, body);
     defineVariantElement();
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
@@ -116,6 +142,11 @@ export async function init({
       api,
       isOptedIn: () => core()?.isUserOptIn?.() ?? false,
     });
+    // Promote stored push state and reconcile stored answers under payload targeting before the
+    // first release, so ineligible/stale answers never render or expose.
+    seedFromStoredAnswers(store);
+    promotePending(store);
+    reconcile(store);
     // After the sender: stored answers release their blocks inside startRelease, and an exposure
     // raised before the sender listens is lost (CJS-EXPOSE3).
     const stopRelease = startRelease(store);

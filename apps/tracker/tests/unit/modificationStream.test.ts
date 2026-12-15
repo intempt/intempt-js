@@ -10,6 +10,10 @@ import {
   type DiagnosticRecord,
 } from '../../src/shared/logger/logger.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
+import {
+  promotePending,
+  reconcile,
+} from '../../src/modification/targetingRuntime.ts';
 
 afterEach(() => {
   resetLogger();
@@ -53,15 +57,46 @@ const a = (id: string, key: string | null, vid: string | null) => ({
 });
 
 describe('attachStream', () => {
-  it('applies segments with arms, then merges assignments', () => {
+  it('stages segments with arms and assignments, applied only on promote (next navigation)', () => {
     const store = createStore();
     const s = fakeStream();
     attachStream(s, store, () => 5);
     s.emit('segments', { segments: [1], arms: [a('e1', 'k', 'v1')], ts: 1 });
     s.emit('assignments', { assignments: [a('e2', null, null)] });
+    expect(store.get('answers')).toBeNull();
+    expect(store.get('segments')).toBeNull();
+    expect(store.get('pendingSegments')).toEqual({ ids: [1], at: 5 });
+    expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual([
+      'e1',
+      'e2',
+    ]);
+    expect(promotePending(store)).toBe(true);
+    reconcile(store);
     expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
     expect(store.get('arms')).toEqual({ e1: 'v1' });
     expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1', 'e2']);
+  });
+
+  it('stages the frequency snapshot on both segments and assignments events', () => {
+    const store = createStore();
+    const s = fakeStream();
+    attachStream(s, store, () => 5);
+    s.emit('segments', {
+      segments: [1],
+      arms: [],
+      frequency: [{ displayableId: 'ed:e1', once: true }],
+    });
+    expect(store.get('pendingFrequency')).toEqual([
+      { displayableId: 'ed:e1', once: true },
+    ]);
+    s.emit('assignments', {
+      assignments: [a('e2', 'k', 'v2')],
+      frequency: [{ displayableId: 'vd:v2', perVisit: true }],
+    });
+    expect(store.get('pendingFrequency')).toEqual([
+      { displayableId: 'vd:v2', perVisit: true },
+    ]);
+    expect(store.get('pendingAssignments')?.e2?.priority ?? null).toBeNull();
   });
 
   it('ignores malformed events', () => {
@@ -152,6 +187,35 @@ describe('startSession', () => {
     t.timers.at(-1)!.cb();
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('stages a reconnect handshake instead of swapping the page', async () => {
+    const first = {
+      ...ok,
+      segments: [1],
+      assignments: [a('e1', 'k1', 'v1')],
+    };
+    const second = {
+      ...ok,
+      segments: [2],
+      assignments: [a('e1', 'k2', 'v2')],
+    };
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(first)))
+      .mockResolvedValueOnce(new Response(JSON.stringify(second)));
+    const t = base(f as unknown as typeof fetch);
+    startSession(t.deps);
+    await flush();
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
+    const s = t.streams[0]!;
+    s.readyState = 2;
+    s.onerror?.(new Event('error'));
+    t.timers.at(-1)!.cb();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(t.store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
   });
 
   it('opens no stream and stops for a bot', async () => {

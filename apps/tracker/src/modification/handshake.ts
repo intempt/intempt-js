@@ -2,6 +2,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { modificationDevice } from './device.ts';
 import type { Store, StoreKeys } from './shared/store.ts';
 import { applyHandshake, type HandshakeResponse } from './assignments.ts';
+import { hasHandshakeApplied } from './targetingRuntime.ts';
 
 const log = createLogger('Handshake');
 
@@ -50,6 +51,7 @@ export type HandshakeResult =
 export async function handshake(
   deps: HandshakeDeps,
   ids: Ids,
+  options: { stage?: boolean } = {},
 ): Promise<HandshakeResult> {
   const doFetch = deps.fetchImpl ?? fetch;
   // The gateway resolves org, project and source from the short token (C-7.2b), so none is sent.
@@ -93,7 +95,8 @@ export async function handshake(
       expiresAt: String(response.expiresAt),
       clientToken: deps.clientToken,
     });
-    applyHandshake(deps.store, response, deps.now?.());
+    const stage = options.stage === true || hasHandshakeApplied(deps.store);
+    applyHandshake(deps.store, response, deps.now?.(), { stage });
     return { status: 'ok', response };
   } catch (error) {
     log.warn('handshake failed', error);
