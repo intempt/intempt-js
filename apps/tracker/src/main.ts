@@ -5,10 +5,7 @@ import { SDK } from './loaders/sdkLoader.ts';
 import { WEB_EDITOR } from './loaders/webEditorLoader.ts';
 import { TrackingGuardManager } from './guard/trackingGuard.manager.ts';
 import { shouldBlockTracking } from './guard/trackingGuard.checker.ts';
-import {
-  createDomainBlockGuard,
-  createCrawlerBotBlockGuard,
-} from './guard/trackingGuard.conditions.ts';
+import { createCrawlerBotBlockGuard } from './guard/trackingGuard.conditions.ts';
 import { readAllowBotsFlag } from './guard/trackingGuard.flags.ts';
 
 import { createLogger } from './shared/logger/logger.ts';
@@ -20,15 +17,6 @@ const guardManager = new TrackingGuardManager();
 
 // Register default guards (can be customized)
 function setupDefaultGuards() {
-  // Block on localhost
-  guardManager.register({
-    id: 'block-localhost',
-    name: 'Block Localhost',
-    description: 'Prevent tracking on localhost',
-    condition: createDomainBlockGuard(['localhost', '127.0.0.1']),
-    enabled: true,
-  });
-
   // Block crawler/bot user agents — unless the host opted out with
   // `?allow_bots=1` on the script URL (see trackingGuard.flags.ts).
   const allowBots = readAllowBotsFlag();

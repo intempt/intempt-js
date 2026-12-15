@@ -14,7 +14,6 @@ import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
-import { isLocalHost } from '../shared/localhostGuard.ts';
 import {
   createProductViewTracker,
   startExposureSender,
@@ -71,7 +70,7 @@ export async function init({
   cdnHost?: string;
 }): Promise<void> {
   try {
-    if (isCrawlerPage() || isLocalHost()) return;
+    if (isCrawlerPage()) return;
     if (!isShortToken(token)) {
       log.warn(
         'init needs the short per-source client token; modification not started',
