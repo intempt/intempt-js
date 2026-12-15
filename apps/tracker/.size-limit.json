@@ -22,7 +22,7 @@
   {
     "name": "intempt-launcher.js — gzip (launcher bundle: tracker + choose; pinned ~2% over measured 34.02 kB)",
     "path": "dist/intempt-launcher.js",
-    "limit": "34.7 kB",
+    "limit": "35 kB",
     "gzip": true
   },
   {

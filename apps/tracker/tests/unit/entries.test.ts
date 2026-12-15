@@ -66,6 +66,7 @@ describe('modification init (C-6.3)', () => {
     claimTrackerRole();
     const fetchMock = vi.fn(async () => ({
       ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
       json: async () => PAYLOAD,
     }));
     vi.stubGlobal('fetch', fetchMock);
@@ -80,11 +81,12 @@ describe('modification init (C-6.3)', () => {
   it('fetches the index, then every listed experience file', async () => {
     claimTrackerRole();
     const experience = { id: 'e1', type: 'web', variants: [] };
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string): Promise<unknown> => {
       const u = String(url);
       if (u.endsWith('/experiences/index.json')) {
         return {
           ok: true,
+          headers: new Headers({ 'content-type': 'application/json' }),
           json: async () => ({
             v: 1,
             orgTimezone: 'UTC',
@@ -93,7 +95,11 @@ describe('modification init (C-6.3)', () => {
         };
       }
       if (u.includes('/experiences/e1.json')) {
-        return { ok: true, json: async () => experience };
+        return {
+          ok: true,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => experience,
+        };
       }
       return { ok: false, json: async () => null };
     });
@@ -141,6 +147,7 @@ describe('modification init (C-6.3)', () => {
     claimTrackerRole();
     const fetchMock = vi.fn(async () => ({
       ok: true,
+      headers: new Headers({ 'content-type': 'application/json' }),
       json: async () => PAYLOAD,
     }));
     vi.stubGlobal('fetch', fetchMock);
@@ -323,6 +330,7 @@ describe('modification init wiring', () => {
       'fetch',
       vi.fn(async () => ({
         ok: true,
+        headers: new Headers({ 'content-type': 'application/json' }),
         json: async () => ({
           ...PAYLOAD,
           pagePatterns: [
@@ -395,7 +403,11 @@ describe('modification init wiring', () => {
     for (const bad of [null, { v: 2, experiences: [] }, { v: 1 }, 'x']) {
       vi.stubGlobal(
         'fetch',
-        vi.fn(async () => ({ ok: true, json: async () => bad })),
+        vi.fn(async () => ({
+          ok: true,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => bad,
+        })),
       );
       await init({ token: TOKEN });
       expect(getLoadedPayload()).not.toEqual(bad);
@@ -440,13 +452,21 @@ describe('modification init wiring', () => {
       claimTrackerRole();
       vi.stubGlobal(
         'fetch',
-        vi.fn(async () => ({ ok: true, json: async () => PAYLOAD })),
+        vi.fn(async () => ({
+          ok: true,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => PAYLOAD,
+        })),
       );
       await init({ token: TOKEN });
       expect(getSharedStore().get('pagePatterns')).toBeNull();
       vi.stubGlobal(
         'fetch',
-        vi.fn(async () => ({ ok: true, json: async () => ({ v: 2 }) })),
+        vi.fn(async () => ({
+          ok: true,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ v: 2 }),
+        })),
       );
       await init({ token: TOKEN });
       expect(msgs()).toContain('not v1');

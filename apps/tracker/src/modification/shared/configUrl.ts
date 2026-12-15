@@ -1,5 +1,6 @@
 import type { DomainPayload, PayloadExperience } from '../payload.types.ts';
 import type { PagePattern } from './productPage.ts';
+import { isShortToken } from './sourceAuth.ts';
 
 /**
  * Per-source config files (plan decision 121, amended 10 Dec).
@@ -36,6 +37,11 @@ export type ConfigIndex = {
   pagePatterns?: PagePattern[];
   flags?: DomainPayload['flags'];
   experiences: ConfigExperienceRef[];
+  /**
+   * Decision 127(c): the project's static folder token. It points at
+   * `<projectToken>/experiences/index.json`, where ALL-scoped experiences live.
+   */
+  projectToken?: string;
 };
 
 function asHttpsBase(value: string | undefined | null): string | null {
@@ -79,6 +85,18 @@ export function configIndexUrl(
   if (!token) return null;
   const base = asHttpsBase(cdnHost) ?? DEFAULT_CDN_HOST;
   return new URL(`${token}/experiences/index.json`, base).href;
+}
+
+/**
+ * `<cdnHost>/<projectToken>/experiences/index.json` (decision 127(c)). Null unless the pointer
+ * is a short token, so a missing or malformed pointer never triggers a request.
+ */
+export function projectIndexUrl(
+  projectToken: string | null | undefined,
+  cdnHost?: string,
+): string | null {
+  if (!projectToken || !isShortToken(projectToken)) return null;
+  return configIndexUrl(projectToken, cdnHost);
 }
 
 /**
@@ -130,11 +148,89 @@ export function isPayloadExperience(
 export type ConfigFetcher = (url: string) => Promise<unknown>;
 
 /**
- * Fetch the index, then every listed experience file in parallel, and assemble
- * the C-5.1 `DomainPayload` the modification code consumes. Any failed or
- * mismatched experience file is skipped rather than dropping the whole source:
- * an update writes the experience file and the index, and a file that is not
- * there yet must not take every other live experience down with it.
+ * Decision 123 D4: the CDN answers a missing file with 200 index.html, so a config reply is
+ * trusted only when its Content-Type is exactly `application/json` and the body parses.
+ */
+export async function fetchJsonConfig(url: string): Promise<unknown> {
+  const res = await fetch(url, { credentials: 'omit' });
+  if (!res.ok) return null;
+  const contentType = (res.headers.get('content-type') ?? '')
+    .toLowerCase()
+    .split(';')[0]
+    .trim();
+  if (contentType !== 'application/json') return null;
+  return res.json().catch(() => null);
+}
+
+/** Fetches and validates every referenced experience file in parallel; a bad one is skipped. */
+async function resolveExperienceFiles(
+  token: string,
+  refs: ConfigExperienceRef[],
+  cdnHost: string | undefined,
+  fetchConfig: ConfigFetcher,
+): Promise<PayloadExperience[]> {
+  const resolved = await Promise.all(
+    refs.map(async (ref) => {
+      const url = experienceUrl(token, ref.id, cdnHost, ref.version);
+      if (!url) return null;
+      try {
+        const file = await fetchConfig(url);
+        return isPayloadExperience(file) && file.id === ref.id ? file : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return resolved.filter(
+    (experience): experience is PayloadExperience => experience !== null,
+  );
+}
+
+/**
+ * Decision 127(c): the project index the source index points at, or null when the pointer is
+ * missing/malformed or the project index is missing, unreadable or invalid. A failure here
+ * never fails the page; the caller keeps the source results.
+ */
+async function loadProjectRefs(
+  projectToken: string | undefined,
+  cdnHost: string | undefined,
+  fetchConfig: ConfigFetcher,
+): Promise<{ token: string; refs: ConfigExperienceRef[] } | null> {
+  if (!projectToken) return null;
+  const url = projectIndexUrl(projectToken, cdnHost);
+  if (!url) return null;
+  let projectIndex: unknown = null;
+  try {
+    projectIndex = await fetchConfig(url);
+  } catch {
+    return null;
+  }
+  if (!isConfigIndex(projectIndex)) return null;
+  return { token: projectToken, refs: projectIndex.experiences };
+}
+
+/**
+ * Source order first, then project-only entries; a duplicate id keeps its first (source) copy.
+ * ALL and SELECTED are disjoint by scope in single-metadata, so this is defensive.
+ */
+function mergeExperiences(
+  source: PayloadExperience[],
+  project: PayloadExperience[],
+): PayloadExperience[] {
+  const seen = new Set(source.map((experience) => experience.id));
+  return [
+    ...source,
+    ...project.filter((experience) => !seen.has(experience.id)),
+  ];
+}
+
+/**
+ * Fetch the source index, then (decision 127(c)) the project index it points at, then every
+ * listed experience file, and assemble the C-5.1 `DomainPayload` the modification code
+ * consumes. The source file fetches run concurrently with the project-index fetch, so the
+ * source files are never delayed by the extra round trip; only the project files wait on the
+ * project index. A failed or mismatched experience file is skipped rather than dropping the
+ * whole source; a missing/invalid project index keeps the source results.
  */
 export async function loadDomainPayload({
   token,
@@ -156,27 +252,34 @@ export async function loadDomainPayload({
   }
   if (!isConfigIndex(index)) return null;
 
-  const experiences = await Promise.all(
-    index.experiences.map(async (ref) => {
-      const url = experienceUrl(token, ref.id, cdnHost, ref.version);
-      if (!url) return null;
-      try {
-        const file = await fetchConfig(url);
-        return isPayloadExperience(file) && file.id === ref.id ? file : null;
-      } catch {
-        return null;
-      }
-    }),
+  // Start both now: the source experience files must not wait on the project-index round trip.
+  const sourceFiles = resolveExperienceFiles(
+    token,
+    index.experiences,
+    cdnHost,
+    fetchConfig,
   );
+  const project = loadProjectRefs(index.projectToken, cdnHost, fetchConfig);
+  const [sourceExperiences, projectRefs] = await Promise.all([
+    sourceFiles,
+    project,
+  ]);
+  const projectExperiences = projectRefs
+    ? await resolveExperienceFiles(
+        projectRefs.token,
+        projectRefs.refs,
+        cdnHost,
+        fetchConfig,
+      )
+    : [];
+  const experiences = mergeExperiences(sourceExperiences, projectExperiences);
 
   const payload: DomainPayload = {
     v: 1,
     sourceId: index.sourceId ?? '',
     orgTimezone: index.orgTimezone ?? index.timezone ?? '',
     generatedAt: index.generatedAt ?? '',
-    experiences: experiences.filter(
-      (experience): experience is PayloadExperience => experience !== null,
-    ),
+    experiences,
   };
   if (index.pagePatterns) payload.pagePatterns = index.pagePatterns;
   if (index.flags) payload.flags = index.flags;

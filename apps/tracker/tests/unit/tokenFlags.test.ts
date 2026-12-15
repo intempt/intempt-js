@@ -96,7 +96,7 @@ describe('config file flags[] (C-35.4)', () => {
                 { kind: 'flag', key: 'limit', valueType: 'number' },
               ],
             }),
-            { status: 200 },
+            { status: 200, headers: { 'content-type': 'application/json' } },
           ),
       ),
     );
