@@ -117,6 +117,7 @@ describe('default guards of src/main.ts', () => {
       VITE_ENV: 'production',
       VITE_CDN_LINK: CDN_LINK,
     });
+    vi.stubGlobal('navigator', { userAgent: CRAWLER });
 
     await import('../../src/main.ts');
     await flush();
@@ -181,6 +182,7 @@ describe('default guards of frozen/src/main.ts', () => {
       VITE_ENV: 'production',
       VITE_CDN_LINK: CDN_LINK,
     });
+    vi.stubGlobal('navigator', { userAgent: CRAWLER });
 
     await loadFrozenMain();
     await flush();

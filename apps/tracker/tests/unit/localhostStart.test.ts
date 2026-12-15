@@ -119,9 +119,13 @@ describe('modification starts on localhost in a production-mode build', () => {
     crawler.value = true;
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    await initChoose({ token: TOKEN });
+    vi.resetModules();
+    const fresh = await import('../../src/entries/choose.ts');
+    const { getSharedStore: freshStore } =
+      await import('../../src/modification/shared/store.ts');
+    await fresh.init({ token: TOKEN });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(getLoadedPayload()).toBeNull();
-    expect(getSharedStore().hasRole('modification')).toBe(false);
+    expect(fresh.getLoadedPayload()).toBeNull();
+    expect(freshStore().hasRole('modification')).toBe(false);
   });
 });
