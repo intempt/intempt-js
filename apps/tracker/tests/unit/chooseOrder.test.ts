@@ -8,6 +8,9 @@ import {
 import { EnvConfig } from '../../src/shared/envConfig.ts';
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
 
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
 vi.mock('../../src/guard/crawlerCheck.ts', () => ({
   isCrawlerPage: () => false,
 }));

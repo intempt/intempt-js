@@ -7,15 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * load, whether this is a normal tracked page or a page the web editor opened
  * for authoring (`?openerOrigin=...&channel=...`). The order used to be
  *
- *     blocked = await shouldBlockTracking(...)   // crawler UA, ...
+ *     blocked = await shouldBlockTracking(...)   // localhost, crawler UA, ...
  *     if (blocked) return
  *     cameFromOpener ? WEB_EDITOR.init() : SDK.init()
  *
  * so the editor sat BEHIND the tracking guard. The editor is an authoring tool,
  * not tracking — and the single most likely place to open it is a dev or staging
- * site, where the guard may block. The editor therefore failed to load on the
- * machines it is used from. The opener branch is now decided first and returns
- * before the guard is consulted.
+ * site on `localhost`, which is exactly what `block-localhost` blocks. The editor
+ * therefore failed to load on the machines it is used from. The opener branch is
+ * now decided first and returns before the guard is consulted.
  *
  * The whole module is side effects at import time, so each case re-imports it
  * fresh under a different query string. The three collaborators are mocked
@@ -66,8 +66,8 @@ afterEach(() => {
 describe('main.ts bootstrap order (INT-3767)', () => {
   it('starts the web editor without consulting the tracking guard', async () => {
     // THE MUTANT: move the opener branch back below the guard and
-    // `shouldBlockTracking` is called — which is the defect, because when it
-    // answers "blocked" the editor never mounts.
+    // `shouldBlockTracking` is called — which is the defect, because on
+    // localhost it answers "blocked" and the editor never mounts.
     mocks.shouldBlockTracking.mockResolvedValue(true);
 
     await bootWith(OPENER_QUERY);
