@@ -121,6 +121,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-03-10T12:00:00Z'));
   localStorage.clear();
   window.history.replaceState({}, '', '/');
+  delete (window as unknown as Record<string, unknown>).__intemptExposurePending;
   clearVariantRegistry();
   resetExposureDedupe();
   resetTargetingRuntime();
@@ -138,6 +139,7 @@ afterEach(() => {
   resetExposureDedupe();
   clearVariantRegistry();
   resetTargetingRuntime();
+  delete (window as unknown as Record<string, unknown>).__intemptExposurePending;
   window.history.replaceState({}, '', '/');
   vi.useRealTimers();
   localStorage.clear();
