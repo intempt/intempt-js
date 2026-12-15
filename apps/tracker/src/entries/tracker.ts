@@ -10,7 +10,6 @@ import {
   replayQueuedCalls,
 } from '../loaders/sdkLoader.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
-import { isLocalHost } from '../shared/localhostGuard.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 
 export { claimTrackerRole };
@@ -80,7 +79,7 @@ export function initTracker(
   config: IntemptConfig,
   allowBots = false,
 ): IntemptJs | null {
-  if ((!allowBots && isCrawlerPage()) || isLocalHost() || !claimTrackerRole()) {
+  if ((!allowBots && isCrawlerPage()) || !claimTrackerRole()) {
     return null;
   }
   startIdsSync(getSharedStore());
