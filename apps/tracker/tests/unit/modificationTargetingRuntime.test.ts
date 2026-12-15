@@ -22,6 +22,8 @@ import {
 } from '../../src/modification/shared/events.ts';
 import {
   createStore,
+  getSharedStore,
+  resetSharedStore,
   type RawAssignment,
   type Store,
 } from '../../src/modification/shared/store.ts';
@@ -44,6 +46,15 @@ import {
 function newStore(): Store {
   delete (window as unknown as Record<string, unknown>).__intemptRoles;
   const store = createStore({ onWarn: () => {} });
+  store.claimRole('tracker', '1.0.0');
+  return store;
+}
+
+/** `<intempt-variant>` reads the shared store; use it for those element tests. */
+function useSharedStore(): Store {
+  delete (window as unknown as Record<string, unknown>).__intemptRoles;
+  resetSharedStore();
+  const store = getSharedStore();
   store.claimRole('tracker', '1.0.0');
   return store;
 }
@@ -144,6 +155,8 @@ beforeEach(() => {
   localStorage.clear();
   window.history.replaceState({}, '', '/');
   delete window.__intemptPreview;
+  delete (window as unknown as Record<string, unknown>).__intemptRoles;
+  resetSharedStore();
   clearVariantRegistry();
   resetExposureDedupe();
   resetTargetingRuntime();
@@ -161,6 +174,7 @@ afterEach(() => {
   resetExposureDedupe();
   clearVariantRegistry();
   resetTargetingRuntime();
+  resetSharedStore();
   document.body.innerHTML = '';
   delete window.__intemptPreview;
   window.history.replaceState({}, '', '/');
@@ -330,7 +344,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
   });
 
   it('<intempt-variant> stays hidden while the gate waits, then releases', () => {
-    const store = newStore();
+    const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
     store.set('assignments', { e1: raw('e1') });
@@ -352,7 +366,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
   });
 
   it('<intempt-variant> releases when the gate falls back after 3 s', () => {
-    const store = newStore();
+    const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
     store.set('assignments', { e1: raw('e1') });

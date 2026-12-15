@@ -263,6 +263,7 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
   });
 
   it('stages a numeric adopted arm from the expose response', async () => {
+    vi.useRealTimers();
     const store = createStore({ onWarn: () => {} });
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('session', { token: 'sess', expiresAt: 'x', clientToken: 'abcdefghjkmnpqrstvwxyz01' });
@@ -313,9 +314,11 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
         variantId: '1022',
         source: 'block',
       });
-      await vi.advanceTimersByTimeAsync(150);
-      for (let i = 0; i < 5; i++) await Promise.resolve();
-      expect(store.get('pendingAssignments')?.['1028']?.variantId).toBe('1025');
+      await vi.waitFor(() => {
+        expect(store.get('pendingAssignments')?.['1028']?.variantId).toBe(
+          '1025',
+        );
+      });
       expect(store.get('answers')?.['1028']?.variantKey).toBe('seedpers01');
       promotePending(store);
       reconcile(store);
