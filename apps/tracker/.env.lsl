@@ -1,0 +1,6 @@
+VITE_ENV='lsl'
+VITE_OPENER_LINKS='["http://localhost:5190"]'
+VITE_WEB_EDITOR_BASE_LINK='http://localhost:5190'
+VITE_CDN_LINK='http://localhost:9300/cdn/'
+VITE_WEB_EDITOR_STORAGE_KEY='WEB_EDITOR_STORAGE'
+VITE_API='http://localhost:8395/v1'

@@ -38,11 +38,22 @@ export type ConfigIndex = {
   experiences: ConfigExperienceRef[];
 };
 
-function asHttpsBase(value: string | undefined | null): string | null {
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost');
+}
+
+function asCdnBase(value: string | undefined | null): string | null {
   if (!value) return null;
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:') return null;
+    // https everywhere, with plain http allowed only for a local loopback stack.
+    const allowed =
+      url.protocol === 'https:' ||
+      (url.protocol === 'http:' && isLoopbackHost(url.hostname));
+    if (!allowed) return null;
     if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`;
     return url.href;
   } catch {
@@ -51,17 +62,22 @@ function asHttpsBase(value: string | undefined | null): string | null {
 }
 
 /**
- * The config base: an explicit runtime `cdnHost` (absolute https) wins, else the
- * origin of the build-time CDN script URL (`VITE_CDN_LINK`), else the production
- * default. Local builds therefore keep their build-time host; staging can pass
- * `cdnHost: 'https://cdn.staging.intempt.com/'` at runtime.
+ * The config base: an explicit runtime `cdnHost` (absolute https, or http on a
+ * loopback host) wins, else the origin of the build-time CDN script URL
+ * (`VITE_CDN_LINK`), else the production default. A `VITE_CDN_LINK` ending in
+ * `/` is already a base (used by the local lsl build) and keeps its path prefix.
+ * Staging can pass `cdnHost: 'https://cdn.staging.intempt.com/'` at runtime.
  */
 export function resolveCdnHost(cdnHost?: string, cdnLink?: string): string {
-  const explicit = asHttpsBase(cdnHost);
+  const explicit = asCdnBase(cdnHost);
   if (explicit) return explicit;
 
   if (cdnLink) {
     try {
+      const url = new URL(cdnLink);
+      if (url.pathname.endsWith('/')) {
+        return asCdnBase(url.href) ?? DEFAULT_CDN_HOST;
+      }
       return new URL('/', cdnLink).href;
     } catch {
       // Not a URL: fall through to the default.
@@ -77,7 +93,7 @@ export function configIndexUrl(
   cdnHost?: string,
 ): string | null {
   if (!token) return null;
-  const base = asHttpsBase(cdnHost) ?? DEFAULT_CDN_HOST;
+  const base = asCdnBase(cdnHost) ?? DEFAULT_CDN_HOST;
   return new URL(`${token}/experiences/index.json`, base).href;
 }
 
@@ -92,7 +108,7 @@ export function experienceUrl(
   version?: string,
 ): string | null {
   if (!token || !experienceId) return null;
-  const base = asHttpsBase(cdnHost) ?? DEFAULT_CDN_HOST;
+  const base = asCdnBase(cdnHost) ?? DEFAULT_CDN_HOST;
   const url = new URL(`${token}/experiences/${experienceId}.json`, base);
   if (version) url.searchParams.set('v', version);
   return url.href;
