@@ -81,7 +81,10 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
     fetchConfig: deps.fetchConfig,
   }).catch(() => null);
   void config.then((payload) => {
-    if (!payload) return;
+    if (!payload) {
+      log.warn('config file missing or invalid; modification idle');
+      return;
+    }
     void deps.startChoose({
       token: cfg.token,
       shopify: cfg.shopify === true,

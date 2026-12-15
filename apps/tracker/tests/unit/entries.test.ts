@@ -275,6 +275,36 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     });
   });
 
+  it('warns and starts no choose when the config payload is missing, invalid or the fetch fails (F2)', async () => {
+    const records: DiagnosticRecord[] = [];
+    configureLogger({ sink: (r) => records.push(r), sinkLevel: 'debug' });
+    try {
+      for (const fetchConfig of [
+        async () => null,
+        async () => ({ v: 2, experiences: [] }),
+        async () => {
+          throw new Error('offline');
+        },
+      ]) {
+        records.length = 0;
+        const { d } = deps({ fetchConfig });
+        runLauncher(CFG, d);
+        await settle();
+        expect(d.startChoose).not.toHaveBeenCalled();
+        expect(
+          records.some(
+            (r) =>
+              r.level === 'warn' &&
+              r.scope === 'Launcher' &&
+              r.message.includes('config file missing'),
+          ),
+        ).toBe(true);
+      }
+    } finally {
+      resetLogger();
+    }
+  });
+
   describe('readLauncherConfig', () => {
     it('prefers __INTEMPT_TOKEN__, then the script URL, then the older __intemptSource token', () => {
       const src = `https://cdn.example.com/v1/${SHORT}`;
@@ -304,6 +334,44 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
         ),
       ).toBeNull();
       expect(readLauncherConfig({}, null)).toBeNull();
+    });
+
+    it('ignores a query string and a trailing slash on its own script URL', () => {
+      expect(
+        readLauncherConfig({}, `https://cdn.example.com/v1/${SHORT}/?x=1`)
+          ?.token,
+      ).toBe(SHORT);
+    });
+
+    it('prefers an injected token over the script URL', () => {
+      const other = 'a'.repeat(24);
+      expect(
+        readLauncherConfig(
+          { __INTEMPT_TOKEN__: other },
+          `https://cdn.example.com/v1/${SHORT}`,
+        )?.token,
+      ).toBe(other);
+    });
+
+    it('never reads the frozen /v1/intempt.min.js or a non-short injected value as a token', () => {
+      expect(
+        readLauncherConfig(
+          {},
+          'https://cdn.example.com/v1/intempt.min.js?key=x',
+        ),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'not a token' }, null),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'a.b.c' }, null),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'a'.repeat(23) }, null),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'i'.repeat(24) }, null),
+      ).toBeNull();
     });
   });
 });

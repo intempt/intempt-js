@@ -7,12 +7,12 @@
   },
   "scripts": {
     "build": "pnpm -r run build",
-    "build:lsl": "pnpm --filter intemptjs run build:lsl && pnpm --filter intempt-launcher run build:lsl",
-    "build:staging": "pnpm --filter intemptjs run build:staging && pnpm --filter intempt-launcher run build:staging",
-    "build:prod": "pnpm --filter intemptjs run build:prod && pnpm --filter intempt-launcher run build:prod",
-    "dev:lsl": "pnpm -r --parallel --filter intemptjs --filter intempt-launcher run dev:lsl",
-    "dev:staging": "pnpm -r --parallel --filter intemptjs --filter intempt-launcher run dev:staging",
-    "dev:prod": "pnpm -r --parallel --filter intemptjs --filter intempt-launcher run dev:prod",
+    "build:lsl": "pnpm --filter intemptjs run build:lsl",
+    "build:staging": "pnpm --filter intemptjs run build:staging",
+    "build:prod": "pnpm --filter intemptjs run build:prod",
+    "dev:lsl": "pnpm --filter intemptjs run dev:lsl",
+    "dev:staging": "pnpm --filter intemptjs run dev:staging",
+    "dev:prod": "pnpm --filter intemptjs run dev:prod",
     "test:unit": "pnpm -r run test:unit",
     "lint": "pnpm -r run lint",
     "format:check": "pnpm -r run format:check"

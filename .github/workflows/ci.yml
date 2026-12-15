@@ -230,7 +230,8 @@ jobs:
       # would double the slowest step. Limits in .size-limit.json are pinned
       # ~2% over the measured 23.06 kB gzip / 20.11 kB brotli / 81.81 kB raw;
       # ratchet them DOWN as the bundle shrinks. intempt-launcher.js: 34.02 kB gzip /
-      # 29.62 kB brotli / 113.54 kB raw, limits ~2% over.
+      # 29.62 kB brotli / 113.54 kB raw, limits ~2% over; published to the CDN by
+      # launcher.yml from apps/tracker's launcher build (`dist/intempt-launcher.js`).
       - name: Size budget
         run: pnpm run size
 

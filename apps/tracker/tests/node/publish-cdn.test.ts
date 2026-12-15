@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const script = fileURLToPath(
-  new URL('../scripts/publish-cdn.sh', import.meta.url),
+  new URL('../../scripts/publish-cdn.sh', import.meta.url),
 );
 
 let root: string;
@@ -36,13 +36,12 @@ fi
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'publish-cdn-'));
   calls = join(root, 'aws-calls.txt');
-  await mkdir(join(root, 'apps/launcher/scripts'), { recursive: true });
-  await mkdir(join(root, 'apps/launcher/dist'), { recursive: true });
-  await mkdir(join(root, 'apps/tracker'), { recursive: true });
-  await copyFile(script, join(root, 'apps/launcher/scripts/publish-cdn.sh'));
+  await mkdir(join(root, 'apps/tracker/scripts'), { recursive: true });
+  await mkdir(join(root, 'apps/tracker/dist'), { recursive: true });
+  await copyFile(script, join(root, 'apps/tracker/scripts/publish-cdn.sh'));
 
   const body = 'console.log("launcher fixture");\n';
-  await writeFile(join(root, 'apps/launcher/dist/launcher.js'), body);
+  await writeFile(join(root, 'apps/tracker/dist/intempt-launcher.js'), body);
   await writeFile(
     join(root, 'apps/tracker/package.json'),
     '{"version":"1.2.3"}\n',
@@ -62,7 +61,7 @@ afterEach(async () => {
 
 const run = (overrides: Record<string, string> = {}) =>
   execFileAsync('bash', ['scripts/publish-cdn.sh', 'test-bucket'], {
-    cwd: join(root, 'apps/launcher'),
+    cwd: join(root, 'apps/tracker'),
     env: {
       ...process.env,
       PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
@@ -76,8 +75,8 @@ const run = (overrides: Record<string, string> = {}) =>
 const callLines = async () =>
   (await readFile(calls, 'utf8')).split('\n').filter(Boolean);
 
-describe('publish-cdn.sh', () => {
-  it('sets a 60 s Cache-Control on the launcher object and no-cache on the manifest', async () => {
+describe('publish-cdn.sh (apps/tracker launcher)', () => {
+  it('uploads dist/intempt-launcher.js as v1/intempt-js-launcher.js with a 60 s Cache-Control and a no-cache manifest', async () => {
     await run();
     const lines = await callLines();
 
@@ -87,6 +86,7 @@ describe('publish-cdn.sh', () => {
         line.includes('--key v1/intempt-js-launcher.js '),
     );
     expect(launcherUpload).toBeDefined();
+    expect(launcherUpload).toContain('--body dist/intempt-launcher.js');
     expect(launcherUpload).toContain('--content-type application/javascript');
     expect(launcherUpload).toContain('--cache-control public, max-age=60');
 
@@ -107,6 +107,13 @@ describe('publish-cdn.sh', () => {
     ).toBe(true);
   });
 
+  it('records the tracker package version in the manifest summary', async () => {
+    await run();
+    const summary = await readFile(join(root, 'summary.md'), 'utf8');
+    expect(summary).toContain('"trackerVersion": "1.2.3"');
+    expect(summary).toContain('"file": "intempt-js-launcher.js"');
+  });
+
   it('fails when the stored checksum does not match the uploaded body', async () => {
     const failure = await run({ FAKE_CHECKSUM: 'not-the-checksum' }).then(
       () => null,
@@ -114,5 +121,17 @@ describe('publish-cdn.sh', () => {
     );
 
     expect(failure?.stderr).toContain('has checksum');
+  });
+
+  it('fails before any upload when dist/intempt-launcher.js is missing', async () => {
+    await rm(join(root, 'apps/tracker/dist/intempt-launcher.js'));
+    const failure = await run().then(
+      () => null,
+      (error: unknown) => error as { stderr?: string },
+    );
+
+    expect(failure).not.toBeNull();
+    expect(failure?.stderr).toContain('dist/intempt-launcher.js');
+    expect(await callLines()).toEqual([]);
   });
 });
