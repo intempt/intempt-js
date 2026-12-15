@@ -1,5 +1,6 @@
 import type { DomainPayload, PayloadExperience } from '../payload.types.ts';
 import type { PagePattern } from './productPage.ts';
+import { EnvConfig } from '../../shared/envConfig.ts';
 
 /**
  * Per-source config files (plan decision 121, amended 10 Dec).
@@ -49,10 +50,12 @@ function asCdnBase(value: string | undefined | null): string | null {
   if (!value) return null;
   try {
     const url = new URL(value);
-    // https everywhere, with plain http allowed only for a local loopback stack.
+    // https everywhere; plain http on loopback only in the local lsl build.
     const allowed =
       url.protocol === 'https:' ||
-      (url.protocol === 'http:' && isLoopbackHost(url.hostname));
+      (url.protocol === 'http:' &&
+        EnvConfig.getEnv() === 'lsl' &&
+        isLoopbackHost(url.hostname));
     if (!allowed) return null;
     if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`;
     return url.href;
@@ -63,10 +66,11 @@ function asCdnBase(value: string | undefined | null): string | null {
 
 /**
  * The config base: an explicit runtime `cdnHost` (absolute https, or http on a
- * loopback host) wins, else the origin of the build-time CDN script URL
- * (`VITE_CDN_LINK`), else the production default. A `VITE_CDN_LINK` ending in
- * `/` is already a base (used by the local lsl build) and keeps its path prefix.
- * Staging can pass `cdnHost: 'https://cdn.staging.intempt.com/'` at runtime.
+ * loopback host in the lsl build) wins, else the origin of the build-time CDN
+ * script URL (`VITE_CDN_LINK`), else the production default. A `VITE_CDN_LINK`
+ * ending in `/` is already a base (used by the local lsl build) and keeps its
+ * path prefix. Staging can pass `cdnHost: 'https://cdn.staging.intempt.com/'` at
+ * runtime.
  */
 export function resolveCdnHost(cdnHost?: string, cdnLink?: string): string {
   const explicit = asCdnBase(cdnHost);
