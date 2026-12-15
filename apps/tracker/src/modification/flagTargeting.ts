@@ -1,10 +1,6 @@
 import type { Store } from './shared/store.ts';
-import { modificationDevice } from './device.ts';
-import {
-  experienceApplies,
-  variantApplies,
-  type TargetingContext,
-} from './targeting.ts';
+import { experienceApplies, variantApplies } from './targeting.ts';
+import { buildContext } from './targetingRuntime.ts';
 
 /**
  * Client-side flag targeting (plan item 194 split targeting): a flag experience in the CDN
@@ -20,15 +16,7 @@ export function flagTargetingApplies(
   const target = store.get('flagTargets')?.[key];
   if (!target) return true;
   if (typeof window === 'undefined') return true;
-  const timezone =
-    store.get('timezone') ?? store.get('orgTimezone') ?? '';
-  const ctx: TargetingContext = {
-    url: window.location?.href ?? '',
-    device: modificationDevice(),
-    now: new Date(),
-    timezone,
-    segmentIds: store.get('segments')?.ids ?? [],
-  };
+  const ctx = buildContext(store);
   if (!experienceApplies(target, ctx)) return false;
   if (variationId !== undefined && variationId !== null) {
     const variant = target.variants?.find(

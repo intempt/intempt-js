@@ -1,6 +1,7 @@
 import { exposeRendered } from './exposure.ts';
 import { getSharedStore } from './shared/store.ts';
-import { hasAnswer, markPresent, onVariant } from './variant.ts';
+import { getVariant, hasAnswer, markPresent, onVariant } from './variant.ts';
+import { gatePendingFor } from './targetingRuntime.ts';
 
 export const VARIANT_ELEMENT = 'intempt-variant';
 
@@ -32,16 +33,32 @@ export function defineVariantElement(): void {
         if (!id) return;
         this.unmark = markPresent(id);
         const store = getSharedStore();
-        const offShow = onVariant(id, (key) => showMatching(this, key));
-        // A served control (null) leaves the key unchanged, so onVariant stays silent for it.
+        const hideAll = (): void => {
+          for (const child of Array.from(this.children)) {
+            (child as HTMLElement).hidden = true;
+          }
+        };
+        const render = (): void => {
+          if (gatePendingFor(store, id)) {
+            hideAll();
+            return;
+          }
+          showMatching(this, getVariant(id, store));
+        };
+        const offShow = onVariant(id, () => render());
+        // A served control (null) leaves the key unchanged, so onVariant stays silent for it;
+        // this subscription also releases the pending hold when the gate settles to control.
+        const offAnswers = store.subscribe('answers', render);
         const expose = (): void => {
           if (hasAnswer(id, store)) exposeRendered(id, 'block', store);
         };
         const offExpose = store.subscribe('answers', expose);
         this.off = () => {
           offShow();
+          offAnswers();
           offExpose();
         };
+        render();
         expose();
       }
 

@@ -109,4 +109,34 @@ describe('choose init Content-Type guard (decision 123 D4)', () => {
     expect(store.get('segments')).toEqual({ ids: [4], at: 9 });
     expect(store.get('pendingAssignments')).toBeNull();
   });
+
+  it('replaces flagDefs with an empty map when a new payload has no flags', async () => {
+    reset();
+    const store = getSharedStore();
+    const withFlag: DomainPayload = {
+      ...CONFIG,
+      experiences: [
+        {
+          id: '1027',
+          type: 'flag',
+          priority: null,
+          exclusionGroup: null,
+          segmentId: -1,
+          device: 'all',
+          dateRange: null,
+          timeWindow: null,
+          urlConditions: [],
+          display: 'always',
+          variants: [],
+          control: { split: 0 },
+          key: 'seed_flag',
+          valueType: 'boolean',
+        },
+      ],
+    };
+    await init({ token: TOKEN, payload: withFlag });
+    expect(store.get('flagDefs')).toEqual({ seed_flag: 'boolean' });
+    await init({ token: TOKEN, payload: CONFIG });
+    expect(store.get('flagDefs')).toEqual({});
+  });
 });

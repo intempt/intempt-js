@@ -12,6 +12,7 @@ import {
   VARIANT_ELEMENT,
 } from '../../src/modification/variantElement.ts';
 import {
+  exposeRendered,
   resetExposureDedupe,
 } from '../../src/modification/exposure.ts';
 import {
@@ -30,12 +31,14 @@ import type {
   PayloadVariant,
 } from '../../src/modification/payload.types.ts';
 import {
+  gatePendingFor,
   onHandshakeApplied,
   promotePending,
   reconcile,
   resetTargetingRuntime,
   seedFromStoredAnswers,
   setRuntimePayload,
+  waitForTargetingGates,
 } from '../../src/modification/targetingRuntime.ts';
 
 function newStore(): Store {
@@ -326,7 +329,29 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
   });
 
-  it('<intempt-variant> releases after the gate settles', () => {
+  it('<intempt-variant> stays hidden while the gate waits, then releases', () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    reconcile(store);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    expect(exposures).toEqual([]);
+
+    handshake(store, [a('e1')]);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+  });
+
+  it('<intempt-variant> releases when the gate falls back after 3 s', () => {
     const store = newStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
@@ -338,10 +363,9 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
     document.body.appendChild(el);
     reconcile(store);
-    expect(exposures).toEqual([]);
-
-    handshake(store, [a('e1')]);
     const children = Array.from(el.children) as HTMLElement[];
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(3000);
     expect(children.map((c) => c.hidden)).toEqual([true, false]);
     expect(exposures).toHaveLength(1);
   });
@@ -416,5 +440,87 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     window.__intemptPreview = { experienceId: 'e1', variantKey: 'forced' };
     reconcile(store);
     expect(store.get('answers')?.e1?.variantKey).toBe('forced');
+  });
+
+  it('promotePending wakes gate waiters and marks frequency ready', async () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    reconcile(store);
+    let settled = false;
+    const pending = waitForTargetingGates(store, 'e1', 3000).then(() => {
+      settled = true;
+    });
+    store.set('pendingFrequency', []);
+    promotePending(store);
+    reconcile(store);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    await pending;
+  });
+
+  it('resetTargetingRuntime releases gate waiters', async () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    reconcile(store);
+    let settled = false;
+    const pending = waitForTargetingGates(store, 'e1', 3000).then(() => {
+      settled = true;
+    });
+    resetTargetingRuntime(store);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    await pending;
+  });
+
+  it('does not report a gate pending when the served variant already fails targeting', async () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          display: 'once',
+          variants: [variantOf('v-e1', 'k1', { device: 'mobile' })],
+        }),
+      ]),
+    );
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(gatePendingFor(store, 'e1')).toBe(false);
+    expect(await loadVariant('e1', { store, timeoutMs: 3000 })).toBeNull();
+  });
+
+  it('exposeRendered marks display once, after dedupe, and never without a tracker', () => {
+    const noTracker = createStore({ onWarn: () => {} });
+    noTracker.set('orgTimezone', 'UTC');
+    setRuntimePayload(noTracker, payload([exp('e1', { display: 'once' })]));
+    handshake(noTracker, [a('e1')]);
+    expect(exposeRendered('e1', 'block', noTracker)).toBe(false);
+    expect(noTracker.get('display')).toBeNull();
+
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    handshake(store, [a('e1')]);
+    let displayWrites = 0;
+    store.subscribe('display', () => {
+      displayWrites += 1;
+    });
+    expect(exposeRendered('e1', 'block', store)).toBe(true);
+    expect(exposeRendered('e1', 'block', store)).toBe(false);
+    expect(displayWrites).toBe(1);
+    expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
   });
 });

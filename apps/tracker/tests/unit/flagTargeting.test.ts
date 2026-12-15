@@ -190,6 +190,36 @@ describe('flag targeting from the CDN payload (plan item 194 split targeting)', 
       await new TokenFlags(() => true).detail('seed_flag', undefined, false),
     ).toMatchObject({ value: true, reason: 'targeted' });
   });
+
+  it('evaluates a flag time window in the handshake project timezone', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-03-10T13:10:00Z')); // 09:10 New York, 13:10 UTC
+    try {
+      await initLauncher([
+        flag({
+          urlConditions: [],
+          timeWindow: {
+            days: '["TUESDAY"]',
+            from: 9 * 3600,
+            to: 10 * 3600,
+          },
+        }),
+      ]);
+      const store = getSharedStore();
+      store.set('timezone', 'America/New_York');
+      applyFlags(store, { seed_flag: served(true, 'boolean') });
+      expect(
+        await new TokenFlags(() => true).detail('seed_flag', undefined, false),
+      ).toMatchObject({ value: true, reason: 'targeted' });
+
+      store.remove('timezone'); // falls back to orgTimezone UTC: 13:10 is outside 09-10
+      expect(
+        await new TokenFlags(() => true).detail('seed_flag', undefined, false),
+      ).toMatchObject({ value: false, reason: 'not_targeted' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 function expWithoutKey(): PayloadExperience {

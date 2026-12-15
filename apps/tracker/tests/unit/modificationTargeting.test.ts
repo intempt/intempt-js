@@ -169,6 +169,16 @@ describe('time window parity (project timezone, days string, seconds of day)', (
     expect(
       inTimeWindow({ days: '[TUESDAY', from: 0, to: 86_400 }, now, 'UTC'),
     ).toBe(false);
+    expect(
+      inTimeWindow({ days: ' [] ', from: 0, to: 86_400 }, now, 'UTC'),
+    ).toBe(false);
+    expect(
+      inTimeWindow(
+        { days: 5 as unknown as string, from: 0, to: 86_400 },
+        now,
+        'UTC',
+      ),
+    ).toBe(false);
   });
 
   it('uses strict boundaries: from < local < to', () => {

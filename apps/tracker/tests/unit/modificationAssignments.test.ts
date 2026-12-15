@@ -141,6 +141,15 @@ describe('applyHandshake', () => {
     expect(store.get('timezone')).toBe('Asia/Tbilisi');
     expect(store.get('pendingAssignments')).toBeNull();
   });
+
+  it('a staged handshake without a timezone clears an earlier pending timezone', () => {
+    applyHandshake(store, res({ timezone: 'Asia/Tbilisi' }), 100, {
+      stage: true,
+    });
+    expect(store.get('pendingTimezone')).toBe('Asia/Tbilisi');
+    applyHandshake(store, res({ timezone: undefined }), 200, { stage: true });
+    expect(store.get('pendingTimezone')).toBeNull();
+  });
 });
 
 describe('mergeAssignments (SSE)', () => {

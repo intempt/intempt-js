@@ -64,9 +64,10 @@ function zonedClock(
  * stored JSON-array day names (or a raw day-name string) are matched case-insensitively;
  * malformed bracketed text or a blank string fails closed.
  */
-function matchesDays(days: string | null, day: number): boolean {
+function matchesDays(days: unknown, day: number): boolean {
   if (days === null) return true;
-  const raw = days.trim();
+  if (typeof days !== 'string') return false;
+  const raw = days;
   if (raw === '[]') return true;
   if (raw === '') return false;
   const dayName = DAY_NAMES[day] as string;

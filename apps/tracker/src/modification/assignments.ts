@@ -13,8 +13,8 @@ import {
 
 /** contracts.md C-5.2 / C-5.3. The SDK stores what the server decided; it never buckets. */
 export interface Assignment {
-  experienceId: string;
-  variantId: string | null;
+  experienceId: string | number;
+  variantId: string | number | null;
   variantKey: string | null;
   control: boolean;
   stored: boolean;
@@ -41,8 +41,8 @@ export interface ApplyHandshakeOptions {
 
 function toRaw(a: Assignment, now: number): RawAssignment {
   return {
-    experienceId: a.experienceId,
-    variantId: a.variantId,
+    experienceId: String(a.experienceId),
+    variantId: a.variantId === null || a.variantId === undefined ? null : String(a.variantId),
     variantKey: a.variantKey,
     control: a.control,
     stored: a.stored,
@@ -56,7 +56,10 @@ function mapAssignments(
   now: number,
 ): Record<string, RawAssignment> {
   const out: Record<string, RawAssignment> = {};
-  for (const a of assignments) out[a.experienceId] = toRaw(a, now);
+  for (const a of assignments) {
+    const raw = toRaw(a, now);
+    out[raw.experienceId] = raw;
+  }
   return out;
 }
 
@@ -77,6 +80,8 @@ export function applyHandshake(
     store.set('pendingFrequency', res.frequency ?? []);
     if (typeof res.timezone === 'string' && res.timezone.trim() !== '') {
       store.set('pendingTimezone', res.timezone.trim());
+    } else {
+      store.remove('pendingTimezone');
     }
     applyFlags(store, res.flags);
     return;
@@ -111,7 +116,10 @@ export function mergeAssignments(
   now: number = Date.now(),
 ): void {
   const raw = { ...(store.get('assignments') ?? {}) };
-  for (const a of assignments) raw[a.experienceId] = toRaw(a, now);
+  for (const a of assignments) {
+    const item = toRaw(a, now);
+    raw[item.experienceId] = item;
+  }
   store.set('assignments', raw);
   reconcile(store, now);
 }
@@ -123,7 +131,10 @@ export function stageAssignments(
   now: number = Date.now(),
 ): void {
   const pending = { ...(store.get('pendingAssignments') ?? {}) };
-  for (const a of assignments) pending[a.experienceId] = toRaw(a, now);
+  for (const a of assignments) {
+    const item = toRaw(a, now);
+    pending[item.experienceId] = item;
+  }
   store.set('pendingAssignments', pending);
 }
 

@@ -84,15 +84,18 @@ function adoptStoredArms(
   for (const r of results as {
     index?: number;
     status?: string;
-    arm?: { variantId?: string; variantKey?: string };
+    arm?: { variantId?: string | number | null; variantKey?: string | null };
   }[]) {
     if (r?.status !== 'deduped' || !r.arm || typeof r.index !== 'number')
       continue;
-    const experienceId = sent[r.index]?.experienceId;
-    if (typeof experienceId !== 'string') continue;
+    const rawId = sent[r.index]?.experienceId;
+    if (typeof rawId !== 'string' && typeof rawId !== 'number') continue;
     adopted.push({
-      experienceId,
-      variantId: r.arm.variantId ?? null,
+      experienceId: String(rawId),
+      variantId:
+        r.arm.variantId === null || r.arm.variantId === undefined
+          ? null
+          : String(r.arm.variantId),
       variantKey: r.arm.variantKey ?? null,
       control: false,
       stored: true,

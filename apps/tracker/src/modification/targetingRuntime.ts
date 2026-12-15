@@ -78,14 +78,19 @@ export function resetTargetingRuntime(store?: Store): void {
     if (s) {
       clearTimer(s.timezoneTimer);
       clearTimer(s.frequencyTimer);
-      liveStates.delete(s);
       states.delete(store);
+      liveStates.delete(s);
+      s.payload = null;
+      notify(s);
+      s.waiters.clear();
     }
     return;
   }
   for (const s of liveStates) {
     clearTimer(s.timezoneTimer);
     clearTimer(s.frequencyTimer);
+    s.payload = null;
+    notify(s);
     s.waiters.clear();
   }
   liveStates.clear();
@@ -149,9 +154,11 @@ export function seedFromStoredAnswers(store: Store): void {
   const arms = store.get('arms') ?? {};
   const raw: Record<string, RawAssignment> = {};
   for (const [experienceId, answer] of Object.entries(answers)) {
-    raw[experienceId] = {
-      experienceId,
-      variantId: arms[experienceId] ?? null,
+    const id = String(experienceId);
+    const arm = arms[experienceId];
+    raw[id] = {
+      experienceId: id,
+      variantId: arm === undefined || arm === null ? null : String(arm),
       variantKey: answer.variantKey,
       control: answer.variantKey === null,
       stored: false,
@@ -168,7 +175,17 @@ export function promotePending(store: Store): boolean {
   const pending = store.get('pendingAssignments');
   if (pending) {
     const raw = { ...(store.get('assignments') ?? {}) };
-    for (const [id, assignment] of Object.entries(pending)) raw[id] = assignment;
+    for (const [id, assignment] of Object.entries(pending)) {
+      const experienceId = String(assignment.experienceId ?? id);
+      raw[experienceId] = {
+        ...assignment,
+        experienceId,
+        variantId:
+          assignment.variantId === null || assignment.variantId === undefined
+            ? null
+            : String(assignment.variantId),
+      };
+    }
     store.set('assignments', raw);
     store.remove('pendingAssignments');
     changed = true;
@@ -179,22 +196,25 @@ export function promotePending(store: Store): boolean {
     store.remove('pendingSegments');
     changed = true;
   }
+  const s = state(store);
   const frequency = store.get('pendingFrequency');
   if (frequency) {
     applyFrequencySeeds(store, frequency);
     store.remove('pendingFrequency');
+    s.frequencyReady = 'ready';
+    s.frequencyTimer = clearTimer(s.frequencyTimer);
     changed = true;
   }
   const timezone = store.get('pendingTimezone');
   if (timezone) {
     store.set('timezone', timezone);
-    const s = state(store);
     s.timezoneReady = true;
     s.timezoneFallback = false;
     s.timezoneTimer = clearTimer(s.timezoneTimer);
     store.remove('pendingTimezone');
     changed = true;
   }
+  if (changed) notify(s);
   return changed;
 }
 
@@ -222,9 +242,11 @@ export function buildContext(
 
 function findExperience(
   payload: DomainPayload,
-  experienceId: string,
+  experienceId: string | number,
 ): PayloadExperience | undefined {
-  return payload.experiences.find((e) => e.id === experienceId);
+  return payload.experiences.find(
+    (e) => String(e.id) === String(experienceId),
+  );
 }
 
 function findVariant(
@@ -304,14 +326,17 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
   const candidates: Candidate[] = [];
 
   for (const raw of Object.values(rawMap)) {
-    const id = raw.experienceId;
+    const id = String(raw.experienceId);
+    const rawVariantId =
+      raw.variantId === null || raw.variantId === undefined
+        ? null
+        : String(raw.variantId);
     if (!payload) {
       candidates.push({
         id,
         priority: raw.priority ?? null,
         answer: { variantKey: raw.variantKey, at: raw.at },
-        variantId:
-          raw.variantKey !== null && raw.variantId ? raw.variantId : null,
+        variantId: raw.variantKey !== null ? rawVariantId : null,
       });
       continue;
     }
@@ -361,21 +386,24 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
       answer: { variantKey: effectiveKey, at: raw.at },
       variantId:
         effectiveKey !== null
-          ? (raw.variantId ?? effectiveVariant?.id ?? null)
+          ? (rawVariantId ?? (effectiveVariant ? String(effectiveVariant.id) : null))
           : null,
     });
   }
 
   const preview = readPreview();
   if (preview && preview.experienceId && preview.variantKey) {
-    const id = preview.experienceId;
+    const id = String(preview.experienceId);
     const raw = rawMap[id];
     const exp = payload ? findExperience(payload, id) : undefined;
     const forced: Candidate = {
       id,
       priority: raw?.priority ?? exp?.priority ?? null,
       answer: { variantKey: preview.variantKey, at: raw?.at ?? nowMs },
-      variantId: raw?.variantId ?? null,
+      variantId:
+        raw?.variantId === null || raw?.variantId === undefined
+          ? null
+          : String(raw.variantId),
     };
     const index = candidates.findIndex((c) => c.id === id);
     if (index >= 0) candidates[index] = forced;
@@ -403,12 +431,12 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
   const preview = readPreview();
   if (
     preview &&
-    preview.experienceId === experienceId &&
+    String(preview.experienceId) === String(experienceId) &&
     preview.variantKey
   ) {
     return false;
   }
-  const raw = store.get('assignments')?.[experienceId];
+  const raw = store.get('assignments')?.[String(experienceId)];
   if (!raw) return false;
   const exp = findExperience(payload, experienceId);
   if (!exp) return false;
@@ -417,7 +445,12 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
     needsTimezoneGate(exp, variant) &&
     !s.timezoneReady &&
     !s.timezoneFallback;
+  let variantFails = false;
+  if (!timezoneWaiting && raw.variantKey !== null && variant) {
+    if (!variantApplies(variant, buildContext(store))) variantFails = true;
+  }
   const gated =
+    !variantFails &&
     raw.variantKey !== null &&
     (isFrequencyMode(exp.display) ||
       isFrequencyMode(variant?.display));
@@ -464,10 +497,10 @@ export function markRendered(
   if (!payload) return;
   const exp = findExperience(payload, experienceId);
   if (!exp) return;
-  const armId = store.get('arms')?.[experienceId];
+  const armId = store.get('arms')?.[String(experienceId)];
   const variant =
     (armId ? exp.variants.find((v) => String(v.id) === String(armId)) : undefined) ??
     exp.variants.find((v) => v.key === variantKey);
-  markDisplayed(store, `ed:${exp.id}`, exp.display);
-  if (variant) markDisplayed(store, `vd:${variant.id}`, variant.display);
+  markDisplayed(store, `ed:${String(exp.id)}`, exp.display);
+  if (variant) markDisplayed(store, `vd:${String(variant.id)}`, variant.display);
 }
