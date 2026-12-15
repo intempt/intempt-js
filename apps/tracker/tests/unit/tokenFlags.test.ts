@@ -173,12 +173,15 @@ describe('token-path flag API', () => {
   });
 
   it('a key in the file with no server value yet returns the caller default', async () => {
-    getSharedStore().set('flagDefs', { limit: 'number' });
+    const store = getSharedStore();
+    store.set('flagDefs', { limit: 'number' });
+    applyFlags(store, {});
     const d = await make().variationDetail('limit', 5);
     expect(d).toMatchObject({ value: 5, reason: 'off' });
   });
 
   it('an unknown key returns the default with FLAG_NOT_FOUND', async () => {
+    applyFlags(getSharedStore(), {});
     const d = await make().variationDetail('nope', 'dflt');
     expect(d).toMatchObject({
       value: 'dflt',

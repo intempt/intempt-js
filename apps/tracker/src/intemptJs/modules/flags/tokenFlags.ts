@@ -5,13 +5,23 @@ import type {
   FlagReadOptions,
   FlagReason,
 } from '../../types/intemptJs.types.ts';
-import { getSharedStore } from '../../../modification/shared/store.ts';
+import {
+  flagsPageState,
+  getSharedStore,
+  markFlagsWaitTimedOut,
+} from '../../../modification/shared/store.ts';
 import { dispatchExposure } from '../../../modification/shared/events.ts';
+
+/** A flag read waits this long for this page's first handshake flags map, then answers defaults. */
+export const FLAG_WAIT_MS = 2000;
 
 /**
  * Flags on the short-token path: the keys and types come from the config file's `flags[]` and the
  * values from the server-evaluated handshake/stream `flags` map, both through the shared store
  * (contracts.md C-35.4, C-5.2). Nothing is requested here and nothing is bucketed.
+ *
+ * A read before this page's first flags map lands waits for it, at most {@link FLAG_WAIT_MS}; once
+ * a standard wait has hit that cap on a tracker-only page, later waits answer at once.
  */
 export class TokenFlags {
   private readonly exposed = new Set<string>();
@@ -20,8 +30,35 @@ export class TokenFlags {
 
   load(): void {}
   pause(): void {}
-  ready(): Promise<void> {
-    return Promise.resolve();
+
+  /**
+   * Resolves when this page's first flags map lands (handshake C-5.2 or an SSE update), or after
+   * `timeoutMs` when modification never writes one. Never rejects. A standard wait that hits its
+   * cap is remembered for the page; SSR (no window) and an inactive store answer at once.
+   */
+  ready(timeoutMs: number = FLAG_WAIT_MS): Promise<void> {
+    const store = getSharedStore();
+    const state = flagsPageState();
+    if (!store.active || !state || state.ready || state.timedOut) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      let off = () => {};
+      function finish(timedOut: boolean): void {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        off();
+        if (timedOut && timeoutMs >= FLAG_WAIT_MS) markFlagsWaitTimedOut();
+        resolve();
+      }
+      const timer = setTimeout(() => finish(true), timeoutMs);
+      off = store.subscribe('flags', () => {
+        if (state.ready) finish(false);
+      });
+      if (state.ready) finish(false);
+    });
   }
 
   async detail<T>(
@@ -30,6 +67,8 @@ export class TokenFlags {
     defaultValue: T,
     options?: FlagReadOptions,
   ): Promise<FlagDetail<T>> {
+    if (!this.optedIn()) return { value: defaultValue, reason: 'off' };
+    await this.ready();
     if (!this.optedIn()) return { value: defaultValue, reason: 'off' };
     const store = getSharedStore();
     const served = store.get('flags')?.[key];
@@ -65,6 +104,8 @@ export class TokenFlags {
   }
 
   async all(_context?: FlagContext): Promise<Record<string, unknown>> {
+    if (!this.optedIn()) return {};
+    await this.ready();
     if (!this.optedIn()) return {};
     const store = getSharedStore();
     const flags = store.get('flags') ?? {};

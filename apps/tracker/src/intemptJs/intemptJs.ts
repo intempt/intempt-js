@@ -505,9 +505,9 @@ export class IntemptJs extends IntemptJsGuard {
    * The flag's value for `key`, or `defaultValue` when it was not served, not loaded or the load
    * failed. Flags only (D20): an experiment or personalization reaches the page through choose-web.
    *
-   * Answered from memory (PLAN.md §7 ruling 13): the page loads every served flag with one
-   * `/flags/all` beside choose-web, so a read makes no request of its own. A read before that load
-   * answered waits for it (at most 2 s). A context naming another person loads that person once.
+   * Answered from memory (PLAN.md §7 ruling 13): the values come from the handshake/stream `flags`
+   * map, so a read makes no request of its own. A read before the first handshake flags map lands
+   * on this page waits for it (at most 2 s). A context naming another person loads that person once.
    *
    * The first read of each served flag per page view records the exposure (`/flags/expose`),
    * unless `options.disableExposure`. Never throws: `variationDetail` says why the default came
@@ -544,9 +544,10 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * Every flag served to this visitor, from the page's `/flags/all`. Records nothing until a key
-   * is read; reading a key records its exposure once, as `variation` does. `Object.keys` and `in`
-   * record nothing; a spread or `JSON.stringify` reads, and so exposes, every key.
+   * Every flag served to this visitor, from the handshake/stream flags map. Waits for the first
+   * flags map like `variation`. Records nothing until a key is read; reading a key records its
+   * exposure once, as `variation` does. `Object.keys` and `in` record nothing; a spread or
+   * `JSON.stringify` reads, and so exposes, every key.
    */
   async allFlags(context?: FlagContext): Promise<Record<string, unknown>> {
     return this._flags.all(context);
@@ -620,11 +621,12 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * Resolves when the page's `/flags/all` load answered (at most 2 s), or after `timeoutMs`,
-   * whichever is first. Never rejects: a failed load still resolves, and reads answer defaults.
+   * Resolves when this page's first handshake flags map lands (at most 2 s), or after `timeoutMs`,
+   * whichever is first. Never rejects: a failed or missing handshake still resolves, and reads
+   * answer defaults.
    */
-  async waitForInitialization(_timeoutMs?: number): Promise<void> {
-    return this._flags.ready();
+  async waitForInitialization(timeoutMs?: number): Promise<void> {
+    return this._flags.ready(timeoutMs);
   }
 
   async recommendation(params: RecommendationParams) {
