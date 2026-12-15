@@ -20,6 +20,11 @@ import {
 } from '../../src/entries/launcher.ts';
 import { configIndexUrl } from '../../src/modification/shared/configUrl.ts';
 
+// jsdom's origin is localhost, which the tracker now refuses (plan 111); localhostGuard.test.ts covers it.
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
+
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_LINK = 'https://cdn.example.com/v1/intempt.min.js';
 const CDN_HOST = 'https://cdn.example.com/';

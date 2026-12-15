@@ -179,29 +179,4 @@ describe('launcher IIFE (published script entry)', () => {
       (window as unknown as Record<string, unknown>).__intemptSource,
     ).toBeUndefined();
   });
-
-  it('initialises on a localhost page (the launcher entry itself never checks the host)', async () => {
-    vi.stubGlobal('location', {
-      hostname: 'localhost',
-      href: 'http://localhost:5173/',
-      origin: 'http://localhost:5173',
-    });
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({
-        v: 1,
-        orgTimezone: 'UTC',
-        generatedAt: '',
-        experiences: [],
-      }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    await loadLauncher(() => {
-      (window as unknown as Record<string, unknown>).__INTEMPT_TOKEN__ = TOKEN;
-    });
-    await vi.waitFor(() => expect(initChoose).toHaveBeenCalled());
-
-    expect(initTracker).toHaveBeenCalledWith({ token: TOKEN, shopify: false });
-    expect(fetchMock).toHaveBeenCalled();
-  });
 });

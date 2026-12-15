@@ -6,6 +6,11 @@ import {
   resetSharedStore,
 } from '../../src/modification/shared/store.ts';
 
+// jsdom's origin is localhost, which the tracker now refuses (plan 111); localhostGuard.test.ts covers it.
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
+
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 let urls: string[] = [];
 
