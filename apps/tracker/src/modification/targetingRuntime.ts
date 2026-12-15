@@ -356,7 +356,16 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
       continue;
     }
     const ctx = buildContext(store, now);
-    if (!experienceApplies(exp, ctx)) continue;
+    if (!experienceApplies(exp, ctx)) {
+      // Present in the payload but not targeted here: render control (original page).
+      candidates.push({
+        id,
+        priority: raw.priority ?? exp.priority ?? null,
+        answer: { variantKey: null, at: raw.at },
+        variantId: null,
+      });
+      continue;
+    }
 
     let effectiveKey = raw.variantKey;
     let effectiveVariant = variant;

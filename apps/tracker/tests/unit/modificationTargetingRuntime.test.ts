@@ -188,7 +188,8 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     window.history.replaceState({}, '', '/home');
     setRuntimePayload(store, payload([exp('e1', { urlConditions: ['/cart$'] })]));
     handshake(store, [a('e1')]);
-    expect(store.get('answers')).toEqual({});
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
 
     window.history.replaceState({}, '', '/cart');
     reconcile(store);
@@ -199,7 +200,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     const store = newStore();
     setRuntimePayload(store, payload([exp('e1', { device: 'mobile' })]));
     handshake(store, [a('e1')]);
-    expect(store.get('answers')).toEqual({});
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
 
     window.__intemptPreview = { device: 'mobile' };
     reconcile(store);
@@ -246,8 +247,8 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     window.history.replaceState({}, '', '/home');
     window.dispatchEvent(new Event('locationchange'));
     expect(cleanup).toHaveBeenCalledTimes(1);
-    expect(store.get('answers')).toEqual({});
-    expect(exposures).toHaveLength(1);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(exposures).toHaveLength(2);
 
     window.history.replaceState({}, '', '/cart');
     window.dispatchEvent(new Event('locationchange'));
@@ -525,10 +526,62 @@ describe('SDK targeting runtime (plan split targeting)', () => {
       payload([exp('e1', { display: 'once', device: 'mobile' })]),
     );
     reconcile(store);
-    expect(store.get('answers')).toEqual({});
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
     expect(gatePendingFor(store, 'e1')).toBe(false);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(await loadVariant('e1', { store, timeoutMs: 3000 })).toBeNull();
+    let settled = false;
+    const pending = loadVariant('e1', { store, timeoutMs: 3000 }).then((v) => {
+      settled = true;
+      return v;
+    });
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    expect(settled).toBe(true);
+    expect(await pending).toBeNull();
+  });
+
+  it.each([
+    ['device', { device: 'mobile' as const }],
+    ['URL', { urlConditions: ['/cart$'] }],
+    ['segment', { segmentId: 7 }],
+    ['date range', { dateRange: { start: 1, end: 2 } }],
+  ])(
+    'shows control when a frequency-gated once experience fails %s targeting',
+    (_name, over) => {
+      const store = useSharedStore();
+      store.set('ids', { profileId: 'p', sessionId: 's' });
+      store.set('orgTimezone', 'UTC');
+      setRuntimePayload(
+        store,
+        payload([exp('e1', { display: 'once', ...over })]),
+      );
+      defineVariantElement();
+      const el = document.createElement(VARIANT_ELEMENT);
+      el.setAttribute('experience-id', 'e1');
+      el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+      document.body.appendChild(el);
+      const children = Array.from(el.children) as HTMLElement[];
+      expect(children.map((c) => c.hidden)).toEqual([true, true]);
+
+      handshake(store, [a('e1')]);
+      expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    },
+  );
+
+  it('releases the control block when a frequency-gated once experience fails targeting', () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', { display: 'once', urlConditions: ['/cart$'] }),
+      ]),
+    );
+    const control = vi.fn();
+    variant('e1', 'control', control);
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1')]);
+    expect(control).toHaveBeenCalledTimes(1);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
   });
 
   it('<intempt-variant> stays hidden before any effective answer exists', () => {
