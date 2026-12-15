@@ -3,11 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "One IIFE script served at cdn.intempt.com/v1/<token>; never published to npm.",
+  "description": "One IIFE script served at <CDN>/v1/<token>; never published to npm.",
   "scripts": {
     "build": "tsc --noEmit && vite build --mode production",
     "build:lsl": "tsc --noEmit && vite build --mode lsl",
+    "build:staging": "tsc --noEmit && vite build --mode staging",
+    "build:prod": "tsc --noEmit && vite build --mode production",
     "dev:lsl": "tsc --noEmit && vite build --mode lsl --watch",
+    "dev:staging": "tsc --noEmit && vite build --mode staging --watch",
+    "dev:prod": "tsc --noEmit && vite build --mode production --watch",
     "test:unit": "vitest run",
     "lint": "prettier --check .",
     "format:check": "prettier --check ."

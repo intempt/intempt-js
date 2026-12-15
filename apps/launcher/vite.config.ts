@@ -1,5 +1,9 @@
 import { defineConfig } from 'vitest/config';
 import { createVitestConfig } from '@intempt/config/vitest';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+const appDir = dirname(fileURLToPath(import.meta.url));
 
 // ONE script: the tracker is bundled in (plan.md Decisions 8 Dec item 86), no shared tracker file.
 export default defineConfig({
@@ -8,6 +12,8 @@ export default defineConfig({
     include: ['tests/**/*.test.ts'],
     setupFiles: ['@intempt/test-utils/setup-jsdom'],
   }),
+  // Same .env.<target> files as the tracker, one source of truth.
+  envDir: resolve(appDir, '../tracker'),
   build: {
     outDir: 'dist',
     emptyOutDir: true,
