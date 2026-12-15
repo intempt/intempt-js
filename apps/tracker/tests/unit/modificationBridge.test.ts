@@ -66,6 +66,7 @@ describe('startExposureSender', () => {
     expect(h.Authorization).toBe(`Source ${SHORT}`);
     expect(JSON.parse(init.body as string)).toMatchObject({
       sessionId: 's',
+      clientTargeting: true,
       exposures: [
         expect.objectContaining({
           experienceId: 'e1',

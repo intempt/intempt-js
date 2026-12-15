@@ -134,6 +134,7 @@ function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
         },
         sessionId: ids.sessionId,
         device: modificationDevice().toUpperCase(),
+        clientTargeting: true,
         exposures,
       };
       void doFetch(`${deps.api}/expose`, {

@@ -63,6 +63,7 @@ export async function handshake(
     },
     sessionId: ids.sessionId,
     device: modificationDevice().toUpperCase(),
+    clientTargeting: true,
   };
   try {
     const res = await doFetch(url, {

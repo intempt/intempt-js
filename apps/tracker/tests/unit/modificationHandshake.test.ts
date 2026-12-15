@@ -81,6 +81,7 @@ describe('handshake', () => {
       userId: 'u1',
     });
     expect(body.sessionId).toBe('s1');
+    expect(body.clientTargeting).toBe(true);
     expect(d.store.get('session')).toEqual({
       token: 'sess',
       expiresAt: '2030-01-01T00:00:00Z',
@@ -229,6 +230,7 @@ describe('handshake request and failure logging', () => {
       'application/json',
     );
     expect(JSON.parse(init.body as string).device).toBe('DESKTOP');
+    expect(JSON.parse(init.body as string).clientTargeting).toBe(true);
   });
 
   it('logs the status of a refused handshake', async () => {
