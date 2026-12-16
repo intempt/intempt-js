@@ -651,8 +651,8 @@ release rather than versioned per build. Two consequences for your CSP and SRI s
 
 - **Do not pin `integrity` on the CDN URL.** A subresource-integrity hash will start
   failing — and silently disable your analytics — the next time the bundle is republished.
-  If you need SRI, self-host a copy you control at a URL you version yourself, and pin the
-  hash of that.
+  There is no supported SRI on `/v1/intempt.min.js` (it is mutable), and a copy served from
+  any other URL does not start, because the SDK finds its own tag by the CDN URL.
 - A workable CSP is `script-src 'self' https://cdn.intempt.com;` plus
   `connect-src https://api.intempt.com;`. The SDK also injects DOM changes for
   experiences, which needs `style-src` to permit whatever your experiences use.
