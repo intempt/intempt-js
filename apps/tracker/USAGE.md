@@ -138,42 +138,14 @@ Two practical notes:
 - **Test with `Content-Security-Policy-Report-Only` first.** A too-strict policy
   doesn't produce an error you'll notice — it produces missing analytics data.
 
-### 1b. Subresource Integrity (SRI) — read this before you add one
+### 1b. Subresource Integrity (SRI) — not supported on `/v1/intempt.min.js`
 
-SRI (`integrity="sha384-…"`) tells the browser to refuse a script whose bytes don't
-match a hash you pinned, which protects you if the CDN is ever compromised. You
-compute it from the exact file you intend to run:
-
-```bash
-curl -s https://cdn.intempt.com/v1/intempt.min.js \
-  | openssl dgst -sha384 -binary \
-  | openssl base64 -A
-```
-
-```html
-<script
-  async
-  crossorigin="anonymous"
-  integrity="sha384-<the hash from above>"
-  src="https://cdn.intempt.com/v1/intempt.min.js?organization=my-org&project=my-project&source=web-source&key=username.password"
-></script>
-```
-
-> **⚠️ Today this will break your site at our next release, and you should know that
-> before you deploy it.** `https://cdn.intempt.com/v1/intempt.min.js` is a **mutable**
-> URL: each release overwrites that same path in place. There is no versioned,
-> immutable URL to pin yet. So a hash that is correct now stops matching the moment we
-> publish an update, and the browser's response to a mismatch is to refuse to execute
-> the script at all — the SDK simply stops loading, with no fallback and no warning
-> beyond a console message.
->
-> **So:** if your security policy requires SRI, contact Intempt support for an
-> immutable versioned URL rather than pinning `/v1`. If you pin `/v1` anyway, treat it
-> as something you must update on every Intempt release, and monitor for the SDK
-> failing to load.
-
-`crossorigin="anonymous"` is required alongside `integrity` — without it the browser
-cannot verify a cross-origin response and blocks the script.
+Do not add an `integrity` attribute to the SDK script tag. `https://cdn.intempt.com/v1/intempt.min.js`
+is a **mutable** URL: each release overwrites that same path in place, so any hash you pin stops
+matching at the next release, and the browser then refuses to execute the script — the SDK stops
+loading, with no fallback and no warning beyond a console message. There is no supported SRI on this
+URL, and a copy served from any other URL does not start, because the SDK finds its own tag by the
+CDN URL.
 
 ---
 

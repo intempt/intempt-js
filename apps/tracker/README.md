@@ -230,15 +230,15 @@ On Shopify, calling `productAdd`/`productView` yourself as well will double-coun
 
 Stated up front, because finding them after you integrate is worse.
 
-|                                        |                                                                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| **CDN install only**                   | No module build, no `import`, no published types                                                                  |
-| **The CDN path is mutable**            | `/v1/intempt.min.js` is overwritten in place on release. Don't pin an SRI hash on it — self-host if you need SRI. |
-| **No public ID getters**               | Profile/session/page IDs are internal. `getProfileId()` was removed.                                              |
-| **Consent is origin-scoped**           | `localStorage`, so an opt-out doesn't cross subdomains                                                            |
-| **`consent()` doesn't stop tracking**  | It records a decision. `optOut()` is the switch — and call `consent()` first, or it's dropped.                    |
-| **`recommendation()` ignores opt-out** | It calls the API regardless. Gate it yourself.                                                                    |
-| **The write key is in the page**       | Inherent to a browser SDK. Scope it to one source, write-only, and rotate it.                                     |
+|                                        |                                                                                                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CDN install only**                   | No module build, no `import`, no published types                                                                                                              |
+| **The CDN path is mutable**            | `/v1/intempt.min.js` is overwritten in place on release, so there is no supported SRI on it: don't pin a hash. A copy served from another URL does not start. |
+| **No public ID getters**               | Profile/session/page IDs are internal. `getProfileId()` was removed.                                                                                          |
+| **Consent is origin-scoped**           | `localStorage`, so an opt-out doesn't cross subdomains                                                                                                        |
+| **`consent()` doesn't stop tracking**  | It records a decision. `optOut()` is the switch — and call `consent()` first, or it's dropped.                                                                |
+| **`recommendation()` ignores opt-out** | It calls the API regardless. Gate it yourself.                                                                                                                |
+| **The write key is in the page**       | Inherent to a browser SDK. Scope it to one source, write-only, and rotate it.                                                                                 |
 
 ## Forthcoming
 

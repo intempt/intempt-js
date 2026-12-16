@@ -31,8 +31,8 @@ Two things follow, and they shape how you should plan any migration:
   visitors run. The changes below are already on your pages; migrating means updating _your_
   integration to match, not choosing a version.
 - **Do not pin an SRI `integrity` hash on that URL.** It will start failing the next time the
-  bundle is republished, and a failed SRI check silently disables your analytics. If you need
-  SRI, self-host a copy at a URL you version yourself.
+  bundle is republished, and a failed SRI check silently disables your analytics. There is no
+  supported SRI on `/v1/intempt.min.js`, and a copy at another URL does not start.
 
 Check what your visitors actually have with `window.intempt.VERSION` in the browser console.
 
@@ -279,7 +279,7 @@ Run through this against a page that has the SDK on it:
 6. Any call to `getProfileId()` or `alias()` left in your code?
 7. Any of your own opt-out-on-every-load workaround left in your bootstrap?
 8. Does your consent flow call `consent()` **before** `optOut()`?
-9. Any SRI `integrity` attribute on the CDN URL? Remove it or self-host.
+9. Any SRI `integrity` attribute on the CDN URL? Remove it; there is no supported SRI on `/v1/intempt.min.js`.
 10. Are you tracking route changes yourself in a SPA? Page views are already automatic through
     the History API — you are probably double-counting.
 
