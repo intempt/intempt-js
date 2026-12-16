@@ -596,30 +596,6 @@ Basic auth built from the write key, split on `.`: the first part is the usernam
 second the password (`Authorization: Basic base64(username:password)`). `{apiBase}` is the
 SDK's configured API base URL.
 
-### `POST {apiBase}/{organization}/projects/{project}/optimization/choose-web`
-
-Fetches the web experience changes (choices) for the current page. Called once per page
-load by the experiences module. Request body (`ChoicesRequestModel`,
-`src/intemptJs/modules/choices/models/choicesRequest.model.ts`):
-
-```json
-{
-  "identification": {
-    "sourceId": "string",
-    "profileId": "string"
-  },
-  "url": "string — location.href of the current page",
-  "device": "string — detectDevice() upper-cased, e.g. DESKTOP / MOBILE",
-  "sessionId": "string",
-  "productId": "string | null | undefined — Shopify/Magento product id, when found"
-}
-```
-
-Response read by the SDK: `{ "choices": [ { "changes": [ ... ] } ] }`. The `changes` of every
-choice are concatenated and cached in `localStorage` under `changes_<pathname>`. The cache is
-replaced only by a `2xx` response that carries a `choices` array (an empty array clears
-it); a failed or timed-out request leaves the previous cache in place.
-
 ### `POST {apiBase}/{organization}/projects/{project}/feeds/{id}/data`
 
 Used by [`recommendation()`](#recommendations). Body: `{ id: profileId, type: 'profile',

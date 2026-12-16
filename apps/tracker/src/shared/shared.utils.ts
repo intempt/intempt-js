@@ -107,16 +107,12 @@ export function debounce<A extends unknown[]>(
 /**
  * The device class this browser reports, as the serving contract spells it.
  *
- * ONE implementation on purpose. The legacy `choose-web` route (kept for old snippets,
- * decision 92) and `choose-api` are two endpoints against the same
- * `experience_outbox` rows, and the device the request carries is spliced straight into that
- * query's `and (device is null or device = 'ALL' or <device clause>)` predicate. Two detections
- * that disagree therefore serve the same visitor different experiences depending on which channel
- * they arrived through, silently, because each side is internally consistent.
+ * ONE implementation on purpose. The device the request carries is spliced straight into the
+ * serving query's `and (device is null or device = 'ALL' or <device clause>)` predicate. Two
+ * detections that disagree therefore serve the same visitor different experiences depending on
+ * which caller they came through, silently, because each side is internally consistent.
  *
  * Returns the lowercase form `choose-api` expects (`ExperienceDevice` is `all|desktop|mobile`).
- * The legacy `choose-web` route sends the uppercase form, so its caller upper-cases this — the
- * wire text differs, the decision does not.
  *
  * This is a device CLASS, not a fingerprint: no entropy is derived from it and nothing is stored.
  */
