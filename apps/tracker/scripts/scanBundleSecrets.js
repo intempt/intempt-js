@@ -22,13 +22,13 @@
  *      excluded by an entropy/ordering check rather than by hardcoding it, so a
  *      real 62-char key in the same place would still be caught.
  *
- * Usage: node scripts/scanBundleSecrets.js [path]   (default dist/intempt.min.js)
+ * Usage: node scripts/scanBundleSecrets.js [path]   (default dist/intempt-launcher.js)
  * Exit 0 = clean, 1 = findings, 2 = could not read the bundle.
  */
 
 import { readFileSync, existsSync } from 'node:fs';
 
-const target = process.argv[2] || 'dist/intempt.min.js';
+const target = process.argv[2] || 'dist/intempt-launcher.js';
 
 if (!existsSync(target)) {
   console.error(

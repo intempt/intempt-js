@@ -8,11 +8,10 @@ const { version } = JSON.parse(readFileSync('./package.json', 'utf-8')) as {
   version: string;
 };
 
-// One config, three builds selected by BUILD_TARGET: unset = core `intempt.min.js` (staging's
-// entry, unchanged), `launcher` = the script-tag file `intempt-launcher.js` (the npm `init` and
-// `intemptjs/choose` entries bundled into one IIFE), `lib` = ES modules for the npm package
-// `intemptjs` (entry `.` and subpath `./choose`).
-const target = process.env.BUILD_TARGET ?? 'core';
+// One config, two builds selected by BUILD_TARGET: unset/`launcher` = the script-tag file
+// `intempt-launcher.js` (the npm `init` and `intemptjs/choose` entries bundled into one IIFE),
+// `lib` = ES modules for the npm package `intemptjs` (entry `.` and subpath `./choose`).
+const target = process.env.BUILD_TARGET ?? 'launcher';
 
 const iife = (input: string, file: string, name: string) => ({
   input,
@@ -20,7 +19,6 @@ const iife = (input: string, file: string, name: string) => ({
 });
 
 const rollupByTarget = {
-  core: iife('frozen/src/main.ts', 'intempt.min.js', 'IntemptSDK'),
   launcher: iife(
     'src/entries/launcher.iife.ts',
     'intempt-launcher.js',
@@ -63,8 +61,10 @@ export default defineConfig({
 
   build: {
     outDir: target === 'lib' ? 'dist/lib/' : 'dist/',
-    // The core build runs first and clears dist/; the others add to it.
-    emptyOutDir: target === 'core' || target === 'lib',
+    // The launcher build runs first and clears dist/; the lib build clears dist/lib/.
+    // Without the launcher clearing, a stale file from an earlier build would leak
+    // into the published tarball.
+    emptyOutDir: true,
     minify: 'terser', // Switch to terser for better control
     rollupOptions: {
       ...rollupByTarget,

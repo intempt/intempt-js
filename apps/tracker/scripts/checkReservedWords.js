@@ -11,7 +11,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 function checkReservedWords() {
-  const bundlePath = join(__dirname, '..', 'dist', 'intempt.min.js');
+  const bundlePath = join(__dirname, '..', 'dist', 'intempt-launcher.js');
 
   try {
     const bundleCode = readFileSync(bundlePath, 'utf-8');
