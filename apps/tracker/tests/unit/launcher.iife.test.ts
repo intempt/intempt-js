@@ -109,6 +109,7 @@ describe('launcher IIFE (published script entry)', () => {
         orgTimezone: 'UTC',
         generatedAt: '',
         experiences: [],
+        flags: [{ kind: 'flag', key: 'checkout_copy', valueType: 'string' }],
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
@@ -134,6 +135,7 @@ describe('launcher IIFE (published script entry)', () => {
         orgTimezone: 'UTC',
         generatedAt: '',
         experiences: [],
+        flags: [{ kind: 'flag', key: 'checkout_copy', valueType: 'string' }],
       }),
     );
     vi.stubGlobal('fetch', fetchMock);
@@ -155,6 +157,26 @@ describe('launcher IIFE (published script entry)', () => {
     expect(
       (window as unknown as Record<string, unknown>).__intemptSource,
     ).toBeUndefined();
+  });
+
+  it('starts the tracker but not choose when the config has no experiences and no flags (K1)', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        v: 1,
+        orgTimezone: 'UTC',
+        generatedAt: '',
+        experiences: [],
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await loadLauncher(() => {
+      (window as unknown as Record<string, unknown>).__INTEMPT_TOKEN__ = TOKEN;
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(initTracker).toHaveBeenCalledWith({ token: TOKEN, shopify: false });
+    expect(initChoose).not.toHaveBeenCalled();
   });
 
   it('does nothing and does not throw for a malformed legacy __intemptSource', async () => {

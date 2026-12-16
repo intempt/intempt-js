@@ -258,25 +258,42 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     expect(d.startChoose).not.toHaveBeenCalled();
   });
 
-  it('starts choose with the token, shopify and the fetched payload', async () => {
+  it('starts no choose when the loaded payload has no experiences and no flags (K1)', async () => {
     const { d } = deps();
+    runLauncher(CFG, d);
+    await settle();
+    expect(d.startTracker).toHaveBeenCalled();
+    expect(d.fetchConfig).toHaveBeenCalled();
+    expect(d.startChoose).not.toHaveBeenCalled();
+  });
+
+  it('starts choose with the token, shopify and the fetched payload', async () => {
+    const withFlag = {
+      ...PAYLOAD,
+      flags: [{ kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' }],
+    };
+    const { d } = deps({ fetchConfig: vi.fn(async () => withFlag) });
     runLauncher({ token: SHORT, shopify: true }, d);
     await settle();
     expect(d.startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: true,
-      payload: PAYLOAD,
+      payload: withFlag,
     });
   });
 
   it('passes shopify false by default', async () => {
-    const { d } = deps();
+    const withFlag = {
+      ...PAYLOAD,
+      flags: [{ kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' }],
+    };
+    const { d } = deps({ fetchConfig: vi.fn(async () => withFlag) });
     runLauncher(CFG, d);
     await settle();
     expect(d.startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: false,
-      payload: PAYLOAD,
+      payload: withFlag,
     });
   });
 
