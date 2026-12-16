@@ -52,6 +52,12 @@ export type SdkHarnessOptions = {
   configQuery: string;
   /** Script injected before the bundle when the `/stub` page is requested. */
   stubScript?: string;
+  /**
+   * Consumer routes (e.g. the CDN config files a launcher fetches beside its
+   * script). Registered after the built-ins, so they win for their patterns;
+   * anything they do not handle still lands in the catch-all recorder.
+   */
+  extraRoutes?: (page: Page) => Promise<void>;
   /** Build the fixture page body. */
   pageHtml: (context: {
     wantsStub: boolean;
@@ -68,6 +74,7 @@ export function createSdkHarness({
   bundlePath,
   configQuery,
   stubScript = '',
+  extraRoutes,
   pageHtml,
 }: SdkHarnessOptions) {
   function readBundle(): string {
@@ -145,6 +152,8 @@ export function createSdkHarness({
             });
           },
         );
+
+        if (extraRoutes) await extraRoutes(page);
 
         await use({
           unroutedRequests: () => unroutedRequests,

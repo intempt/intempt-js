@@ -68,6 +68,14 @@ const STUB_SCRIPT = `<script>
     .catch(function () { window.__stubSettled.push('rejected'); });
 </script>`;
 
+const EMPTY_INDEX = JSON.stringify({
+  v: 1,
+  sourceId: 'browser-tier-source',
+  orgTimezone: 'UTC',
+  generatedAt: '2026-12-16T00:00:00Z',
+  experiences: [],
+});
+
 const { test, expect, loadSdk } = createSdkHarness({
   host: HOST,
   cdnUrl: CDN,
@@ -75,6 +83,20 @@ const { test, expect, loadSdk } = createSdkHarness({
   bundlePath: resolve(process.cwd(), 'dist/intempt-launcher.js'),
   configQuery: CONFIG_QUERY,
   stubScript: STUB_SCRIPT,
+  // The launcher fetches its config beside the script
+  // (`<cdn>/<token>/experiences/index.json`); serve the empty-source index
+  // the prod CDN would, instead of letting the catch-all abort it
+  // (net::ERR_FAILED page error, K5-R2).
+  extraRoutes: async (page) => {
+    await page.route(`https://cdn.intempt.com/${TOKEN}/experiences/**`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { 'access-control-allow-origin': '*' },
+        body: EMPTY_INDEX,
+      }),
+    );
+  },
   pageHtml: ({ wantsStub, stubScript, cdnUrl, configQuery }) =>
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>SDK browser tier</title>
 ${wantsStub ? stubScript : ''}
