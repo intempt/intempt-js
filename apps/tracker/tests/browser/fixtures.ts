@@ -68,7 +68,7 @@ const { test, expect, loadSdk } = createSdkHarness({
   host: HOST,
   cdnUrl: CDN,
   ingestBase: INGEST,
-  bundlePath: resolve(process.cwd(), 'dist/intempt.min.js'),
+  bundlePath: resolve(process.cwd(), 'dist/intempt-launcher.js'),
   configQuery: CONFIG_QUERY,
   stubScript: STUB_SCRIPT,
   pageHtml: ({ wantsStub, stubScript, cdnUrl, configQuery }) =>

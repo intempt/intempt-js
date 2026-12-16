@@ -37,8 +37,6 @@
       "require": "./dist/lib/choose.cjs"
     }
   },
-  "unpkg": "./dist/intempt.min.js",
-  "jsdelivr": "./dist/intempt.min.js",
   "files": [
     "dist",
     "README.md",
@@ -54,15 +52,15 @@
     "provenance": true
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build --mode production --minify && BUILD_TARGET=launcher vite build --mode production --minify && BUILD_TARGET=lib vite build --mode production --minify",
-    "build:lsl": "tsc && vite build --mode lsl --minify && BUILD_TARGET=launcher vite build --mode lsl --minify && BUILD_TARGET=lib vite build --mode lsl --minify",
-    "build:staging": "tsc && vite build --mode staging --minify false && BUILD_TARGET=launcher vite build --mode staging --minify false && BUILD_TARGET=lib vite build --mode staging --minify false",
-    "build:prod": "tsc && vite build --mode production --minify && BUILD_TARGET=launcher vite build --mode production --minify && BUILD_TARGET=lib vite build --mode production --minify",
+    "dev": "BUILD_TARGET=lib vite build --watch",
+    "build": "tsc && BUILD_TARGET=launcher vite build --mode production --minify && BUILD_TARGET=lib vite build --mode production --minify",
+    "build:lsl": "tsc && BUILD_TARGET=launcher vite build --mode lsl --minify && BUILD_TARGET=lib vite build --mode lsl --minify",
+    "build:staging": "tsc && BUILD_TARGET=launcher vite build --mode staging --minify false && BUILD_TARGET=lib vite build --mode staging --minify false",
+    "build:prod": "tsc && BUILD_TARGET=launcher vite build --mode production --minify && BUILD_TARGET=lib vite build --mode production --minify",
     "dev:lsl": "BUILD_TARGET=lib vite build --mode lsl --minify --watch",
     "dev:staging": "BUILD_TARGET=lib vite build --mode staging --minify false --watch",
     "dev:prod": "BUILD_TARGET=lib vite build --mode production --minify --watch",
-    "build:dev": "tsc && vite build --mode development --minify false && BUILD_TARGET=launcher vite build --mode development --minify false && BUILD_TARGET=lib vite build --mode development --minify false",
+    "build:dev": "tsc && BUILD_TARGET=launcher vite build --mode development --minify false && BUILD_TARGET=lib vite build --mode development --minify false",
     "test": "cypress run",
     "test:unit": "vitest run",
     "test:node": "vitest run --config vitest.node.config.ts",

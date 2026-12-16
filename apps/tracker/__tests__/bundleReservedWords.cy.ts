@@ -26,7 +26,7 @@ describe('Bundle Reserved Words Check', () => {
   });
 
   it('should not use reserved words as variable names in the minified bundle', () => {
-    cy.readFile('dist/intempt.min.js', 'utf-8', { timeout: 10000 }).then(
+    cy.readFile('dist/intempt-launcher.js', 'utf-8', { timeout: 10000 }).then(
       (bundleCode) => {
         if (!bundleCode || bundleCode.length === 0) {
           throw new Error('Bundle file is empty. Build may have failed.');

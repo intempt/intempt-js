@@ -125,7 +125,7 @@ test('the stub script tag is removed from the page', async ({ page }) => {
   );
 
   expect(scripts.some((s) => s.inline)).toBe(false);
-  expect(scripts.some((s) => s.src.includes('intempt.min.js'))).toBe(true);
+  expect(scripts.some((s) => s.src.includes('intempt-launcher.js'))).toBe(true);
 });
 
 test('nothing threw while the handoff happened', async ({ page, harness }) => {
