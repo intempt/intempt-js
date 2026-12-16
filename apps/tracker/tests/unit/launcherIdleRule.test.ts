@@ -4,7 +4,10 @@ import {
   type LauncherConfig,
   type LauncherDeps,
 } from '../../src/entries/launcher.ts';
-import type { DomainPayload } from '../../src/modification/payload.types.ts';
+import type {
+  DomainPayload,
+  PayloadExperience,
+} from '../../src/modification/payload.types.ts';
 
 // K1 (INT-8032 T6.2, shape a'): the modification module stays idle when the
 // loaded config carries neither experiences nor flags, so an empty source
@@ -44,12 +47,45 @@ function payloadWith(
   return { ...PAYLOAD, ...over } as DomainPayload;
 }
 
+/** URL-aware fetchConfig: index refs vs per-experience files, as the CDN serves them. */
+function fetchFor(index: Record<string, unknown>) {
+  return vi.fn(async (url: string): Promise<unknown> =>
+    String(url).endsWith('/experiences/index.json') ? index : EXPERIENCE_FILE,
+  );
+}
+
+// The per-experience file the loader assembles into DomainPayload.experiences
+// (isPayloadExperience requires id/type/variants on the file itself).
+const EXPERIENCE_FILE: PayloadExperience = {
+  id: 'e1',
+  type: 'web',
+  priority: null,
+  exclusionGroup: null,
+  dateRange: null,
+  display: 'always',
+  segmentId: -1,
+  device: 'all',
+  timeWindow: null,
+  urlConditions: [],
+  variants: [],
+  control: { split: 100 },
+};
+
 describe('launcher idle rule (K1, INT-8032 T6.2)', () => {
   it('flag-only config (no experiences, flags present) still starts choose', async () => {
     const flagOnly = payloadWith({
       flags: [{ kind: 'flag', key: 'checkout_copy', valueType: 'string' }],
     });
-    const { d } = deps({ fetchConfig: vi.fn(async () => flagOnly) });
+    const { d } = deps({
+      fetchConfig: fetchFor({
+        v: 1,
+        sourceId: PAYLOAD.sourceId,
+        orgTimezone: 'UTC',
+        generatedAt: PAYLOAD.generatedAt,
+        experiences: [],
+        flags: flagOnly.flags,
+      }),
+    });
     runLauncher(CFG, d);
     await settle();
     expect(d.startChoose).toHaveBeenCalledWith({
@@ -69,25 +105,16 @@ describe('launcher idle rule (K1, INT-8032 T6.2)', () => {
   });
 
   it('a config with experiences still starts choose', async () => {
-    const withExperience = payloadWith({
-      experiences: [
-        {
-          id: 'e1',
-          type: 'web',
-          priority: null,
-          exclusionGroup: null,
-          dateRange: null,
-          display: 'always',
-          segmentId: -1,
-          device: 'all',
-          timeWindow: null,
-          urlConditions: [],
-          variants: [],
-          control: { split: 100 },
-        },
-      ],
+    const withExperience = payloadWith({ experiences: [EXPERIENCE_FILE] });
+    const { d } = deps({
+      fetchConfig: fetchFor({
+        v: 1,
+        sourceId: PAYLOAD.sourceId,
+        orgTimezone: 'UTC',
+        generatedAt: PAYLOAD.generatedAt,
+        experiences: [{ id: 'e1' }],
+      }),
     });
-    const { d } = deps({ fetchConfig: vi.fn(async () => withExperience) });
     runLauncher(CFG, d);
     await settle();
     expect(d.startChoose).toHaveBeenCalledWith({
