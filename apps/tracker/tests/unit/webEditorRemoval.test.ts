@@ -3,6 +3,12 @@ import { initTracker } from '../../src/entries/tracker.ts';
 import { resetSharedStore } from '../../src/modification/shared/store.ts';
 import { localStorageCache } from '../../src/shared/storageHandler.ts';
 
+// jsdom's origin is localhost, which the tracker refuses (initTracker would
+// stand down before the sweep); localhostGuard.test.ts covers that refusal.
+vi.mock('../../src/shared/localhostGuard.ts', () => ({
+  isLocalHost: () => false,
+}));
+
 // K2 (INT-8032 T6.8): the web editor is removed from the SDK. Pages that ran
 // the old bundle still carry `changes_<path>` localStorage keys from the old
 // core; nothing in the live SDK reads them, and the one-time sweep in tracker
@@ -47,10 +53,10 @@ describe('one-time changes_* cleanup in tracker init (K2)', () => {
 
   it('does not re-sweep once the marker is set', () => {
     seedLegacyKeys();
-    initTracker(CONFIG);
+    expect(initTracker(CONFIG)).not.toBeNull();
     localStorage.setItem('changes_/later', '{}');
     resetSharedStore();
-    initTracker(CONFIG);
+    expect(initTracker(CONFIG)).not.toBeNull();
     expect(localStorage.getItem('changes_/later')).not.toBeNull();
   });
 
