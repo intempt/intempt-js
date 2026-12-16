@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initTracker } from '../../src/entries/tracker.ts';
-import { resetSharedStore } from '../../src/modification/shared/store.ts';
+import {
+  ROLE_REGISTRY_KEY,
+  resetSharedStore,
+} from '../../src/modification/shared/store.ts';
 import { localStorageCache } from '../../src/shared/storageHandler.ts';
 
 // jsdom's origin is localhost, which the tracker refuses (initTracker would
@@ -28,14 +31,24 @@ function seedLegacyKeys(): void {
   localStorage.setItem('session', '{}');
 }
 
+/**
+ * `resetSharedStore` drops the cached instance but NOT the window role
+ * registry — a claimed tracker role would make every later `initTracker`
+ * in this file stand down (null). Clear it explicitly (entries.test.ts does).
+ */
+function resetAll(): void {
+  delete (window as unknown as Record<string, unknown>)[ROLE_REGISTRY_KEY];
+  resetSharedStore();
+}
+
 beforeEach(() => {
   localStorage.clear();
-  resetSharedStore();
+  resetAll();
 });
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
-  resetSharedStore();
+  resetAll();
 });
 
 describe('one-time changes_* cleanup in tracker init (K2)', () => {
@@ -55,7 +68,7 @@ describe('one-time changes_* cleanup in tracker init (K2)', () => {
     seedLegacyKeys();
     expect(initTracker(CONFIG)).not.toBeNull();
     localStorage.setItem('changes_/later', '{}');
-    resetSharedStore();
+    resetAll();
     expect(initTracker(CONFIG)).not.toBeNull();
     expect(localStorage.getItem('changes_/later')).not.toBeNull();
   });
