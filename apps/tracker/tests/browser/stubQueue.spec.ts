@@ -1,4 +1,4 @@
-import { test, expect, HOST } from './fixtures.ts';
+import { test, expect, CDN, HOST } from './fixtures.ts';
 
 /**
  * The pre-init queue stub, end to end in a real browser.
@@ -125,7 +125,7 @@ test('the stub script tag is removed from the page', async ({ page }) => {
   );
 
   expect(scripts.some((s) => s.inline)).toBe(false);
-  expect(scripts.some((s) => s.src.includes('intempt-launcher.js'))).toBe(true);
+  expect(scripts.some((s) => s.src.startsWith(CDN))).toBe(true);
 });
 
 test('nothing threw while the handoff happened', async ({ page, harness }) => {

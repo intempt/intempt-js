@@ -4,12 +4,14 @@ import { createSdkHarness } from '@intempt/test-utils/browser/fixtures';
 /**
  * Tracker configuration for the shared Playwright harness.
  *
- * **Why route interception rather than a dev server.** The bundle finds its own
- * `<script>` tag by matching `VITE_CDN_LINK` and failing that path is the known
- * signature behind the `CAN'T FIND SCRIPT` incidents. Serving the bundle from
- * `localhost` would mean testing a bundle no customer receives and skipping the
- * detection path entirely. `page.route()` serves the **production artifact** at
- * the **production URL**, offline.
+ * **Why route interception rather than a dev server.** The launcher bundle finds
+ * its source token in its own script URL (`/v1/<token>`, contracts C-7.2b) or
+ * `window.__INTEMPT_TOKEN__`. Serving it from `localhost` would mean testing a
+ * bundle no customer receives and skipping that resolution path entirely.
+ * `page.route()` serves the **production artifact** at the **production URL
+ * shape**, offline — the token segment is what makes the launcher start at
+ * all (K5 repointed this tier from the legacy `intempt.min.js` bytes to the
+ * launcher, whose tokenless legacy URL leaves it standing down).
  *
  * **Why a real https origin rather than `about:blank`.** Storage and cookies are
  * unavailable or opaque on `about:blank`, and storage is what this tier exists
@@ -20,10 +22,11 @@ import { createSdkHarness } from '@intempt/test-utils/browser/fixtures';
  */
 
 const HOST = 'https://sdk-browser-tier.example.com';
-const CDN = 'https://cdn.intempt.com/v1/intempt.min.js';
+/** 24 lowercase Crockford chars — a short per-source token (contracts C-7.2b). */
+const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
+const CDN = `https://cdn.intempt.com/v1/${TOKEN}`;
 const INGEST = 'https://api.intempt.com/v1';
-const CONFIG_QUERY =
-  'project=browser-tier&key=test-write-key&source=test-source&organization=test-org';
+const CONFIG_QUERY = '';
 
 /**
  * The pre-init queue stub installed ahead of the SDK tag on `/stub`, which is
@@ -36,6 +39,7 @@ const CONFIG_QUERY =
  * proving nothing.
  */
 const STUB_SCRIPT = `<script>
+  window.__INTEMPT_TOKEN__ = '${TOKEN}';
   window.intempt = {
     _queue: [],
     _pendingPromises: [],
@@ -86,5 +90,5 @@ ${wantsStub ? stubScript : ''}
 </body></html>`,
 });
 
-export { test, expect, HOST, CDN, loadSdk };
+export { test, expect, HOST, CDN, TOKEN, loadSdk };
 export type { Harness } from '@intempt/test-utils/browser/fixtures';
