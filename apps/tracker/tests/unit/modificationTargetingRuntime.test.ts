@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyHandshake, type Assignment } from '../../src/modification/assignments.ts';
+import {
+  applyHandshake,
+  replaceStagedAssignments,
+  type Assignment,
+} from '../../src/modification/assignments.ts';
 import {
   clearVariantRegistry,
   loadVariant,
@@ -619,5 +623,38 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposeRendered('e1', 'block', store)).toBe(false);
     expect(displayWrites).toBe(1);
     expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
+  });
+});
+
+describe('full SSE set replaces assignments (S3)', () => {
+  it('a dropped experience leaves no raw assignment and no answer after promotion', () => {
+    const store = newStore();
+    setRuntimePayload(store, payload([exp('e1'), exp('e2')]));
+    handshake(store, [a('e1'), a('e2')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+
+    // The server's full set after e1 dropped: e2 only, no e1 arm.
+    replaceStagedAssignments(store, [a('e2')], 200);
+    promotePending(store);
+
+    expect(store.get('assignments')?.e1).toBeUndefined();
+    expect(store.get('answers')?.e1).toBeUndefined();
+    expect(store.get('answers')?.e2?.variantKey).toBe('k1');
+  });
+
+  it('a stale arm on a segmentId:-1 variant does not render after the drop', () => {
+    const store = newStore();
+    // Default exp(): experience and variant both segmentId -1 (ALL), so no
+    // variant-level re-check can save a stale raw assignment — the drop
+    // itself must remove it (PROOF-S3-1216 harmful shape).
+    setRuntimePayload(store, payload([exp('e1')]));
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+
+    replaceStagedAssignments(store, [], 200);
+    promotePending(store);
+
+    expect(store.get('assignments')?.e1).toBeUndefined();
+    expect(store.get('answers')?.e1).toBeUndefined();
   });
 });

@@ -138,6 +138,21 @@ export function stageAssignments(
   store.set('pendingAssignments', pending);
 }
 
+/**
+ * SSE full-set path (C-5.3): the server sends the visitor's FULL assignment
+ * set each time (segments event `arms`, assignments event `assignments`),
+ * so pending is replaced wholesale — an id absent from the set is dropped,
+ * mirroring `stageSegments`. The partial adopt path above stays a merge:
+ * arrival order decides between them, never timestamp arbitration (S3).
+ */
+export function replaceStagedAssignments(
+  store: Store,
+  assignments: Assignment[],
+  now: number = Date.now(),
+): void {
+  store.set('pendingAssignments', mapAssignments(assignments, now));
+}
+
 export function stageSegments(
   store: Store,
   ids: number[],

@@ -172,12 +172,17 @@ export function seedFromStoredAnswers(store: Store): void {
   store.set('assignments', raw);
 }
 
-/** Apply persisted push state on the next navigation or page load. */
+/**
+ * Apply persisted push state on the next navigation or page load. A pending
+ * assignment set IS the new raw set (the SSE full set replaced it wholesale,
+ * S3); ids absent from it are dropped. No pending set means no push since
+ * the last promotion — raw stays untouched (legacy seeded answers survive).
+ */
 export function promotePending(store: Store): boolean {
   let changed = false;
   const pending = store.get('pendingAssignments');
   if (pending) {
-    const raw = { ...(store.get('assignments') ?? {}) };
+    const raw: Record<string, RawAssignment> = {};
     for (const [id, assignment] of Object.entries(pending)) {
       const experienceId = String(assignment.experienceId ?? id);
       raw[experienceId] = {

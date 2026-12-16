@@ -4,6 +4,8 @@ import {
   applySegments,
   getAssignment,
   mergeAssignments,
+  replaceStagedAssignments,
+  stageAssignments,
   type Assignment,
   type HandshakeResponse,
 } from '../../src/modification/assignments.ts';
@@ -188,5 +190,42 @@ describe('applySegments and getAssignment', () => {
 
   it('returns null for an experience with no assignment', () => {
     expect(getAssignment(store, 'nope')).toBeNull();
+  });
+});
+
+describe('full-set staging replaces; partial adopt merges (S3)', () => {
+  it('the bridge adopt stays a merge over a replaced set (arrival order is the semantics)', () => {
+    applyHandshake(store, res(), 100);
+    // Full set arrives first: replaces pending wholesale (e2 dropped).
+    replaceStagedAssignments(store, [a('e1', 'k1', 'v1')], 200);
+    // A late deduped-exposure adopt for the dropped id merges over it.
+    // Arrival order decides; no timestamp arbitration (S3-1).
+    stageAssignments(store, [{ ...a('e2', null, null), stored: true }], 300);
+    promotePending(store);
+    expect(store.get('assignments')?.e1?.variantKey).toBe('k1');
+    expect(store.get('assignments')?.e2?.variantKey).toBeNull();
+  });
+
+  it('two full pushes before one navigation: the second set wins wholesale', () => {
+    applyHandshake(store, res(), 100);
+    replaceStagedAssignments(store, [a('e1', 'k1', 'v1'), a('e2', null, null)], 200);
+    replaceStagedAssignments(store, [a('e2', null, null)], 300);
+    promotePending(store);
+    expect(store.get('assignments')?.e1).toBeUndefined();
+    expect(store.get('assignments')?.e2).toBeDefined();
+  });
+
+  it('staged handshake and replace-staged write the same pending shape', () => {
+    applyHandshake(store, res(), 100);
+    applyHandshake(
+      store,
+      res({ assignments: [a('e9', 'k9', 'v9')] }),
+      200,
+      { stage: true },
+    );
+    expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual(['e9']);
+
+    replaceStagedAssignments(store, [a('e1', 'k1', 'v1')], 300);
+    expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual(['e1']);
   });
 });
