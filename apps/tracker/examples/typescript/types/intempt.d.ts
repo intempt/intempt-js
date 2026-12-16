@@ -104,9 +104,9 @@ export interface Intempt {
 
   /**
    * Read a flag by KEY. Flags only: experiments and personalizations reach the page through the
-   * visual editor path (choose-web).
+   * CDN config and the handshake/stream.
    *
-   * The page loads every flag served to this visitor once (`/flags/all`, beside choose-web), and
+   * The page loads every flag served to this visitor once (`/flags/all`), and
    * these answer from that load, so a read makes no request. `defaultValue` is what you receive
    * for an unknown key, a failed or not-yet-answered load, or a value of another type. The first
    * read of each flag per page records the exposure. Never rejects.

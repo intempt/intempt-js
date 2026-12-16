@@ -502,8 +502,8 @@ export class IntemptJs extends IntemptJsGuard {
 
   /**
    * The flag's value for `key`, or `defaultValue` when it was not served, not loaded or the load
-   * failed. Flags only (D20): an experiment or personalization reaches the page through the
-   * legacy choose-web route, kept for old snippets (decision 92).
+   * failed. Flags only: an experiment or personalization reaches the page through the CDN config
+   * and the handshake/stream.
    *
    * Answered from memory (PLAN.md §7 ruling 13): the values come from the handshake/stream `flags`
    * map, so a read makes no request of its own. A read before the first handshake flags map lands

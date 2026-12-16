@@ -282,7 +282,7 @@ describe('detectDevice', () => {
   });
 
   /**
-   * ONE detection, shared by `choose-web` and `choose-api`.
+   * ONE detection, shared by every caller that filters experiences by device.
    *
    * The value is spliced into the serving query's
    * `and (device is null or device = 'ALL' or device = '<DEVICE>')` predicate, so two
