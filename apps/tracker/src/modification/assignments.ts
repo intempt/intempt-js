@@ -77,6 +77,7 @@ export function applyHandshake(
   if (options.stage === true) {
     store.set('pendingSegments', { ids: res.segments, at: now });
     store.set('pendingAssignments', mapAssignments(res.assignments, now));
+    store.set('pendingAssignmentsFull', true);
     store.set('pendingFrequency', res.frequency ?? []);
     if (typeof res.timezone === 'string' && res.timezone.trim() !== '') {
       store.set('pendingTimezone', res.timezone.trim());
@@ -88,6 +89,7 @@ export function applyHandshake(
   }
   store.remove('pendingSegments');
   store.remove('pendingAssignments');
+  store.remove('pendingAssignmentsFull');
   store.remove('pendingFrequency');
   store.remove('pendingTimezone');
   store.set('segments', { ids: res.segments, at: now });
@@ -136,6 +138,22 @@ export function stageAssignments(
     pending[item.experienceId] = item;
   }
   store.set('pendingAssignments', pending);
+}
+
+/**
+ * SSE full-set path (C-5.3): the server sends the visitor's FULL assignment
+ * set each time (segments event `arms`, assignments event `assignments`),
+ * so pending is replaced wholesale — an id absent from the set is dropped,
+ * mirroring `stageSegments`. The partial adopt path above stays a merge:
+ * arrival order decides between them, never timestamp arbitration (S3).
+ */
+export function replaceStagedAssignments(
+  store: Store,
+  assignments: Assignment[],
+  now: number = Date.now(),
+): void {
+  store.set('pendingAssignments', mapAssignments(assignments, now));
+  store.set('pendingAssignmentsFull', true);
 }
 
 export function stageSegments(

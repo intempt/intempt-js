@@ -2,7 +2,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import type { Store } from './shared/store.ts';
 import {
   applyFlags,
-  stageAssignments,
+  replaceStagedAssignments,
   stageFrequency,
   stageSegments,
   type Assignment,
@@ -52,7 +52,7 @@ export function attachStream(
     }>(e);
     if (!d) return;
     if (Array.isArray(d.segments)) stageSegments(store, d.segments, now());
-    if (Array.isArray(d.arms)) stageAssignments(store, d.arms, now());
+    if (Array.isArray(d.arms)) replaceStagedAssignments(store, d.arms, now());
     if (Array.isArray(d.frequency)) stageFrequency(store, d.frequency);
   });
   stream.addEventListener('flags', (e) => {
@@ -66,7 +66,7 @@ export function attachStream(
     }>(e);
     if (!d) return;
     if (Array.isArray(d.assignments)) {
-      stageAssignments(store, d.assignments, now());
+      replaceStagedAssignments(store, d.assignments, now());
     }
     if (Array.isArray(d.frequency)) stageFrequency(store, d.frequency);
   });

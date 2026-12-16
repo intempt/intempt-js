@@ -4,6 +4,8 @@ import {
   applySegments,
   getAssignment,
   mergeAssignments,
+  replaceStagedAssignments,
+  stageAssignments,
   type Assignment,
   type HandshakeResponse,
 } from '../../src/modification/assignments.ts';
@@ -136,7 +138,10 @@ describe('applyHandshake', () => {
     expect(store.get('pendingTimezone')).toBe('Asia/Tbilisi');
     promotePending(store);
     reconcile(store);
-    expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1', 'e2', 'e9']);
+    // The staged handshake response is a FULL set (C-5.2/C-5.3): promotion
+    // replaces raw wholesale, so ids it omits (e1, e2 here) are dropped (S3).
+    // Before S3 this promoted as a merge and kept e1/e2.
+    expect(Object.keys(store.get('answers') ?? {})).toEqual(['e9']);
     expect(store.get('segments')).toEqual({ ids: [4], at: 200 });
     expect(store.get('timezone')).toBe('Asia/Tbilisi');
     expect(store.get('pendingAssignments')).toBeNull();
@@ -188,5 +193,53 @@ describe('applySegments and getAssignment', () => {
 
   it('returns null for an experience with no assignment', () => {
     expect(getAssignment(store, 'nope')).toBeNull();
+  });
+});
+
+describe('full-set staging replaces; partial adopt merges (S3)', () => {
+  it('the bridge adopt stays a merge over a replaced set (arrival order is the semantics)', () => {
+    applyHandshake(store, res(), 100);
+    // Full set arrives first: replaces pending wholesale (e2 dropped).
+    replaceStagedAssignments(store, [a('e1', 'k1', 'v1')], 200);
+    // A late deduped-exposure adopt for the dropped id merges over it.
+    // Arrival order decides; no timestamp arbitration (S3-1).
+    stageAssignments(store, [{ ...a('e2', null, null), stored: true }], 300);
+    promotePending(store);
+    expect(store.get('assignments')?.e1?.variantKey).toBe('k1');
+    expect(store.get('assignments')?.e2?.variantKey).toBeNull();
+  });
+
+  it('an adopt-only pending set (no full set staged) merges over raw at promotion', () => {
+    applyHandshake(store, res(), 100);
+    // Bridge dedupe-adopt with no SSE full set yet: partial pending must
+    // merge at promotion, never replace raw wholesale.
+    stageAssignments(store, [{ ...a('e9', 'k9', 'v9'), stored: true }], 200);
+    promotePending(store);
+    expect(store.get('assignments')?.e1?.variantKey).toBe('k1');
+    expect(store.get('assignments')?.e2?.variantKey).toBeNull();
+    expect(store.get('assignments')?.e9?.variantKey).toBe('k9');
+  });
+
+  it('two full pushes before one navigation: the second set wins wholesale', () => {
+    applyHandshake(store, res(), 100);
+    replaceStagedAssignments(store, [a('e1', 'k1', 'v1'), a('e2', null, null)], 200);
+    replaceStagedAssignments(store, [a('e2', null, null)], 300);
+    promotePending(store);
+    expect(store.get('assignments')?.e1).toBeUndefined();
+    expect(store.get('assignments')?.e2).toBeDefined();
+  });
+
+  it('staged handshake and replace-staged write the same pending shape', () => {
+    applyHandshake(store, res(), 100);
+    applyHandshake(
+      store,
+      res({ assignments: [a('e9', 'k9', 'v9')] }),
+      200,
+      { stage: true },
+    );
+    expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual(['e9']);
+
+    replaceStagedAssignments(store, [a('e1', 'k1', 'v1')], 300);
+    expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual(['e1']);
   });
 });
