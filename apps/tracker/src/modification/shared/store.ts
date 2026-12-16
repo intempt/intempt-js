@@ -105,6 +105,12 @@ export interface StoreKeys {
   answerOrder: string[];
   /** Push state stored for the next navigation or load; never swaps what is on screen. */
   pendingAssignments: Record<string, RawAssignment>;
+  /**
+   * True when `pendingAssignments` holds a FULL server set (SSE push or staged
+   * handshake): promotion replaces raw wholesale. Absent/false (incl. legacy
+   * persisted pending) means a partial delta (bridge adopt): promotion merges.
+   */
+  pendingAssignmentsFull: boolean;
   pendingSegments: { ids: number[]; at: number };
   pendingFrequency: FrequencySeed[];
   pendingTimezone: string;

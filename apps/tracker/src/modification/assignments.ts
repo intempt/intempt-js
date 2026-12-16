@@ -77,6 +77,7 @@ export function applyHandshake(
   if (options.stage === true) {
     store.set('pendingSegments', { ids: res.segments, at: now });
     store.set('pendingAssignments', mapAssignments(res.assignments, now));
+    store.set('pendingAssignmentsFull', true);
     store.set('pendingFrequency', res.frequency ?? []);
     if (typeof res.timezone === 'string' && res.timezone.trim() !== '') {
       store.set('pendingTimezone', res.timezone.trim());
@@ -88,6 +89,7 @@ export function applyHandshake(
   }
   store.remove('pendingSegments');
   store.remove('pendingAssignments');
+  store.remove('pendingAssignmentsFull');
   store.remove('pendingFrequency');
   store.remove('pendingTimezone');
   store.set('segments', { ids: res.segments, at: now });
@@ -151,6 +153,7 @@ export function replaceStagedAssignments(
   now: number = Date.now(),
 ): void {
   store.set('pendingAssignments', mapAssignments(assignments, now));
+  store.set('pendingAssignmentsFull', true);
 }
 
 export function stageSegments(

@@ -138,7 +138,10 @@ describe('applyHandshake', () => {
     expect(store.get('pendingTimezone')).toBe('Asia/Tbilisi');
     promotePending(store);
     reconcile(store);
-    expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1', 'e2', 'e9']);
+    // The staged handshake response is a FULL set (C-5.2/C-5.3): promotion
+    // replaces raw wholesale, so ids it omits (e1, e2 here) are dropped (S3).
+    // Before S3 this promoted as a merge and kept e1/e2.
+    expect(Object.keys(store.get('answers') ?? {})).toEqual(['e9']);
     expect(store.get('segments')).toEqual({ ids: [4], at: 200 });
     expect(store.get('timezone')).toBe('Asia/Tbilisi');
     expect(store.get('pendingAssignments')).toBeNull();
@@ -204,6 +207,17 @@ describe('full-set staging replaces; partial adopt merges (S3)', () => {
     promotePending(store);
     expect(store.get('assignments')?.e1?.variantKey).toBe('k1');
     expect(store.get('assignments')?.e2?.variantKey).toBeNull();
+  });
+
+  it('an adopt-only pending set (no full set staged) merges over raw at promotion', () => {
+    applyHandshake(store, res(), 100);
+    // Bridge dedupe-adopt with no SSE full set yet: partial pending must
+    // merge at promotion, never replace raw wholesale.
+    stageAssignments(store, [{ ...a('e9', 'k9', 'v9'), stored: true }], 200);
+    promotePending(store);
+    expect(store.get('assignments')?.e1?.variantKey).toBe('k1');
+    expect(store.get('assignments')?.e2?.variantKey).toBeNull();
+    expect(store.get('assignments')?.e9?.variantKey).toBe('k9');
   });
 
   it('two full pushes before one navigation: the second set wins wholesale', () => {

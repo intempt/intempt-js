@@ -173,16 +173,21 @@ export function seedFromStoredAnswers(store: Store): void {
 }
 
 /**
- * Apply persisted push state on the next navigation or page load. A pending
- * assignment set IS the new raw set (the SSE full set replaced it wholesale,
- * S3); ids absent from it are dropped. No pending set means no push since
- * the last promotion — raw stays untouched (legacy seeded answers survive).
+ * Apply persisted push state on the next navigation or page load. A FULL
+ * pending set (SSE push / staged handshake, `pendingAssignmentsFull`) IS the
+ * new raw set — ids absent from it are dropped (S3). A partial pending set
+ * (bridge adopt delta, or legacy persisted state without the flag) merges
+ * over raw. No pending set means no push since the last promotion — raw
+ * stays untouched (legacy seeded answers survive).
  */
 export function promotePending(store: Store): boolean {
   let changed = false;
   const pending = store.get('pendingAssignments');
   if (pending) {
-    const raw: Record<string, RawAssignment> = {};
+    const raw: Record<string, RawAssignment> =
+      store.get('pendingAssignmentsFull') === true
+        ? {}
+        : { ...(store.get('assignments') ?? {}) };
     for (const [id, assignment] of Object.entries(pending)) {
       const experienceId = String(assignment.experienceId ?? id);
       raw[experienceId] = {
@@ -196,6 +201,7 @@ export function promotePending(store: Store): boolean {
     }
     store.set('assignments', raw);
     store.remove('pendingAssignments');
+    store.remove('pendingAssignmentsFull');
     changed = true;
   }
   const segments = store.get('pendingSegments');

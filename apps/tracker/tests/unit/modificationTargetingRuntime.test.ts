@@ -636,6 +636,7 @@ describe('full SSE set replaces assignments (S3)', () => {
     // The server's full set after e1 dropped: e2 only, no e1 arm.
     replaceStagedAssignments(store, [a('e2')], 200);
     promotePending(store);
+    reconcile(store);
 
     expect(store.get('assignments')?.e1).toBeUndefined();
     expect(store.get('answers')?.e1).toBeUndefined();
@@ -653,6 +654,7 @@ describe('full SSE set replaces assignments (S3)', () => {
 
     replaceStagedAssignments(store, [], 200);
     promotePending(store);
+    reconcile(store);
 
     expect(store.get('assignments')?.e1).toBeUndefined();
     expect(store.get('answers')?.e1).toBeUndefined();
