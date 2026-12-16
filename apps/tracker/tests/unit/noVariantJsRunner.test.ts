@@ -1,0 +1,124 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+// INT-8179: the legacy frozen bundle ran a variant's `changes[].js` as an inline <script>
+// (createElement('script') + textContent). The launcher must never execute a payload
+// string, and this is a static scan because the legacy sink was reachable only through
+// a markup path no unit test drives. Patterns run over whole-file text so prettier-wrapped
+// calls (`createElement(\n  'script',\n)`) still match.
+
+const TRACKER = resolve(__dirname, '../..');
+const SRC = join(TRACKER, 'src');
+
+const SINKS: { name: string; pattern: RegExp }[] = [
+  { name: 'new-Function', pattern: /(?<![\w$])new\s+Function\s*\(/g },
+  { name: 'Function-call', pattern: /(?<![\w$])Function\s*\(/g },
+  { name: 'eval', pattern: /(?<![\w$])eval\s*\(/g },
+  { name: 'constructor-escape', pattern: /\.constructor\s*\(/g },
+  {
+    name: 'script-element',
+    pattern: /createElement\(\s*['"`]script['"`]/g,
+  },
+  {
+    name: 'script-src',
+    pattern: /\.src\s*=(?!=)|setAttribute\(\s*['"`](src|srcdoc)['"`]/g,
+  },
+  { name: 'html-as-code', pattern: /insertAdjacentHTML\s*\(/g },
+  { name: 'document-write', pattern: /document\.write(ln)?\s*\(/g },
+  { name: 'inner-outer-HTML', pattern: /\.(inner|outer)HTML\s*\+?=(?!=)/g },
+  { name: 'contextual-fragment', pattern: /createContextualFragment\s*\(/g },
+  { name: 'DOMParser', pattern: /\bDOMParser\b/g },
+  { name: 'dynamic-import', pattern: /(?<![\w$.])import\s*\(/g },
+  { name: 'worker-from-string', pattern: /new\s+Worker\s*\(/g },
+  { name: 'timer-string', pattern: /set(Timeout|Interval)\(\s*['"`]/g },
+];
+
+const lineOf = (text: string, index: number) =>
+  text.slice(0, index).split('\n').length;
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return sourceFiles(full);
+    const isSource = /\.[cm]?[jt]sx?$/.test(name) && !name.endsWith('.d.ts');
+    return isSource ? [full] : [];
+  });
+}
+
+function scan(text: string): { sink: string; line: number }[] {
+  return SINKS.flatMap(({ name, pattern }) =>
+    [...text.matchAll(pattern)].map((m) => ({
+      sink: name,
+      line: lineOf(text, m.index ?? 0),
+    })),
+  );
+}
+
+describe('INT-8179: no code-execution sink under apps/tracker/src', () => {
+  it('finds source files to scan, so a wrong root cannot pass silently', () => {
+    expect(sourceFiles(SRC).length).toBeGreaterThan(0);
+  });
+
+  it('no source file contains an execution sink (file:line)', () => {
+    const hits = new Map<string, string>();
+    for (const file of sourceFiles(SRC)) {
+      for (const { sink, line } of scan(readFileSync(file, 'utf8'))) {
+        const location = `${relative(TRACKER, file)}:${line}`;
+        if (!hits.has(location)) hits.set(location, sink);
+      }
+    }
+    expect([...hits].map(([location, sink]) => `${location} ${sink}`)).toEqual(
+      [],
+    );
+  });
+});
+
+describe('INT-8179: sink matcher self-test', () => {
+  const MUST_HIT: { code: string; sink: string }[] = [
+    { code: "document.createElement('script')", sink: 'script-element' },
+    {
+      code: "document.createElement(\n  'script',\n)",
+      sink: 'script-element',
+    },
+    { code: "new Function('x')", sink: 'new-Function' },
+    { code: "Function('x')", sink: 'Function-call' },
+    { code: "window.eval('x')", sink: 'eval' },
+    { code: 'globalThis.eval(x)', sink: 'eval' },
+    { code: 'window.Function(x)', sink: 'Function-call' },
+    { code: "x.constructor('y')", sink: 'constructor-escape' },
+    { code: 'el.innerHTML = x', sink: 'inner-outer-HTML' },
+    { code: 'el.outerHTML = x', sink: 'inner-outer-HTML' },
+    { code: "setTimeout('x', 1)", sink: 'timer-string' },
+    { code: 'setInterval(\n  "x",\n  1)', sink: 'timer-string' },
+    { code: "s.setAttribute('src', u)", sink: 'script-src' },
+    { code: 'el.src = u', sink: 'script-src' },
+    { code: "el.insertAdjacentHTML('beforeend', h)", sink: 'html-as-code' },
+    { code: 'document.write(h)', sink: 'document-write' },
+    { code: "import('./a.js')", sink: 'dynamic-import' },
+    { code: 'new Worker(url)', sink: 'worker-from-string' },
+  ];
+
+  const MUST_NOT_HIT: string[] = [
+    'document.evaluate(xp, n)',
+    'if (a.innerHTML === b) {}',
+    'let f: Function',
+    'setTimeout(() => go(), 1)',
+    'const x = fn.name',
+    "import type { X } from './x'",
+    'a.src == b',
+    'myeval(x)',
+  ];
+
+  for (const { code, sink } of MUST_HIT) {
+    it(`flags ${sink} in: ${JSON.stringify(code)}`, () => {
+      expect(scan(code).map((h) => h.sink)).toContain(sink);
+    });
+  }
+
+  for (const code of MUST_NOT_HIT) {
+    it(`does not flag: ${JSON.stringify(code)}`, () => {
+      expect(scan(code)).toEqual([]);
+    });
+  }
+});
