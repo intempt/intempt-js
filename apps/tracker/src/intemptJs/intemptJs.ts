@@ -20,7 +20,6 @@ import { GroupModel } from './models/group.model.ts';
 import { TrackModel } from './models/track.model.ts';
 import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
-import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
 import { variant as registerVariantBlock } from '../modification/variant.ts';
 import { TokenFlags } from './modules/flags/tokenFlags.ts';
@@ -503,7 +502,8 @@ export class IntemptJs extends IntemptJsGuard {
 
   /**
    * The flag's value for `key`, or `defaultValue` when it was not served, not loaded or the load
-   * failed. Flags only (D20): an experiment or personalization reaches the page through choose-web.
+   * failed. Flags only (D20): an experiment or personalization reaches the page through the
+   * legacy choose-web route, kept for old snippets (decision 92).
    *
    * Answered from memory (PLAN.md §7 ruling 13): the values come from the handshake/stream `flags`
    * map, so a read makes no request of its own. A read before the first handshake flags map lands
@@ -635,7 +635,6 @@ export class IntemptJs extends IntemptJsGuard {
     const { token } = this._config;
     const { id, quantity, fields, userId } = params;
     const url = buildRouteUrl(this._api, `/feeds/${id}/data`);
-    const productId = localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
       : { id: this._autoTracker.getProfileId(), type: 'profile' };
@@ -643,7 +642,6 @@ export class IntemptJs extends IntemptJsGuard {
       ...subject,
       limit: quantity,
       fields,
-      productId: productId?.toString(),
     };
 
     try {
