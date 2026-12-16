@@ -11,6 +11,7 @@ import {
 } from '../loaders/sdkLoader.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
 import { isLocalHost } from '../shared/localhostGuard.ts';
+import { localStorageCache } from '../shared/storageHandler.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 
 export { claimTrackerRole };
@@ -83,8 +84,31 @@ export function initTracker(
   if ((!allowBots && isCrawlerPage()) || isLocalHost() || !claimTrackerRole()) {
     return null;
   }
+  clearLegacyChangesKeys();
   startIdsSync(getSharedStore());
   return new IntemptJs(config);
+}
+
+/**
+ * One-time sweep of the old core's `changes_<path>` localStorage keys (K2,
+ * INT-8032 T6.8): nothing in the live SDK reads them, and pages that ran the
+ * old bundle still carry them. The marker sits in the `intempt:` family so a
+ * future store migration sweeps it too. When storage is unavailable the sweep
+ * simply retries on the next load — harmless, and deliberately NOT hoisted to
+ * a module-level flag, which would break pages hosting more than one bundle.
+ * A cleanup failure must never block init.
+ */
+function clearLegacyChangesKeys(): void {
+  const MARKER = 'intempt:legacy-changes-cleaned-v1';
+  try {
+    if (localStorageCache.get(MARKER) !== null) return;
+    for (const key of localStorageCache.getAllKeys()) {
+      if (key.startsWith('changes_')) localStorageCache.remove(key);
+    }
+    localStorageCache.set(MARKER, true);
+  } catch {
+    // Storage unavailable (private mode, quota): retry next load.
+  }
 }
 
 export { IntemptJs };

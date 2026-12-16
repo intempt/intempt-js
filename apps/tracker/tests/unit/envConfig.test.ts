@@ -13,9 +13,6 @@ const DEFAULTS = {
   VITE_API: '',
   VITE_CDN_LINK: '',
   VITE_ENV: 'production',
-  VITE_WEB_EDITOR_BASE_LINK: '',
-  VITE_OPENER_LINKS: '',
-  VITE_WEB_EDITOR_STORAGE_KEY: '',
   DEV: false,
 };
 
@@ -50,16 +47,12 @@ describe('EnvConfig', () => {
     EnvConfig.initFromValues({
       VITE_API: 'https://api.example.com',
       VITE_CDN_LINK: 'https://cdn.example.com',
-      VITE_WEB_EDITOR_BASE_LINK: 'https://editor.example.com',
-      VITE_WEB_EDITOR_STORAGE_KEY: 'editor_key',
       VITE_ENV: 'staging',
       DEV: true,
     });
 
     expect(EnvConfig.getApi()).toBe('https://api.example.com');
     expect(EnvConfig.getCdnLink()).toBe('https://cdn.example.com');
-    expect(EnvConfig.getWebEditorBaseLink()).toBe('https://editor.example.com');
-    expect(EnvConfig.getWebEditorStorageKey()).toBe('editor_key');
     expect(EnvConfig.getEnv()).toBe('staging');
     expect(EnvConfig.isDev()).toBe(true);
   });
@@ -96,55 +89,6 @@ describe('EnvConfig', () => {
     expect(EnvConfig.getEnv()).toBe('production');
   });
 
-  describe('getOpenerOrigins', () => {
-    it('parses a JSON array', () => {
-      EnvConfig.initFromValues({
-        VITE_OPENER_LINKS: JSON.stringify([
-          'https://a.example.com/x',
-          'https://b.example.com',
-        ]),
-      });
-      expect(EnvConfig.getOpenerOrigins()).toEqual([
-        'https://a.example.com',
-        'https://b.example.com',
-      ]);
-    });
-
-    it('parses a comma-separated list', () => {
-      EnvConfig.initFromValues({
-        VITE_OPENER_LINKS: 'https://a.example.com, https://b.example.com',
-      });
-      expect(EnvConfig.getOpenerOrigins()).toEqual([
-        'https://a.example.com',
-        'https://b.example.com',
-      ]);
-    });
-
-    it('reduces each entry to its origin and de-duplicates', () => {
-      // This list gates postMessage from the visual web editor, so a path or a
-      // duplicate slipping through would widen what the SDK trusts.
-      EnvConfig.initFromValues({
-        VITE_OPENER_LINKS:
-          'https://a.example.com/one,https://a.example.com/two',
-      });
-      expect(EnvConfig.getOpenerOrigins()).toEqual(['https://a.example.com']);
-    });
-
-    it('drops malformed URLs rather than trusting them', () => {
-      EnvConfig.initFromValues({
-        VITE_OPENER_LINKS: 'not-a-url,https://good.example.com',
-      });
-      expect(EnvConfig.getOpenerOrigins()).toEqual([
-        'https://good.example.com',
-      ]);
-    });
-
-    it('returns an empty list when unset', () => {
-      EnvConfig.initFromValues({ VITE_OPENER_LINKS: '   ' });
-      expect(EnvConfig.getOpenerOrigins()).toEqual([]);
-    });
-  });
-
   /**
    * `initFromVite()` is the path production actually takes — it is what the
    * module-level auto-init at the bottom of envConfig.ts calls, and every other
@@ -174,12 +118,6 @@ describe('EnvConfig', () => {
       vi.stubEnv('VITE_API', 'https://api.vite.example.com');
       vi.stubEnv('VITE_CDN_LINK', 'https://cdn.vite.example.com');
       vi.stubEnv('VITE_ENV', 'staging');
-      vi.stubEnv(
-        'VITE_WEB_EDITOR_BASE_LINK',
-        'https://editor.vite.example.com',
-      );
-      vi.stubEnv('VITE_OPENER_LINKS', 'https://opener.vite.example.com');
-      vi.stubEnv('VITE_WEB_EDITOR_STORAGE_KEY', 'vite_editor_key');
       vi.stubEnv('DEV', true);
 
       EnvConfig.reset();
@@ -189,9 +127,6 @@ describe('EnvConfig', () => {
         VITE_API: 'https://api.vite.example.com',
         VITE_CDN_LINK: 'https://cdn.vite.example.com',
         VITE_ENV: 'staging',
-        VITE_WEB_EDITOR_BASE_LINK: 'https://editor.vite.example.com',
-        VITE_OPENER_LINKS: 'https://opener.vite.example.com',
-        VITE_WEB_EDITOR_STORAGE_KEY: 'vite_editor_key',
         DEV: true,
       });
     });
@@ -208,20 +143,6 @@ describe('EnvConfig', () => {
       EnvConfig.initFromVite();
 
       expect(EnvConfig.get()).toEqual(DEFAULTS);
-    });
-
-    it('keeps an explicit empty VITE_OPENER_LINKS rather than coercing it', () => {
-      // This field alone uses `??`, not `||`, so an empty string must survive as
-      // an empty string. Swapping `??` for `||` is indistinguishable here, but
-      // the ConditionalExpression mutants that replace the expression with
-      // `true` or `false` are not.
-      vi.stubEnv('VITE_OPENER_LINKS', '');
-
-      EnvConfig.reset();
-      EnvConfig.initFromVite();
-
-      expect(EnvConfig.get().VITE_OPENER_LINKS).toBe('');
-      expect(EnvConfig.getOpenerOrigins()).toEqual([]);
     });
 
     /**

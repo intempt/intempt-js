@@ -1,6 +1,6 @@
 /**
  * INT-2483 — CSP nonce for the inline scripts the SDK appends (custom JS from
- * experiences, `WebEditorModificationHandler.appendInlineScriptAfter`).
+ * experiences).
  *
  * Sites with a strict Content-Security-Policy block inline scripts that carry no
  * nonce, so experience JS silently did nothing there. Rather than a new config

@@ -23,10 +23,6 @@ export interface EnvConfig {
   readonly VITE_API: string;
   readonly VITE_CDN_LINK: string;
   readonly VITE_ENV: string;
-  readonly VITE_WEB_EDITOR_BASE_LINK: string;
-  /** JSON array or comma-separated list of opener URLs */
-  readonly VITE_OPENER_LINKS: string;
-  readonly VITE_WEB_EDITOR_STORAGE_KEY: string;
   readonly DEV: boolean;
 }
 
@@ -36,9 +32,6 @@ class EnvConfigManager {
     VITE_API: '',
     VITE_CDN_LINK: '',
     VITE_ENV: 'production',
-    VITE_WEB_EDITOR_BASE_LINK: '',
-    VITE_OPENER_LINKS: '',
-    VITE_WEB_EDITOR_STORAGE_KEY: '',
     DEV: false,
   };
 
@@ -74,14 +67,6 @@ class EnvConfigManager {
       VITE_API: viteEnv.VITE_API || this.DEFAULT_CONFIG.VITE_API,
       VITE_CDN_LINK: viteEnv.VITE_CDN_LINK || this.DEFAULT_CONFIG.VITE_CDN_LINK,
       VITE_ENV: viteEnv.VITE_ENV || this.DEFAULT_CONFIG.VITE_ENV,
-      VITE_WEB_EDITOR_BASE_LINK:
-        viteEnv.VITE_WEB_EDITOR_BASE_LINK ||
-        this.DEFAULT_CONFIG.VITE_WEB_EDITOR_BASE_LINK,
-      VITE_OPENER_LINKS:
-        viteEnv.VITE_OPENER_LINKS ?? this.DEFAULT_CONFIG.VITE_OPENER_LINKS,
-      VITE_WEB_EDITOR_STORAGE_KEY:
-        viteEnv.VITE_WEB_EDITOR_STORAGE_KEY ||
-        this.DEFAULT_CONFIG.VITE_WEB_EDITOR_STORAGE_KEY,
       DEV: viteEnv.DEV !== undefined ? viteEnv.DEV : this.DEFAULT_CONFIG.DEV,
     };
   }
@@ -135,49 +120,6 @@ class EnvConfigManager {
 
   static getEnv(): string {
     return this.get().VITE_ENV;
-  }
-
-  static getWebEditorBaseLink(): string {
-    return this.get().VITE_WEB_EDITOR_BASE_LINK;
-  }
-
-  /**
-   * Returns allowed opener origins from VITE_OPENER_LINKS.
-   * Each entry is a normalized origin (e.g. "https://intempt.com").
-   */
-  static getOpenerOrigins(): string[] {
-    const config = this.get();
-    const raw = (config.VITE_OPENER_LINKS || '').trim();
-    let urls: string[] = [];
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        urls = Array.isArray(parsed)
-          ? parsed.map(String)
-          : raw
-              .split(',')
-              .map((s: string) => s.trim())
-              .filter(Boolean);
-      } catch {
-        urls = raw
-          .split(',')
-          .map((s: string) => s.trim())
-          .filter(Boolean);
-      }
-    }
-    const origins: string[] = [];
-    for (const u of urls) {
-      try {
-        origins.push(new URL(u).origin);
-      } catch {
-        // skip invalid URLs
-      }
-    }
-    return [...new Set(origins)];
-  }
-
-  static getWebEditorStorageKey(): string {
-    return this.get().VITE_WEB_EDITOR_STORAGE_KEY;
   }
 
   static isDev(): boolean {

@@ -8,7 +8,7 @@ export default createEslintConfig({
     {
       // Package boundary (INT-8032 T6.1): tracker and modification never import
       // each other, so each can ship alone. Direct imports only: intemptJs.ts
-      // still pulls the legacy ChoicesModule until the choose-web removal.
+      // still pulls the legacy ChoicesModule, kept for old snippets (decision 92).
       files: [
         'src/entries/tracker.ts',
         'src/intemptJs/modules/autoTracker/**/*.ts',
