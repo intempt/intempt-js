@@ -1421,6 +1421,36 @@ describe('RequestBatcher', () => {
       expect(JSON.stringify(sendCalls[0].data)).toContain('evt-b');
       batcher.stop();
     });
+
+    it('drops the requested rerun when the batcher is stopped during the build', async () => {
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-after-stop'));
+      void batcher.flush();
+      batcher.stop();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(0);
+    });
+
+    it('drops the requested rerun once the page is going away, and leaves the terminal state alone', async () => {
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-leaving'));
+      void batcher.flush();
+      batcher.pageGoingAway();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(0);
+      expect((batcher as any).pageTerminating).toBe(true);
+      batcher.stop();
+    });
   });
 
   // --- Assertions from the measured mutation run (CHECKPOINT.md §3f) --------

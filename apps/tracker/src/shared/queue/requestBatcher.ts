@@ -647,9 +647,13 @@ export class RequestBatcher {
 
     await this.flushBatches();
 
+    // A stopped batcher or a page on its way out must not send again: flush()
+    // would also clear the terminal state that the unload path relies on.
     if (this.flushRequested) {
       this.flushRequested = false;
-      await this.flush();
+      if (!this.stopped && !this.pageTerminating) {
+        await this.flush();
+      }
     }
   }
 
