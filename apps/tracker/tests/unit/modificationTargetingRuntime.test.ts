@@ -573,6 +573,146 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
   });
 
+  it('<intempt-variant> an SPA navigation after release shows the answer promoted on that navigation', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    stopRelease = startRelease(store);
+    vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    store.set('pendingAssignments', { e1: raw('e1') });
+    store.set('pendingAssignmentsFull', true);
+    window.history.replaceState({}, '', '/cart');
+    window.dispatchEvent(new Event('locationchange'));
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+  });
+
+  it('<intempt-variant> a late k1 answer in the same view stays control with no exposure', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    stopRelease = startRelease(store);
+    vi.advanceTimersByTime(3000);
+    handshake(store, [a('e1')]);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
+  it('<intempt-variant> an SPA navigation with no answer keeps a released slot on control', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    stopRelease = startRelease(store);
+    vi.advanceTimersByTime(3000);
+    window.dispatchEvent(new Event('locationchange'));
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
+  it('<intempt-variant> an SPA navigation after a rendered answer with none left shows control', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    reconcile(store);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+    stopRelease = startRelease(store);
+    store.set('assignments', {});
+    window.dispatchEvent(new Event('locationchange'));
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toHaveLength(1);
+  });
+
+  it('<intempt-variant> a rendered answer records one exposure per page view', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    reconcile(store);
+    stopRelease = startRelease(store);
+    window.dispatchEvent(new Event('locationchange'));
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(2);
+  });
+
+  it('<intempt-variant> an SPA navigation while pending does not release early', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    stopRelease = startRelease(store);
+    vi.advanceTimersByTime(500);
+    window.dispatchEvent(new Event('locationchange'));
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(499);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(1);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+  });
+
+  it('<intempt-variant> a removed element ignores later navigation', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    reconcile(store);
+    stopRelease = startRelease(store);
+    el.remove();
+    store.set('assignments', {});
+    window.dispatchEvent(new Event('locationchange'));
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+  });
+
   it('stages SSE pending state until promoted and reapplied', () => {
     const store = newStore();
     setRuntimePayload(store, payload([exp('e1')]));
