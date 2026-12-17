@@ -14,6 +14,12 @@ export const VARIANT_ELEMENT = 'intempt-variant';
 // Spec hide cap for a changing slot (PR-27); LOAD_TIMEOUT_MS stays the loader timeout.
 export const HIDE_CAP_MS = 1000;
 
+type Hold = { reveal: () => void; release: () => void };
+
+// Slots connected before the first reconcile wait in `held`; without a config no reconcile comes.
+let ready = true;
+const held = new Set<Hold>();
+
 /**
  * `<intempt-variant experience-id="e1">` for static sites. Children carry
  * `variant="<key>"`; a child with `variant="control"` or no attribute is the control.
@@ -43,6 +49,7 @@ export function defineVariantElement(): void {
       // Set by a navigation on a released slot for the answer that navigation promotes; cleared
       // after its dispatch, so a later answer in the same view stays on control.
       private reopen = false;
+      private hold: Hold | null = null;
 
       connectedCallback() {
         const id = this.getAttribute('experience-id');
@@ -55,7 +62,7 @@ export function defineVariantElement(): void {
           }
         };
         const release = (): void => {
-          this.releaseTimer = null;
+          this.clearRelease();
           if (this.phase !== 'pending') return;
           this.phase = 'released';
           silenceExposure(id);
@@ -77,6 +84,10 @@ export function defineVariantElement(): void {
             showMatching(this, null);
             return;
           }
+          if (!ready) {
+            hideAll();
+            return;
+          }
           if (gatePendingFor(store, id) || !hasAnswer(id, store)) {
             // A rendered slot has no release timer left, so a removed answer falls back to control here.
             if (this.phase === 'rendered' && !hasAnswer(id, store))
@@ -93,6 +104,7 @@ export function defineVariantElement(): void {
         // this subscription also releases the pending hold when the gate settles to control.
         const offAnswers = store.subscribe('answers', render);
         const expose = (): void => {
+          if (!ready) return;
           if (this.phase !== 'released' && hasAnswer(id, store)) {
             exposeRendered(id, 'block', store);
           }
@@ -115,6 +127,15 @@ export function defineVariantElement(): void {
           offExpose();
           window.removeEventListener('locationchange', onNav);
         };
+        const hold: Hold = {
+          reveal: () => {
+            render();
+            expose();
+          },
+          release,
+        };
+        this.hold = hold;
+        if (!ready) held.add(hold);
         if (this.firstConnectAt === null) this.firstConnectAt = Date.now();
         render();
         if (this.phase === 'pending') {
@@ -130,6 +151,7 @@ export function defineVariantElement(): void {
         this.off = null;
         this.unmark?.();
         this.unmark = null;
+        if (this.hold) held.delete(this.hold);
         this.clearRelease();
       }
 
@@ -142,10 +164,29 @@ export function defineVariantElement(): void {
   );
 }
 
-export function holdElements(): void {}
+/** Holds the slots of a page until its first reconcile; each slot's own cap still releases it. */
+export function holdElements(): void {
+  if (typeof customElements === 'undefined') return;
+  // Re-init must not hide slots that already rendered; the element is defined once per page.
+  if (customElements.get(VARIANT_ELEMENT)) return;
+  ready = false;
+}
 
-export function markElementsReady(): void {}
+export function markElementsReady(): void {
+  ready = true;
+  const entries = [...held];
+  held.clear();
+  for (const entry of entries) entry.reveal();
+}
 
-export function releaseHeldElements(): void {}
+export function releaseHeldElements(): void {
+  ready = true;
+  const entries = [...held];
+  held.clear();
+  for (const entry of entries) entry.release();
+}
 
-export function resetElementHold(): void {}
+export function resetElementHold(): void {
+  ready = true;
+  held.clear();
+}

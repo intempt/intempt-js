@@ -17,7 +17,12 @@ import type {
   PayloadExperience,
 } from '../modification/payload.types.ts';
 import { startRelease, variant } from '../modification/variant.ts';
-import { defineVariantElement } from '../modification/variantElement.ts';
+import {
+  defineVariantElement,
+  holdElements,
+  markElementsReady,
+  releaseHeldElements,
+} from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { trackProductId } from '../modification/productId.ts';
 import {
@@ -96,6 +101,9 @@ export async function init({
         'no tracker on this page; modification sends no exposure until one starts',
       );
     }
+    // Defined before the config fetch: slots already in the page must wait for the first reconcile.
+    holdElements();
+    defineVariantElement();
     const body: unknown =
       payload ??
       (await loadDomainPayload({
@@ -107,6 +115,7 @@ export async function init({
       log.warn('config file missing or not v1; modification idle');
       setSegmentGated(false);
       store.releaseRole('modification');
+      releaseHeldElements();
       return;
     }
     // Before the patterns are set: a live earlier tracker would react to them.
@@ -141,7 +150,6 @@ export async function init({
     store.set('orgTimezone', body.orgTimezone ?? '');
     store.remove('timezone');
     setRuntimePayload(store, body);
-    defineVariantElement();
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
     // Before the session starts: its first handshake sends the product on this page.
@@ -159,6 +167,7 @@ export async function init({
     // After the sender: stored answers release their blocks inside startRelease, and an exposure
     // raised before the sender listens is lost (CJS-EXPOSE3).
     const stopRelease = startRelease(store);
+    markElementsReady();
     // Shopify pages already send `Product viewed` from the platform integration.
     const views = shopify
       ? null
@@ -192,5 +201,6 @@ export async function init({
     });
   } catch (error) {
     log.error('modification failed to start', error);
+    releaseHeldElements();
   }
 }
