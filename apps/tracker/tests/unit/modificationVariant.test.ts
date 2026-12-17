@@ -15,6 +15,7 @@ import {
   registerVariant,
   silenceExposure,
   startRelease,
+  variant,
 } from '../../src/modification/variant.ts';
 import {
   defineVariantElement,
@@ -129,7 +130,7 @@ describe('exposeRendered', () => {
 
   it('a navigation lifts the exposure silence of an earlier page view', async () => {
     const stopRel = startRelease(store);
-    registerVariant('e1', 'k1', async () => ({ ok: true }));
+    variant('e1', 'k1', () => {});
     silenceExposure('e1');
     handshake();
     await flushMicrotasks();
@@ -143,7 +144,7 @@ describe('exposeRendered', () => {
 
   it('silence still holds within the same page view', async () => {
     const stopRel = startRelease(store);
-    registerVariant('e1', 'k1', async () => ({ ok: true }));
+    variant('e1', 'k1', () => {});
     silenceExposure('e1');
     handshake();
     await flushMicrotasks();
