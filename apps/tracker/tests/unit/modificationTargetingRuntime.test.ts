@@ -253,7 +253,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     window.dispatchEvent(new Event('locationchange'));
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(store.get('answers')?.e1?.variantKey).toBeNull();
-    expect(exposures).toHaveLength(2);
+    expect(exposures).toHaveLength(1);
 
     window.history.replaceState({}, '', '/cart');
     window.dispatchEvent(new Event('locationchange'));
@@ -1071,5 +1071,218 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
     );
     reconcile(store);
     expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+});
+
+describe('experiment arm renders only where it applies (EXPURL)', () => {
+  const twoArms = (id: string) => [
+    variantOf(`${id}-a`, 'k1', { urlConditions: ['/a'] }),
+    variantOf(`${id}-b`, 'k2', { urlConditions: ['/b'] }),
+  ];
+
+  it('an experiment arm missing from the payload renders control and records no exposure', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const control = vi.fn();
+    const block = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { type: 'experiment', variants: twoArms('e1') })]),
+    );
+    variant('e1', { control, k1: block });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k2', 'v-missing')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+    expect(block).not.toHaveBeenCalled();
+    expect(exposures).toEqual([]);
+  });
+
+  it('an experiment arm whose URL does not apply renders control on that page, for arm A and arm B', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const blockA = vi.fn();
+    const blockB = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', { type: 'experiment', variants: twoArms('e1') }),
+        exp('e2', { type: 'experiment', variants: twoArms('e2') }),
+      ]),
+    );
+    variant('e1', 'k1', blockA);
+    variant('e2', 'k2', blockB);
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k1', 'e1-a'), a('e2', 'k2', 'e2-b')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('answers')?.e2?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+    expect(blockA).not.toHaveBeenCalled();
+    expect(blockB).not.toHaveBeenCalled();
+    expect(exposures).toEqual([]);
+  });
+
+  it('a non-applying experiment with a served control records no exposure on its block path', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const control = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    variant('e1', { control, k1: vi.fn() });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', null)]);
+    expect(control).toHaveBeenCalledTimes(1);
+    expect(exposures).toEqual([]);
+  });
+
+  it('<intempt-variant> a served control on a non-applying experiment records no exposure while its element is present', () => {
+    const store = useSharedStore();
+    window.history.replaceState({}, '', '/c');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    handshake(store, [a('e1', null)]);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
+  it('loadVariant on a served control for a non-applying experiment returns null and records no exposure', async () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1', null)]);
+    expect(await loadVariant('e1', { store })).toBeNull();
+    expect(exposures).toEqual([]);
+  });
+
+  it('a split control on an applying experiment still exposes control', () => {
+    const store = newStore();
+    const control = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', { type: 'experiment', variants: [variantOf('v-e1', 'k1')] }),
+      ]),
+    );
+    variant('e1', { control, k1: vi.fn() });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', null)]);
+    expect(control).toHaveBeenCalledTimes(1);
+    expect(exposures).toEqual([
+      expect.objectContaining({ experienceId: 'e1', variantKey: null }),
+    ]);
+  });
+
+  it('a personalization whose served variant is missing from the payload falls through to the next applying variant', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/b'] }),
+            variantOf('v-e1-2', 'k2', { priority: 2, urlConditions: ['/a'] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1', 'k9', 'v-missing')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-2' });
+  });
+
+  it('a suppressed exposure does not swallow a later applicable exposure on the same page view', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1', 'k1')]);
+    expect(exposeRendered('e1', 'block', store)).toBe(false);
+    expect(exposures).toEqual([]);
+
+    window.history.replaceState({}, '', '/a');
+    reconcile(store);
+    expect(exposeRendered('e1', 'block', store)).toBe(true);
+    expect(exposures).toEqual([
+      expect.objectContaining({ experienceId: 'e1', variantKey: 'k1' }),
+    ]);
+  });
+
+  it('navigating from a non-applying page to an applying one exposes the variant arm and the control arm', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+        exp('e2', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e2', 'k1')],
+        }),
+      ]),
+    );
+    variant('e1', 'k1', vi.fn());
+    variant('e2', 'k1', vi.fn());
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k1'), a('e2', null)]);
+    expect(exposures).toEqual([]);
+
+    window.history.replaceState({}, '', '/a');
+    window.dispatchEvent(new Event('locationchange'));
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('answers')?.e2?.variantKey).toBeNull();
+    expect(exposures).toHaveLength(2);
+    expect(exposures).toContainEqual(
+      expect.objectContaining({ experienceId: 'e1', variantKey: 'k1' }),
+    );
+    expect(exposures).toContainEqual(
+      expect.objectContaining({ experienceId: 'e2', variantKey: null }),
+    );
   });
 });
