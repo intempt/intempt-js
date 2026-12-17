@@ -209,6 +209,12 @@ export class RequestBatcher {
   private stopped: boolean;
   private requestInProgress: boolean = false;
   /**
+   * A flush asked for while one was building or in flight. Set instead of
+   * dropping the call, so the events it was asked for go out on one more pass
+   * rather than waiting for the next tick.
+   */
+  private flushRequested: boolean = false;
+  /**
    * Queue item ids whose request is on the wire, from either a regular flush or
    * an unload send. An unload send skips them, and a regular flush neither
    * re-sends nor evicts them, so one event is never in two requests at once.
@@ -635,9 +641,19 @@ export class RequestBatcher {
     // started here was called off (a "stay on page" answer to beforeunload).
     this.pageResumed();
     if (this.requestInProgress) {
+      this.flushRequested = true;
       return;
     }
 
+    await this.flushBatches();
+
+    if (this.flushRequested) {
+      this.flushRequested = false;
+      await this.flush();
+    }
+  }
+
+  private async flushBatches(): Promise<void> {
     // Waiting out a 503/429 Retry-After: nothing goes out before it, whoever
     // calls flush(). Events keep queueing. The timer is re-armed for the end of
     // the hold, because the caller may be the only thing that would have armed

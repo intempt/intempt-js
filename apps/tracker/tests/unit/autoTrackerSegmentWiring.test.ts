@@ -36,12 +36,13 @@ async function settle(): Promise<void> {
 }
 
 /**
- * Turns the gate on and waits out the gap: the gate flip sends the queued
- * head, and a relevant event inside that gap would wait for the trailing send.
+ * Turns the gate on and waits out two gaps: the gate flip sends the queued
+ * head, and the module's own View Page lands after the flip and arms a
+ * trailing flush one gap later, which must finish before the test emits.
  */
 async function gateOn(): Promise<void> {
   setSegmentGated(true);
-  await sleep(SEGMENT_FLUSH_GAP_MS + 20);
+  await sleep(2 * SEGMENT_FLUSH_GAP_MS + 40);
   order = [];
 }
 

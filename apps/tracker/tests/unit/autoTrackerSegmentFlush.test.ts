@@ -68,8 +68,8 @@ describe('SegmentFlush', () => {
 
   it('flushes only after the enqueue has landed, so the event is in the batch', async () => {
     const flush = vi.fn();
-    const segmentFlush = new SegmentFlush(flush);
     setSegmentGated(true);
+    const segmentFlush = new SegmentFlush(flush);
     const queued = deferred();
 
     segmentFlush.relevantQueued(queued.promise);
