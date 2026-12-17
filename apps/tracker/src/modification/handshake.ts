@@ -51,7 +51,7 @@ export type HandshakeResult =
 export async function handshake(
   deps: HandshakeDeps,
   ids: Ids,
-  options: { stage?: boolean } = {},
+  options: { stage?: boolean; productId?: string | null } = {},
 ): Promise<HandshakeResult> {
   const doFetch = deps.fetchImpl ?? fetch;
   // The gateway resolves org, project and source from the short token (C-7.2b), so none is sent.
@@ -64,6 +64,7 @@ export async function handshake(
     sessionId: ids.sessionId,
     device: modificationDevice().toUpperCase(),
     clientTargeting: true,
+    ...(options.productId ? { productId: options.productId } : {}),
   };
   try {
     const res = await doFetch(url, {
@@ -96,7 +97,8 @@ export async function handshake(
       expiresAt: String(response.expiresAt),
       clientToken: deps.clientToken,
     });
-    const stage = options.stage === true || hasHandshakeApplied(deps.store);
+    // An explicit false (a product change applies now) must win over the store's applied flag.
+    const stage = options.stage ?? hasHandshakeApplied(deps.store);
     applyHandshake(deps.store, response, deps.now?.(), { stage });
     return { status: 'ok', response };
   } catch (error) {

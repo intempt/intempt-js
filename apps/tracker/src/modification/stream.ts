@@ -11,6 +11,7 @@ import {
 import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
 import { hasHandshakeApplied } from './targetingRuntime.ts';
+import type { ProductIdSource } from './productId.ts';
 
 const log = createLogger('Stream');
 
@@ -90,6 +91,8 @@ export interface SessionDeps extends HandshakeDeps {
   makeStream?: StreamFactory;
   setTimer?: (cb: () => void, ms: number) => unknown;
   clearTimer?: (id: unknown) => void;
+  /** The page's product (productId.ts): held in this page's memory, never in the shared store. */
+  productId?: ProductIdSource;
 }
 
 export interface SessionHandle {
@@ -113,6 +116,9 @@ export function startSession(deps: SessionDeps): SessionHandle {
   let timer: unknown = null;
   let stream: StreamLike | null = null;
   let handshaken = false;
+  // Each cycle takes a generation; a cycle superseded by a product change drops its answer.
+  let generation = 0;
+  let requestedProductId: string | null = null;
 
   const schedule = (ms: number) => {
     if (stopped) return;
@@ -126,15 +132,22 @@ export function startSession(deps: SessionDeps): SessionHandle {
     stream = null;
   };
 
-  async function cycle(): Promise<void> {
+  async function cycle(opts: { productChange?: boolean } = {}): Promise<void> {
+    const gen = ++generation;
+    requestedProductId = deps.productId?.get() ?? null;
     closeStream();
     if (deps.isOptedIn && !deps.isOptedIn()) return schedule(POLL_MS);
     const ids = await waitForIds(deps.store);
-    if (stopped) return;
+    if (stopped || gen !== generation) return;
     if (!ids) return schedule(POLL_MS);
-    const stage = handshaken || hasHandshakeApplied(deps.store);
-    const result = await handshake(deps, ids, { stage });
-    if (stopped || result.status === 'bot') return;
+    // A product change is a new page, so its answer applies now; a staged one would wait for the next navigation.
+    const stage =
+      !opts.productChange && (handshaken || hasHandshakeApplied(deps.store));
+    const result = await handshake(deps, ids, {
+      stage,
+      productId: requestedProductId,
+    });
+    if (stopped || gen !== generation || result.status === 'bot') return;
     if (result.status === 'failed') return schedule(POLL_MS);
     handshaken = true;
     const res = result.response;
@@ -170,10 +183,20 @@ export function startSession(deps: SessionDeps): SessionHandle {
     );
   }
 
+  const offProduct = deps.productId?.subscribe((id) => {
+    if (stopped || id === requestedProductId) return;
+    if (timer !== null) {
+      clearT(timer);
+      timer = null;
+    }
+    void cycle({ productChange: true });
+  });
+
   void cycle();
   return {
     stop() {
       stopped = true;
+      offProduct?.();
       if (timer !== null) clearT(timer);
       closeStream();
     },

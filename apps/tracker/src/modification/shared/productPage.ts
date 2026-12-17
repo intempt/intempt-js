@@ -102,3 +102,31 @@ export function extractProductId(
   }
   return null;
 }
+
+/**
+ * The selector a product pattern reads its id from, when that pattern matches this path but the
+ * element is not in the DOM yet (an SPA navigation fires before the new page renders), else null.
+ */
+export function pendingProductSelector(
+  patterns: PagePattern[],
+  loc: PageLocation,
+  doc: Pick<Document, 'querySelector'>,
+): string | null {
+  for (const p of patterns) {
+    if (p.kind !== 'product' || !p.idFrom?.startsWith('selector:')) continue;
+    let params: Record<string, string> | null;
+    try {
+      params = matchPath(p.pattern, loc.pathname);
+    } catch {
+      continue;
+    }
+    if (!params) continue;
+    const css = p.idFrom.slice('selector:'.length);
+    try {
+      if (!doc.querySelector(css)) return css;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}

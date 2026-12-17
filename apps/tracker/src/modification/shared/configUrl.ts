@@ -35,6 +35,8 @@ export type ConfigIndex = {
   timezone?: string;
   generatedAt?: string;
   pagePatterns?: PagePattern[];
+  /** Source-level settings for the tracker; an index without it, or with a malformed one, still loads. */
+  source?: { pagePatterns?: PagePattern[] };
   flags?: DomainPayload['flags'];
   experiences: ConfigExperienceRef[];
 };
@@ -229,7 +231,11 @@ export async function loadDomainPayload({
     generatedAt: index.generatedAt ?? '',
     experiences,
   };
-  if (index.pagePatterns) payload.pagePatterns = index.pagePatterns;
+  const sourcePatterns = index.source?.pagePatterns;
+  const pagePatterns = Array.isArray(sourcePatterns)
+    ? sourcePatterns
+    : index.pagePatterns;
+  if (pagePatterns) payload.pagePatterns = pagePatterns;
   if (index.flags) payload.flags = index.flags;
   return payload;
 }

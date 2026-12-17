@@ -22,6 +22,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function fakeProductId(initial: string | null = null) {
+  let id = initial;
+  const subs = new Set<(v: string | null) => void>();
+  return {
+    get: () => id,
+    set(next: string | null) {
+      if (next === id) return;
+      id = next;
+      for (const cb of subs) cb(id);
+    },
+    subscribe(cb: (v: string | null) => void) {
+      subs.add(cb);
+      return () => {
+        subs.delete(cb);
+      };
+    },
+  };
+}
+
 function fakeStream(): StreamLike & {
   emit: (type: string, data: unknown) => void;
   emitRaw: (type: string, text: string) => void;
@@ -142,14 +161,17 @@ describe('startSession', () => {
     store.set('ids', { profileId: 'p', sessionId: 's' });
     const streams: ReturnType<typeof fakeStream>[] = [];
     const timers: Array<{ cb: () => void; ms: number }> = [];
+    const productId = fakeProductId();
     return {
       streams,
       timers,
       store,
+      productId,
       deps: {
         api: 'https://api.test',
         clientToken: 'abcdefghjkmnpqrstvwxyz01',
         store,
+        productId,
         fetchImpl,
         makeStream: (url: string) => {
           const s = fakeStream();
@@ -440,5 +462,70 @@ describe('startSession', () => {
     const id = set.mock.results[i]!.value;
     h.stop();
     expect(clear).toHaveBeenCalledWith(id);
+  });
+
+  it('sends the page productId on the handshake', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    await flush();
+    const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(JSON.parse(init.body as string).productId).toBe('p1');
+  });
+
+  it('re-handshakes only when the page productId changes, and applies that answer now', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+
+    t.productId.set('p1');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams[0]!.closed).toBe(false);
+
+    t.productId.set('p2');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.streams[0]!.closed).toBe(true);
+    const init = (f.mock.calls[1] as unknown as [string, RequestInit])[1];
+    expect(JSON.parse(init.body as string).productId).toBe('p2');
+    expect(t.store.get('pendingAssignments')).toBeNull();
+  });
+
+  it('a productId change while a handshake is in flight answers only for the latest product', async () => {
+    const bodies: string[] = [];
+    const f = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(init.body as string);
+      await new Promise((r) => setTimeout(r, 5));
+      return new Response(JSON.stringify(ok));
+    });
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    t.productId.set('p2');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(t.streams).toHaveLength(1);
+    expect(JSON.parse(bodies.at(-1)!).productId).toBe('p2');
+    expect(t.timers).toHaveLength(1);
+  });
+
+  it('another tab writing productId to the shared store does not re-handshake this page', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    await flush();
+    const key = 'intempt:v1:productId';
+    const value = JSON.stringify('p2');
+    window.localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+    window.localStorage.removeItem(key);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams[0]!.closed).toBe(false);
   });
 });
