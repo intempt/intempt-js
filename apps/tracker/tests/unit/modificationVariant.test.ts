@@ -13,6 +13,8 @@ import {
   loadVariant,
   onVariant,
   registerVariant,
+  silenceExposure,
+  startRelease,
 } from '../../src/modification/variant.ts';
 import {
   defineVariantElement,
@@ -40,6 +42,10 @@ import {
 let store: Store;
 let exposures: ExperienceExposureDetail[];
 let stop: () => void;
+
+const flushMicrotasks = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+};
 
 const handshake = () =>
   applyHandshake(store, {
@@ -119,6 +125,32 @@ describe('exposeRendered', () => {
     window.dispatchEvent(new Event('locationchange'));
     exposeRendered('e1', 'block', store);
     expect(exposures).toHaveLength(2);
+  });
+
+  it('a navigation lifts the exposure silence of an earlier page view', async () => {
+    const stopRel = startRelease(store);
+    registerVariant('e1', 'k1', async () => ({ ok: true }));
+    silenceExposure('e1');
+    handshake();
+    await flushMicrotasks();
+    expect(exposures).toHaveLength(0);
+    window.dispatchEvent(new Event('locationchange'));
+    await flushMicrotasks();
+    expect(exposures).toHaveLength(1);
+    expect(exposures[0]?.variantKey).toBe('k1');
+    stopRel();
+  });
+
+  it('silence still holds within the same page view', async () => {
+    const stopRel = startRelease(store);
+    registerVariant('e1', 'k1', async () => ({ ok: true }));
+    silenceExposure('e1');
+    handshake();
+    await flushMicrotasks();
+    store.set('answers', { e1: { variantKey: 'k1', at: 2 } });
+    await flushMicrotasks();
+    expect(exposures).toHaveLength(0);
+    stopRel();
   });
 
   it('sends nothing without a tracker', () => {
