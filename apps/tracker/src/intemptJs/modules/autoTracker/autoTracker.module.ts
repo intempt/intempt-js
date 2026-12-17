@@ -26,6 +26,7 @@ import { ProductModel } from '../../models/product.model.ts';
 import { AutoTrackerTransport } from './autoTracker.transport.ts';
 import { AutoTrackerConsent } from './autoTracker.consent.ts';
 import { AutoTrackerEventPool } from './autoTracker.eventPool.ts';
+import { isSegmentRelevant, SegmentFlush } from './autoTracker.segmentFlush.ts';
 import {
   createPiiScrubber,
   PiiScrubber,
@@ -87,6 +88,7 @@ export class AutoTrackerModule {
   /** Legacy unbatched delivery, used only when the batcher never initialised. */
   private readonly _eventPool: AutoTrackerEventPool;
   private readonly _transport: AutoTrackerTransport;
+  private _segmentFlush: SegmentFlush | null = null;
   private _disposed: boolean = false;
   private readonly _autocapture: Set<AutocaptureFamily>;
 
@@ -256,6 +258,9 @@ export class AutoTrackerModule {
 
     // Initialize batcher
     this._transport.initialize();
+    this._segmentFlush = new SegmentFlush(() =>
+      this._transport.batcher?.flush(),
+    );
 
     document.addEventListener(
       IntemptEventListenerName.EVENT,
@@ -313,6 +318,7 @@ export class AutoTrackerModule {
       this._onHtmlEvent,
     );
 
+    this._segmentFlush?.dispose();
     this._transport.dispose();
 
     this._disposed = true;
@@ -425,8 +431,11 @@ export class AutoTrackerModule {
         void batcher.enqueue(data);
         void batcher.flush({ unloading: true });
       } else {
-        // Enqueue normally - batcher will handle batching
-        batcher.enqueue(data);
+        // Enqueue normally - batcher will handle batching. On a segment-gated
+        // page, a relevant event is sent at once instead of after the 5 s batch,
+        // so the segment push can reach the page sooner.
+        const queued = batcher.enqueue(data);
+        if (isSegmentRelevant(data)) this._segmentFlush?.relevantQueued(queued);
       }
     } else {
       // No batcher: fall back to the in-memory pool, which has none of the

@@ -15,7 +15,7 @@ export interface TargetingContext {
   segmentIds: number[];
 }
 
-const ALL_SEGMENTS = -1;
+export const ALL_SEGMENTS = -1;
 const DAY_NAMES = [
   'SUNDAY',
   'MONDAY',
