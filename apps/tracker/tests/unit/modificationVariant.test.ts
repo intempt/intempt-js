@@ -318,7 +318,7 @@ describe('loadVariant details', () => {
     ]);
   });
 
-  it('names the experience and key on a timeout, using 3 s by default', async () => {
+  it('RED names the experience and key on a timeout, using 1 s by default', async () => {
     vi.useFakeTimers();
     handshake();
     capture();
@@ -328,7 +328,7 @@ describe('loadVariant details', () => {
       done = true;
       return v;
     });
-    await vi.advanceTimersByTimeAsync(2999);
+    await vi.advanceTimersByTimeAsync(999);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(await p).toBeNull();
@@ -337,16 +337,16 @@ describe('loadVariant details', () => {
     ]);
   });
 
-  it('a slow but timely loader still wins against the default timeout', async () => {
+  it('GUARD a slow but timely loader still wins against the default timeout', async () => {
     vi.useFakeTimers();
     handshake();
     registerVariant(
       'e1',
       'k1',
-      () => new Promise((r) => setTimeout(() => r('late'), 1000)),
+      () => new Promise((r) => setTimeout(() => r('late'), 900)),
     );
     const p = loadVariant('e1', { store });
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(900);
     expect(await p).toBe('late');
   });
 

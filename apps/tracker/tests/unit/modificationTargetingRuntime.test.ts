@@ -349,6 +349,28 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
   });
 
+  it('RED loadVariant shares one 1 s budget between the gate wait and the loader hang', async () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    reconcile(store);
+    registerVariant('e1', 'k1', () => new Promise(() => {}));
+    let done = false;
+    const p = loadVariant('e1', { store }).then((v) => {
+      done = true;
+      return v;
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    handshake(store, [a('e1')]);
+    await vi.advanceTimersByTimeAsync(399);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await p).toBeNull();
+    expect(exposures).toEqual([]);
+  });
+
   it('<intempt-variant> stays hidden while the gate waits, then releases', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
@@ -371,7 +393,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
   });
 
-  it('<intempt-variant> releases when the gate falls back after 3 s', () => {
+  it('<intempt-variant> RED releases to control at 1 s while the gate waits; the gate fallback at 3 s does not swap', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
@@ -385,13 +407,18 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     reconcile(store);
     const children = Array.from(el.children) as HTMLElement[];
     expect(children.map((c) => c.hidden)).toEqual([true, true]);
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(999);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(1);
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     expect(exposures).toEqual([]);
+    vi.advanceTimersByTime(2000);
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
   });
 
-  it('<intempt-variant> releases to control 3 s after connect when no answer arrives', () => {
+  it('<intempt-variant> RED releases to control 1 s after connect when no answer arrives', () => {
     const store = useSharedStore();
     defineVariantElement();
     const el = document.createElement(VARIANT_ELEMENT);
@@ -399,7 +426,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
     document.body.appendChild(el);
     const children = Array.from(el.children) as HTMLElement[];
-    vi.advanceTimersByTime(2999);
+    vi.advanceTimersByTime(999);
     expect(children.map((c) => c.hidden)).toEqual([true, true]);
     vi.advanceTimersByTime(1);
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
@@ -407,7 +434,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(store.get('answers')).toBeNull();
   });
 
-  it('<intempt-variant> a late answer after the release keeps control and records no exposure', () => {
+  it('<intempt-variant> RED a late answer after the 1 s release keeps control and records no exposure', () => {
     const store = useSharedStore();
     defineVariantElement();
     const el = document.createElement(VARIANT_ELEMENT);
@@ -415,14 +442,14 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
     document.body.appendChild(el);
     const children = Array.from(el.children) as HTMLElement[];
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(1500);
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     store.set('answers', { e1: { variantKey: 'k1', at: 1 } });
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     expect(exposures).toEqual([]);
   });
 
-  it('<intempt-variant> a late CONTROL answer after the release records no exposure', () => {
+  it('<intempt-variant> RED a late CONTROL answer after the 1 s release records no exposure', () => {
     const store = useSharedStore();
     stopRelease = startRelease(store);
     defineVariantElement();
@@ -431,14 +458,14 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
     document.body.appendChild(el);
     const children = Array.from(el.children) as HTMLElement[];
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(1500);
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     store.set('answers', { e1: { variantKey: null, at: 1 } });
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     expect(exposures).toEqual([]);
   });
 
-  it('<intempt-variant> a reconnect keeps the 3 s budget from the first connect', () => {
+  it('<intempt-variant> RED a reconnect keeps the 1 s budget from the first connect', () => {
     useSharedStore();
     defineVariantElement();
     const el = document.createElement(VARIANT_ELEMENT);
@@ -446,11 +473,11 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
     document.body.appendChild(el);
     const children = Array.from(el.children) as HTMLElement[];
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(500);
     el.remove();
     document.body.appendChild(el);
     expect(children.map((c) => c.hidden)).toEqual([true, true]);
-    vi.advanceTimersByTime(999);
+    vi.advanceTimersByTime(499);
     expect(children.map((c) => c.hidden)).toEqual([true, true]);
     vi.advanceTimersByTime(1);
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
@@ -469,7 +496,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(vi.getTimerCount()).toBe(before);
   });
 
-  it('<intempt-variant> an answer before 3 s renders it once and the release never swaps it', () => {
+  it('<intempt-variant> GUARD an answer before 1 s renders it once and the release never swaps it', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
@@ -482,16 +509,16 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     document.body.appendChild(el);
     const children = Array.from(el.children) as HTMLElement[];
     reconcile(store);
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(500);
     handshake(store, [a('e1')]);
     expect(children.map((c) => c.hidden)).toEqual([true, false]);
     expect(exposures).toHaveLength(1);
-    vi.advanceTimersByTime(3000);
+    vi.advanceTimersByTime(1500);
     expect(children.map((c) => c.hidden)).toEqual([true, false]);
     expect(exposures).toHaveLength(1);
   });
 
-  it('<intempt-variant> a served control answer before 3 s shows control and records its exposure', () => {
+  it('<intempt-variant> GUARD a served control answer before 1 s shows control and records its exposure', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
