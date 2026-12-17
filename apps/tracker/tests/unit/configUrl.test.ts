@@ -231,3 +231,59 @@ describe('loadDomainPayload one index call (ALL removed, plan item 194)', () => 
     expect(isConfigIndex(SOURCE_WITH_POINTER)).toBe(true);
   });
 });
+
+describe('loadDomainPayload source section (plan 236: pagePatterns read from index.source)', () => {
+  const PATTERN = { pattern: '^/p/[^/]+$', kind: 'product', idFrom: 'path:id' };
+  const serve = (index: unknown) => async (url: string) => {
+    if (url.endsWith('/index.json')) return index;
+    return url.includes('/e1.json') ? E1 : E2;
+  };
+  const load = (index: unknown) =>
+    loadDomainPayload({ token: TOKEN, fetchConfig: serve(index) });
+
+  it('takes the pagePatterns from the source section', async () => {
+    const payload = await load({
+      v: 1,
+      experiences: [{ id: 'e1', version: '2' }],
+      source: { pagePatterns: [PATTERN] },
+    });
+    expect(payload?.pagePatterns).toEqual([PATTERN]);
+    expect(payload?.experiences).toEqual([E1]);
+  });
+
+  it('reads the top-level pagePatterns of an index written before the source section', async () => {
+    const payload = await load({
+      v: 1,
+      experiences: [],
+      pagePatterns: [PATTERN],
+    });
+    expect(payload?.pagePatterns).toEqual([PATTERN]);
+  });
+
+  it('a malformed source section keeps the payload and falls back to the top-level patterns', async () => {
+    const payload = await load({
+      v: 1,
+      experiences: [],
+      pagePatterns: [PATTERN],
+      source: { pagePatterns: 'not-a-list' },
+    });
+    expect(payload).not.toBeNull();
+    expect(payload?.pagePatterns).toEqual([PATTERN]);
+  });
+
+  it('an empty source section gives a payload without pagePatterns', async () => {
+    const payload = await load({ v: 1, experiences: [], source: {} });
+    expect(payload).not.toBeNull();
+    expect(payload?.pagePatterns).toBeUndefined();
+  });
+
+  it('an index with a source section is still a valid index for the older validator', () => {
+    expect(
+      isConfigIndex({
+        v: 1,
+        experiences: [],
+        source: { pagePatterns: [PATTERN] },
+      }),
+    ).toBe(true);
+  });
+});

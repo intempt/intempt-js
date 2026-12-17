@@ -99,6 +99,8 @@ export interface StoreKeys {
   flagDefs: Record<string, string>;
   /** Written by modification from the domain payload (C-5.1); the tracker reads it for `Product viewed`. */
   pagePatterns: PagePattern[];
+  /** The product on this page (pagePatterns + URL/DOM), or null; sent on the handshake, a change re-handshakes. */
+  productId: string | null;
   /** Raw server assignments (staged separately from the effective `answers` map). */
   assignments: Record<string, RawAssignment>;
   /** Effective answer release order (priority ascending, nulls last, tie id). */

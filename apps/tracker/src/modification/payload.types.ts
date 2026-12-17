@@ -44,11 +44,7 @@ export interface DomainPayload {
   orgTimezone: string;
   generatedAt: string;
   experiences: PayloadExperience[];
-  /**
-   * ASSUMPTION (gap for Lanes 5/7): no delivery of Lane 7's `pagePatterns` to the SDK exists
-   * (they sit in the internal RSocket `sources.getSecurity` record); read from the payload when
-   * Lane 5 adds them to C-5.1.
-   */
+  /** From the index's `source.pagePatterns`, or the top-level one an older index carries. */
   pagePatterns?: PagePattern[];
   /** C-35.4: live flags, keys and types only; values come from the handshake/stream. */
   flags?: { kind: 'flag'; key: string; valueType: string }[];

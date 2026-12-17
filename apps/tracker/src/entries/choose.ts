@@ -15,6 +15,7 @@ import type {
 import { startRelease, variant } from '../modification/variant.ts';
 import { defineVariantElement } from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
+import { trackProductId } from '../modification/productId.ts';
 import {
   promotePending,
   reconcile,
@@ -137,6 +138,8 @@ export async function init({
     defineVariantElement();
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
+    // Before the session starts: its first handshake sends the product on this page.
+    const stopProductId = trackProductId(store);
     const stopExposure = startExposureSender({
       store,
       api,
@@ -168,6 +171,7 @@ export async function init({
     views?.onPage();
     stopWiring = () => {
       stopIds();
+      stopProductId();
       stopRelease();
       stopExposure();
       views?.dispose();

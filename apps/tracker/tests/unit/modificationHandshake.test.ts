@@ -289,3 +289,33 @@ describe('waitForIds', () => {
     expect(await waitForIds(createStore({ win: null }), 5)).toBeNull();
   });
 });
+
+describe('handshake productId (plan 236: the product on the page reaches rendering)', () => {
+  const ok = () =>
+    reply(200, {
+      token: 'sess',
+      expiresAt: 1600,
+      segments: [],
+      assignments: [],
+    });
+  const bodyOf = (f: ReturnType<typeof reply>) =>
+    JSON.parse(
+      (f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+
+  it('sends the productId of the page on the handshake', async () => {
+    const f = ok();
+    await handshake(deps(f as unknown as typeof fetch), ids, {
+      productId: 'p-42',
+    });
+    expect(bodyOf(f).productId).toBe('p-42');
+  });
+
+  it('sends no productId key when the page has no product', async () => {
+    const f = ok();
+    await handshake(deps(f as unknown as typeof fetch), ids, {
+      productId: null,
+    });
+    expect('productId' in bodyOf(f)).toBe(false);
+  });
+});
