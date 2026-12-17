@@ -34,6 +34,8 @@ interface TargetingPageState {
   waiters: Set<() => void>;
   /** Timestamp of the last reconcile, shared by gate checks for boundary parity. */
   lastNow: number;
+  /** Experiences whose served arm does not apply on this page: they render control with no exposure. */
+  notApplicable: Set<string>;
 }
 
 const states = new WeakMap<Store, TargetingPageState>();
@@ -52,6 +54,7 @@ function state(store: Store): TargetingPageState {
       frequencyTimer: null,
       waiters: new Set(),
       lastNow: Date.now(),
+      notApplicable: new Set(),
     };
     states.set(store, s);
     liveStates.add(s);
@@ -93,6 +96,7 @@ export function resetTargetingRuntime(store?: Store): void {
     clearTimer(s.timezoneTimer);
     clearTimer(s.frequencyTimer);
     s.payload = null;
+    s.notApplicable.clear();
     notify(s);
     s.waiters.clear();
   }
@@ -335,7 +339,10 @@ function resolveAnswer(
     raw.variantId === null || raw.variantId === undefined
       ? null
       : String(raw.variantId);
-  if (raw.variantKey === null || !variant || variantApplies(variant, ctx)) {
+  if (
+    raw.variantKey === null ||
+    (variant !== undefined && variantApplies(variant, ctx))
+  ) {
     return { key: raw.variantKey, variant, variantId: rawVariantId };
   }
   const next = isPersonalization(exp)
@@ -396,6 +403,7 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
   if (!store.active) return;
   const s = state(store);
   s.lastNow = nowMs;
+  s.notApplicable.clear();
   const payload = s.payload;
   const now = new Date(nowMs);
   const rawMap = store.get('assignments') ?? {};
@@ -430,6 +438,7 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
     const ctx = buildContext(store, now);
     if (!experienceApplies(exp, ctx)) {
       // Present in the payload but not targeted here: render control (original page).
+      s.notApplicable.add(id);
       candidates.push({
         id,
         priority: raw.priority ?? exp.priority ?? null,
@@ -441,6 +450,14 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
 
     const resolved = resolveAnswer(exp, raw, variant, ctx);
     const effectiveKey = resolved.key;
+    if (
+      effectiveKey === null &&
+      raw.variantKey !== null &&
+      !isPersonalization(exp)
+    ) {
+      // A served experiment arm that is missing here or does not apply: sticky, so control, no exposure.
+      s.notApplicable.add(id);
+    }
     if (effectiveKey !== null) {
       const modes: Array<[string, DisplayMode]> = [
         [`ed:${exp.id}`, exp.display],
@@ -500,6 +517,11 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
   store.set('arms', arms);
   store.set('answerOrder', candidates.map((c) => c.id));
   store.set('answers', answers);
+}
+
+/** True when this experience's served arm does not apply on the current page (control, no exposure). */
+export function isNotApplicable(store: Store, experienceId: string): boolean {
+  return state(store).notApplicable.has(String(experienceId));
 }
 
 /** True when this experience's effective answer is withheld waiting for the handshake context. */

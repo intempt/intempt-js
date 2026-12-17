@@ -283,7 +283,12 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
     setRuntimePayload(
       store,
       payload([
-        exp('1028', { variants: [variantOf('1022', 'seedpers01')] }),
+        exp('1028', {
+          variants: [
+            variantOf('1022', 'seedpers01'),
+            variantOf('1025', 'seedpers02'),
+          ],
+        }),
       ]),
     );
     reconcile(store);
