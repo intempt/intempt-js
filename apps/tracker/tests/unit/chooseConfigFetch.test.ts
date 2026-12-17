@@ -304,8 +304,8 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
   it('<intempt-variant> with a stored answer does not expose before the first reconcile', () => {
     gateConfig();
     seedAnswer();
-    const slot = mountSlot();
     void init({ token: TOKEN });
+    const slot = mountSlot();
     expect(hiddenPair(slot)).toEqual([true, true]);
     expect(exposures).toHaveLength(0);
   });
@@ -316,8 +316,8 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
       vi.fn(() => new Promise(() => {})),
     );
     seedAnswer();
-    const slot = mountSlot();
     void init({ token: TOKEN });
+    const slot = mountSlot();
     vi.advanceTimersByTime(1000);
     expect(hiddenPair(slot)).toEqual([false, true]);
     expect(exposures).toEqual([]);
@@ -329,8 +329,9 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
       vi.fn(async () => json({ v: 2 })),
     );
     seedAnswer();
+    const done = init({ token: TOKEN });
     const slot = mountSlot();
-    await init({ token: TOKEN });
+    await done;
     expect(hiddenPair(slot)).toEqual([false, true]);
     expect(exposures).toEqual([]);
   });
