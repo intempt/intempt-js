@@ -97,7 +97,8 @@ export async function handshake(
       expiresAt: String(response.expiresAt),
       clientToken: deps.clientToken,
     });
-    const stage = options.stage === true || hasHandshakeApplied(deps.store);
+    // An explicit false (a product change applies now) must win over the store's applied flag.
+    const stage = options.stage ?? hasHandshakeApplied(deps.store);
     applyHandshake(deps.store, response, deps.now?.(), { stage });
     return { status: 'ok', response };
   } catch (error) {
