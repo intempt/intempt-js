@@ -198,6 +198,8 @@ export function startRelease(store: Store = getSharedStore()): () => void {
   s.release = release;
   const off = store.subscribe('answers', releaseAll);
   const onNav = (): void => {
+    // Silence is per page view (silenceExposure); a navigation starts a new one.
+    s.silenced.clear();
     for (const r of s.released.values()) r.cleanup?.();
     s.released.clear();
     promotePending(store);
