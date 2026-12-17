@@ -16,9 +16,10 @@ export const HIDE_CAP_MS = 1000;
 
 type Hold = { reveal: () => void; release: () => void };
 
-// Slots connected before the first reconcile wait in `held`; without a config no reconcile comes.
+// Every connected slot registers here, so a slot waiting on the config is settled whichever init
+// defined the element. Without a config no reconcile comes; releaseHeldElements() covers that.
 let ready = true;
-const held = new Set<Hold>();
+const mounted = new Set<Hold>();
 
 /**
  * `<intempt-variant experience-id="e1">` for static sites. Children carry
@@ -68,6 +69,7 @@ export function defineVariantElement(): void {
           silenceExposure(id);
           showMatching(this, null);
         };
+        const awaiting = (): boolean => !ready && this.phase === 'pending';
         const render = (): void => {
           // The navigation listener can run before the pending answer is promoted (variant.ts),
           // so the answer that lands after it is the one that reopens the slot.
@@ -84,7 +86,7 @@ export function defineVariantElement(): void {
             showMatching(this, null);
             return;
           }
-          if (!ready) {
+          if (awaiting()) {
             hideAll();
             return;
           }
@@ -104,7 +106,7 @@ export function defineVariantElement(): void {
         // this subscription also releases the pending hold when the gate settles to control.
         const offAnswers = store.subscribe('answers', render);
         const expose = (): void => {
-          if (!ready) return;
+          if (awaiting()) return;
           if (this.phase !== 'released' && hasAnswer(id, store)) {
             exposeRendered(id, 'block', store);
           }
@@ -129,13 +131,14 @@ export function defineVariantElement(): void {
         };
         const hold: Hold = {
           reveal: () => {
+            if (this.phase !== 'pending') return;
             render();
             expose();
           },
           release,
         };
         this.hold = hold;
-        if (!ready) held.add(hold);
+        mounted.add(hold);
         if (this.firstConnectAt === null) this.firstConnectAt = Date.now();
         render();
         if (this.phase === 'pending') {
@@ -151,7 +154,7 @@ export function defineVariantElement(): void {
         this.off = null;
         this.unmark?.();
         this.unmark = null;
-        if (this.hold) held.delete(this.hold);
+        if (this.hold) mounted.delete(this.hold);
         this.clearRelease();
       }
 
@@ -164,29 +167,26 @@ export function defineVariantElement(): void {
   );
 }
 
-/** Holds the slots of a page until its first reconcile; each slot's own cap still releases it. */
+/**
+ * Holds every slot until the config's first reconcile. Set on each init, not only when the element
+ * is first defined: a slot pending from an earlier init still waits for this one. Rendered slots keep
+ * showing.
+ */
 export function holdElements(): void {
-  if (typeof customElements === 'undefined') return;
-  // Re-init must not hide slots that already rendered; the element is defined once per page.
-  if (customElements.get(VARIANT_ELEMENT)) return;
   ready = false;
 }
 
 export function markElementsReady(): void {
   ready = true;
-  const entries = [...held];
-  held.clear();
-  for (const entry of entries) entry.reveal();
+  for (const hold of [...mounted]) hold.reveal();
 }
 
 export function releaseHeldElements(): void {
   ready = true;
-  const entries = [...held];
-  held.clear();
-  for (const entry of entries) entry.release();
+  for (const hold of [...mounted]) hold.release();
 }
 
 export function resetElementHold(): void {
   ready = true;
-  held.clear();
+  mounted.clear();
 }
