@@ -21,6 +21,8 @@ export interface PayloadVariant extends TargetingFields {
   key: string | null;
   split: number;
   display?: 'once' | 'once_per_visit' | 'always';
+  /** Server order, lowest first. Absent on payload files published before C-5.1 priority; no fall-through then. */
+  priority?: number | null;
 }
 
 export interface PayloadExperience extends TargetingFields {

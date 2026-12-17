@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { modificationDevice } from '../../src/modification/device.ts';
 import {
   applyHandshake,
   replaceStagedAssignments,
@@ -658,5 +659,275 @@ describe('full SSE set replaces assignments (S3)', () => {
 
     expect(store.get('assignments')?.e1).toBeUndefined();
     expect(store.get('answers')?.e1).toBeUndefined();
+  });
+});
+
+describe('personalization fall-through to the staging pick (UC-044)', () => {
+  const otherDevice = () =>
+    modificationDevice() === 'mobile' ? 'desktop' : 'mobile';
+  // V1 (the server's pick) is '/b'-only; V2 is '/a'-only. On /a, V1 fails and V2 must render.
+  const pair = (
+    v1: Partial<PayloadVariant> = {},
+    v2: Partial<PayloadVariant> = {},
+  ) => [
+    variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/b'], ...v1 }),
+    variantOf('v-e1-2', 'k2', { priority: 2, urlConditions: ['/a'], ...v2 }),
+  ];
+
+  it('serves the next variant that applies when the assigned one fails its URL', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-2' });
+  });
+
+  it('keeps the assigned variant when it applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/b');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1' });
+  });
+
+  it('skips a variant on another device and takes the next one that applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    const device = otherDevice();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair({ urlConditions: [], device }, { urlConditions: [] }),
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+
+  it('skips a windowed variant outside its window and takes the next one that applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair(
+            {
+              urlConditions: [],
+              timeWindow: { days: null, from: 15 * 3600, to: 16 * 3600 },
+            },
+            { urlConditions: [] },
+          ),
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+
+  it('chooses the lowest priority among the variants that apply', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair(),
+            variantOf('v-e1-3', 'k3', { priority: 3, urlConditions: [] }),
+            variantOf('v-e1-4', 'k4', { priority: 2, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k4');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-4' });
+  });
+
+  it('breaks equal priorities by variant id, numerically', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/b'] }),
+            variantOf('v-e1-10', 'k10', { priority: 2, urlConditions: [] }),
+            variantOf('v-e1-9', 'k9', { priority: 2, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k9');
+  });
+
+  it('renders control when no variant applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { variants: pair({}, { urlConditions: ['/c'] }) })]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+  });
+
+  it('keeps a server control answer as control even when a variant would apply', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1', null)]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+  });
+
+  it('skips a segment-ineligible variant', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair(),
+            variantOf('v-e1-5', 'k5', {
+              priority: 2,
+              urlConditions: [],
+              segmentId: 5,
+            }),
+            variantOf('v-e1-3', 'k3', { priority: 3, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k3');
+  });
+
+  it('renders control when any variant lacks a priority (old payload file)', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair(),
+            variantOf('v-e1-2', 'k2', { urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+  });
+
+  it('renders control when any variant has a null priority', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair(),
+            variantOf('v-e1-2', 'k2', { priority: null, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+  });
+
+  it('never falls through for an experiment: the sticky arm renders control', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { type: 'experiment', variants: pair() })]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+  });
+
+  it('exposes the variant that rendered after a fall-through (key and id agree)', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1')]);
+    exposeRendered('e1', 'block', store);
+    expect(exposures).toHaveLength(1);
+    expect(exposures[0]).toMatchObject({
+      experienceId: 'e1',
+      variantKey: 'k2',
+      variantId: 'v-e1-2',
+    });
+  });
+
+  it('waits for the timezone before a fall-through reaches a windowed variant', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair(
+            {},
+            { timeWindow: { days: null, from: 9 * 3600, to: 14 * 3600 } },
+          ),
+        }),
+      ]),
+    );
+    reconcile(store);
+    expect(store.get('answers')).toEqual({});
+    expect(gatePendingFor(store, 'e1')).toBe(true);
+
+    onHandshakeApplied(store, 'UTC');
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+
+  it('withholds a fall-through to a once variant until frequency state settles', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { variants: pair({}, { display: 'once' }) })]),
+    );
+    reconcile(store);
+    expect(store.get('answers')).toEqual({});
+    expect(gatePendingFor(store, 'e1')).toBe(true);
+  });
+
+  it('gates on the chosen variant display, not the assigned one', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair({ display: 'once' }, { display: 'always' }),
+        }),
+      ]),
+    );
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
   });
 });
