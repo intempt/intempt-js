@@ -6,6 +6,7 @@ import {
   hasAnswer,
   markPresent,
   onVariant,
+  silenceExposure,
 } from './variant.ts';
 import { gatePendingFor } from './targetingRuntime.ts';
 
@@ -52,6 +53,7 @@ export function defineVariantElement(): void {
           this.releaseTimer = null;
           if (this.phase !== 'pending') return;
           this.phase = 'released';
+          silenceExposure(id);
           showMatching(this, null);
         };
         const render = (): void => {
