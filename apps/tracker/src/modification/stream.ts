@@ -11,6 +11,7 @@ import {
 import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
 import { hasHandshakeApplied } from './targetingRuntime.ts';
+import type { ProductIdSource } from './productId.ts';
 
 const log = createLogger('Stream');
 
@@ -90,6 +91,8 @@ export interface SessionDeps extends HandshakeDeps {
   makeStream?: StreamFactory;
   setTimer?: (cb: () => void, ms: number) => unknown;
   clearTimer?: (id: unknown) => void;
+  /** The page's product (productId.ts): held in this page's memory, never in the shared store. */
+  productId?: ProductIdSource;
 }
 
 export interface SessionHandle {
@@ -131,7 +134,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   async function cycle(opts: { productChange?: boolean } = {}): Promise<void> {
     const gen = ++generation;
-    requestedProductId = deps.store.get('productId') ?? null;
+    requestedProductId = deps.productId?.get() ?? null;
     closeStream();
     if (deps.isOptedIn && !deps.isOptedIn()) return schedule(POLL_MS);
     const ids = await waitForIds(deps.store);
@@ -180,8 +183,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
     );
   }
 
-  const offProduct = deps.store.subscribe('productId', () => {
-    if (stopped || deps.store.get('productId') === requestedProductId) return;
+  const offProduct = deps.productId?.subscribe((id) => {
+    if (stopped || id === requestedProductId) return;
     if (timer !== null) {
       clearT(timer);
       timer = null;
@@ -193,7 +196,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
   return {
     stop() {
       stopped = true;
-      offProduct();
+      offProduct?.();
       if (timer !== null) clearT(timer);
       closeStream();
     },

@@ -139,7 +139,7 @@ export async function init({
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
     // Before the session starts: its first handshake sends the product on this page.
-    const stopProductId = trackProductId(store);
+    const productId = trackProductId(store);
     const stopExposure = startExposureSender({
       store,
       api,
@@ -171,7 +171,7 @@ export async function init({
     views?.onPage();
     stopWiring = () => {
       stopIds();
-      stopProductId();
+      productId.stop();
       stopRelease();
       stopExposure();
       views?.dispose();
@@ -181,6 +181,7 @@ export async function init({
       api,
       clientToken: token,
       store,
+      productId,
       isOptedIn: () => core()?.isUserOptIn?.() ?? false,
     });
   } catch (error) {
