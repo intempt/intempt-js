@@ -422,6 +422,22 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toEqual([]);
   });
 
+  it('<intempt-variant> a late CONTROL answer after the release records no exposure', () => {
+    const store = useSharedStore();
+    stopRelease = startRelease(store);
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    store.set('answers', { e1: { variantKey: null, at: 1 } });
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
   it('<intempt-variant> a reconnect keeps the 3 s budget from the first connect', () => {
     useSharedStore();
     defineVariantElement();
