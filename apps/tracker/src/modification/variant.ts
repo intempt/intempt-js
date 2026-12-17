@@ -12,8 +12,8 @@ import {
 
 const log = createLogger('Modification');
 
-/** contracts.md C-6.4 */
-export const LOAD_TIMEOUT_MS = 3000;
+/** contracts.md C-6.4; PLAN-PR-27 hide cap (only changing elements hidden <= 1 s) */
+export const LOAD_TIMEOUT_MS = 1000;
 
 type Loader<T> = () => Promise<T>;
 const registry = new Map<string, Map<string, Loader<unknown>>>();
@@ -249,7 +249,7 @@ export function onVariant(
 /**
  * Resolves the registered module for the visitor's variant, or null to render the original.
  *
- * ASSUMPTION: a fallback (3 s hang, served key with no registered code) renders control but
+ * ASSUMPTION: a fallback (1 s hang, served key with no registered code) renders control but
  * sends NO exposure. Exposing the assigned arm would count a visitor who never saw it, and
  * exposing control would fail the server's check against the assignment (400).
  */
@@ -258,12 +258,11 @@ export async function loadVariant<T = unknown>(
   options: { store?: Store; timeoutMs?: number } = {},
 ): Promise<T | null> {
   const store = options.store ?? getSharedStore();
+  const budgetMs = options.timeoutMs ?? LOAD_TIMEOUT_MS;
+  // One budget for the gate wait and the loader: a slow gate must not start a second hide window.
+  const deadline = Date.now() + budgetMs;
   if (gatePendingFor(store, experienceId)) {
-    await waitForTargetingGates(
-      store,
-      experienceId,
-      options.timeoutMs ?? LOAD_TIMEOUT_MS,
-    );
+    await waitForTargetingGates(store, experienceId, budgetMs);
     reconcile(store);
   }
   const key = getVariant(experienceId, store);
@@ -286,7 +285,7 @@ export async function loadVariant<T = unknown>(
   const hang = new Promise<null>((resolve) => {
     timer = setTimeout(
       () => resolve(null),
-      options.timeoutMs ?? LOAD_TIMEOUT_MS,
+      Math.max(0, deadline - Date.now()),
     );
   });
   try {
