@@ -1389,6 +1389,7 @@ describe('RequestBatcher', () => {
     }
 
     it('sends an event queued during the build on the coalesced rerun, not on the next tick', async () => {
+      await batcher.start();
       const hold = holdFirstFill();
       const periodic = batcher.flush();
       await hold.reached;
@@ -1404,6 +1405,7 @@ describe('RequestBatcher', () => {
     });
 
     it('coalesces a burst of flush calls made during the build into one rerun', async () => {
+      await batcher.start();
       const hold = holdFirstFill();
       const periodic = batcher.flush();
       await hold.reached;
