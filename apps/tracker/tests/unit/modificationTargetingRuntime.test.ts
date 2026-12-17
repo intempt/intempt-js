@@ -1187,6 +1187,29 @@ describe('experiment arm renders only where it applies (EXPURL)', () => {
     expect(exposures).toEqual([]);
   });
 
+  it('a personalization with no applicable variant renders control and records no exposure', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const control = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/a'] }),
+            variantOf('v-e1-2', 'k2', { priority: 2, urlConditions: ['/b'] }),
+          ],
+        }),
+      ]),
+    );
+    variant('e1', { control, k1: vi.fn() });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(control).toHaveBeenCalledTimes(1);
+    expect(exposures).toEqual([]);
+  });
+
   it('a split control on an applying experiment still exposes control', () => {
     const store = newStore();
     const control = vi.fn();
