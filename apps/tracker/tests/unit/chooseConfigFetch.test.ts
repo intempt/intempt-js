@@ -249,6 +249,13 @@ function seedPendingAnswer(): void {
   });
 }
 
+/** An answer already in the store, as a page that loaded earlier would leave it. */
+function seedAnswer(): void {
+  getSharedStore().set('answers', {
+    e1: { variantKey: 'k1', at: 10 },
+  });
+}
+
 function mountSlot(): HTMLElement {
   const slot = document.createElement('intempt-variant');
   slot.setAttribute('experience-id', 'e1');
@@ -267,6 +274,7 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
   beforeEach(() => {
     vi.useFakeTimers();
     reset();
+    resetElementHold();
     resetExposureDedupe();
     getSharedStore().claimRole('tracker', '1.0.0');
     exposures = [];
@@ -295,7 +303,7 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
 
   it('<intempt-variant> with a stored answer does not expose before the first reconcile', () => {
     gateConfig();
-    seedPendingAnswer();
+    seedAnswer();
     const slot = mountSlot();
     void init({ token: TOKEN });
     expect(hiddenPair(slot)).toEqual([true, true]);
@@ -307,7 +315,7 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
       'fetch',
       vi.fn(() => new Promise(() => {})),
     );
-    seedPendingAnswer();
+    seedAnswer();
     const slot = mountSlot();
     void init({ token: TOKEN });
     vi.advanceTimersByTime(1000);
@@ -320,7 +328,7 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
       'fetch',
       vi.fn(async () => json({ v: 2 })),
     );
-    seedPendingAnswer();
+    seedAnswer();
     const slot = mountSlot();
     await init({ token: TOKEN });
     expect(hiddenPair(slot)).toEqual([false, true]);
