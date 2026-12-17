@@ -386,7 +386,110 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     const children = Array.from(el.children) as HTMLElement[];
     expect(children.map((c) => c.hidden)).toEqual([true, true]);
     vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+  });
+
+  it('<intempt-variant> releases to control 3 s after connect when no answer arrives', () => {
+    const store = useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(2999);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(1);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+    expect(store.get('answers')).toBeUndefined();
+  });
+
+  it('<intempt-variant> a late answer after the release keeps control and records no exposure', () => {
+    const store = useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    store.set('answers', { e1: { variantKey: 'k1', at: 1 } });
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
+  it('<intempt-variant> a reconnect keeps the 3 s budget from the first connect', () => {
+    useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(2000);
+    el.remove();
+    document.body.appendChild(el);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(999);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(1);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+  });
+
+  it('<intempt-variant> clears the release timer on disconnect', () => {
+    useSharedStore();
+    defineVariantElement();
+    const before = vi.getTimerCount();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    expect(vi.getTimerCount()).toBe(before + 1);
+    el.remove();
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
+  it('<intempt-variant> an answer before 3 s renders it once and the release never swaps it', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    reconcile(store);
+    vi.advanceTimersByTime(1000);
+    handshake(store, [a('e1')]);
     expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+    vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+  });
+
+  it('<intempt-variant> a served control answer before 3 s shows control and records its exposure', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    reconcile(store);
+    handshake(store, [a('e1', null)]);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
     expect(exposures).toHaveLength(1);
   });
 
