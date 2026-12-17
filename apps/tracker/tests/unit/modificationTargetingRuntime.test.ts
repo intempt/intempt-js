@@ -434,6 +434,27 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(store.get('answers')).toBeNull();
   });
 
+  it('<intempt-variant> an answer that disappears after render shows control, not a blank slot', () => {
+    const store = useSharedStore();
+    store.set('answers', { e1: { variantKey: 'k1', at: 1 } });
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+
+    store.set('answers', {});
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toHaveLength(1);
+
+    store.set('answers', { e1: { variantKey: 'k1', at: 2 } });
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+  });
+
   it('<intempt-variant> RED a late answer after the 1 s release keeps control and records no exposure', () => {
     const store = useSharedStore();
     defineVariantElement();
