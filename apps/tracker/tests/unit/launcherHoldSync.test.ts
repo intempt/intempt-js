@@ -45,6 +45,8 @@ function mountSlot(): HTMLElement[] {
 
 const hidden = (kids: HTMLElement[]): boolean[] => kids.map((k) => k.hidden);
 
+const EXIT_WINDOW_MS = 100;
+
 beforeEach(() => {
   document.body.innerHTML = '';
   resetElementHold();
@@ -66,12 +68,16 @@ describe('launcher holds slots from its own start', () => {
   });
 
   it('holds every slot synchronously at launcher start, before the config fetch', () => {
+    const inPage = mountSlot();
     runLauncher(CONFIG, deps({ fetchConfig: () => new Promise(() => {}) }));
-    const kids = mountSlot();
-    expect(hidden(kids)).toEqual([true, true]);
+    const later = mountSlot();
+    expect(hidden(inPage)).toEqual([true, true]);
+    expect(hidden(later)).toEqual([true, true]);
   });
 
-  it('releases to control when the config fetch fails', async () => {
+  // Well under the 1 s cap: only an exit-path release can turn the slot to control in this window.
+  it('releases to control when the config fetch fails, well before the 1 s cap', async () => {
+    vi.useFakeTimers();
     runLauncher(
       CONFIG,
       deps({
@@ -81,10 +87,12 @@ describe('launcher holds slots from its own start', () => {
       }),
     );
     const kids = mountSlot();
-    await vi.waitFor(() => expect(hidden(kids)).toEqual([false, true]));
+    await vi.advanceTimersByTimeAsync(EXIT_WINDOW_MS);
+    expect(hidden(kids)).toEqual([false, true]);
   });
 
-  it('releases to control when the config has no experiences or flags', async () => {
+  it('releases to control when the config has no experiences or flags, well before the 1 s cap', async () => {
+    vi.useFakeTimers();
     const startChoose = vi.fn(async () => {});
     runLauncher(
       CONFIG,
@@ -99,21 +107,21 @@ describe('launcher holds slots from its own start', () => {
       }),
     );
     const kids = mountSlot();
-    await vi.waitFor(() => expect(hidden(kids)).toEqual([false, true]));
+    await vi.advanceTimersByTimeAsync(EXIT_WINDOW_MS);
+    expect(hidden(kids)).toEqual([false, true]);
     expect(startChoose).not.toHaveBeenCalled();
   });
 
-  it('releases to control when startChoose rejects', async () => {
-    runLauncher(
-      CONFIG,
-      deps({
-        startChoose: async () => {
-          throw new Error('boom');
-        },
-      }),
-    );
+  it('releases to control when startChoose rejects, well before the 1 s cap', async () => {
+    vi.useFakeTimers();
+    const startChoose = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    runLauncher(CONFIG, deps({ startChoose }));
     const kids = mountSlot();
-    await vi.waitFor(() => expect(hidden(kids)).toEqual([false, true]));
+    await vi.advanceTimersByTimeAsync(EXIT_WINDOW_MS);
+    expect(startChoose).toHaveBeenCalledTimes(1);
+    expect(hidden(kids)).toEqual([false, true]);
   });
 
   it('releases to control at the 1 s cap when the config never arrives', () => {
