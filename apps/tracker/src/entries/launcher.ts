@@ -9,6 +9,11 @@ import { EnvConfig } from '../shared/envConfig.ts';
 import { createLogger } from '../shared/logger/logger.ts';
 import { init as initTracker } from './tracker.ts';
 import { init as initChoose } from './choose.ts';
+import {
+  defineVariantElement,
+  holdElements,
+  releaseHeldElements,
+} from '../modification/variantElement.ts';
 
 const log = createLogger('Launcher');
 
@@ -75,30 +80,43 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
     log.debug('another tracker owns this page; launcher stands down');
     return;
   }
+  // Before the fetch: slots already in the page would paint for the whole config fetch. Every
+  // exit below releases the hold; init() holds again, so the choose entry is unchanged.
+  holdElements();
+  defineVariantElement();
   const config = loadDomainPayload({
     token: cfg.token,
     cdnHost: deps.cdnHost,
     fetchConfig: deps.fetchConfig,
   }).catch(() => null);
-  void config.then((payload) => {
-    if (!payload) {
-      log.warn('config file missing or invalid; modification idle');
-      return;
-    }
-    // K1 (INT-8032 T6.2): with neither experiences nor flags there is nothing
-    // for modification to do — stay idle (no handshake/SSE) until the next
-    // reload/init. Flags are experiences through this same flow, so a
-    // flag-only source still starts choose.
-    if (payload.experiences.length === 0 && (payload.flags?.length ?? 0) === 0) {
-      log.debug('config has no experiences or flags; modification idle');
-      return;
-    }
-    void deps.startChoose({
-      token: cfg.token,
-      shopify: cfg.shopify === true,
-      payload,
-    });
-  });
+  void config
+    .then((payload) => {
+      if (!payload) {
+        log.warn('config file missing or invalid; modification idle');
+        releaseHeldElements();
+        return;
+      }
+      // K1 (INT-8032 T6.2): with neither experiences nor flags there is nothing
+      // for modification to do — stay idle (no handshake/SSE) until the next
+      // reload/init. Flags are experiences through this same flow, so a
+      // flag-only source still starts choose.
+      if (
+        payload.experiences.length === 0 &&
+        (payload.flags?.length ?? 0) === 0
+      ) {
+        log.debug('config has no experiences or flags; modification idle');
+        releaseHeldElements();
+        return;
+      }
+      void deps
+        .startChoose({
+          token: cfg.token,
+          shopify: cfg.shopify === true,
+          payload,
+        })
+        .catch(() => releaseHeldElements());
+    })
+    .catch(() => releaseHeldElements());
 }
 
 export function browserDeps(): LauncherDeps {

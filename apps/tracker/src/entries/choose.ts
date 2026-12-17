@@ -87,15 +87,22 @@ export async function init({
   cdnHost?: string;
 }): Promise<void> {
   try {
-    if (isCrawlerPage() || isLocalHost()) return;
+    if (isCrawlerPage() || isLocalHost()) {
+      releaseHeldElements();
+      return;
+    }
     if (!isShortToken(token)) {
       log.warn(
         'init needs the short per-source client token; modification not started',
       );
+      releaseHeldElements();
       return;
     }
     const store = getSharedStore();
-    if (!store.claimRole('modification', SDK_VERSION)) return;
+    if (!store.claimRole('modification', SDK_VERSION)) {
+      releaseHeldElements();
+      return;
+    }
     if (!store.hasRole('tracker')) {
       log.warn(
         'no tracker on this page; modification sends no exposure until one starts',
