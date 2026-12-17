@@ -493,7 +493,7 @@ describe('startSession', () => {
     expect(t.streams[0]!.closed).toBe(true);
     const init = (f.mock.calls[1] as unknown as [string, RequestInit])[1];
     expect(JSON.parse(init.body as string).productId).toBe('p2');
-    expect(t.store.get('pendingAssignments')).toBeUndefined();
+    expect(t.store.get('pendingAssignments')).toBeNull();
   });
 
   it('a productId change while a handshake is in flight answers only for the latest product', async () => {
