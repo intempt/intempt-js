@@ -113,14 +113,20 @@ export function defineVariantElement(): void {
         };
         const offExpose = store.subscribe('answers', expose);
         const onNav = (): void => {
-          if (this.phase === 'released') {
-            this.reopen = true;
+          const reopening = this.phase === 'released';
+          if (reopening) this.reopen = true;
+          // variant.ts drops the stale answer in its own navigation listener, which runs after this
+          // one; a microtask reads the store only after both listeners ran.
+          queueMicrotask(() => {
+            if (!this.isConnected) return;
+            render();
+            expose();
+          });
+          if (reopening) {
             queueMicrotask(() => {
               this.reopen = false;
             });
           }
-          render();
-          expose();
         };
         window.addEventListener('locationchange', onNav);
         this.off = () => {
