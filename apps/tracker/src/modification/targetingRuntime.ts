@@ -277,11 +277,71 @@ function findVariant(
   return undefined;
 }
 
+/** Only personalizations fall through to another variant; experiments keep their sticky arm. */
+function isPersonalization(exp: PayloadExperience): boolean {
+  return exp.type === 'personalization';
+}
+
 function needsTimezoneGate(
   exp: PayloadExperience,
   variant: PayloadVariant | undefined,
 ): boolean {
-  return Boolean(exp.timeWindow || variant?.timeWindow);
+  if (exp.timeWindow || variant?.timeWindow) return true;
+  // A fall-through can reach any windowed variant, so the gate covers all of them.
+  return (
+    isPersonalization(exp) && exp.variants.some((v) => Boolean(v.timeWindow))
+  );
+}
+
+/**
+ * Staging parity: the lowest-priority variant that still applies here (segment, device, window,
+ * URL). A variant without a priority (old payload file or null) means no fall-through: control.
+ */
+function fallThroughVariant(
+  exp: PayloadExperience,
+  ctx: TargetingContext,
+): PayloadVariant | undefined {
+  const ranked: Array<{ variant: PayloadVariant; priority: number }> = [];
+  for (const variant of exp.variants) {
+    if (typeof variant.priority !== 'number') return undefined;
+    ranked.push({ variant, priority: variant.priority });
+  }
+  ranked.sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      a.variant.id.localeCompare(b.variant.id, undefined, { numeric: true }),
+  );
+  return ranked.find(({ variant }) => variantApplies(variant, ctx))?.variant;
+}
+
+interface ResolvedAnswer {
+  key: string | null;
+  variant: PayloadVariant | undefined;
+  variantId: string | null;
+}
+
+/**
+ * The answer this page renders. The server's assigned variant when it applies here; otherwise, for a
+ * personalization, the fall-through variant. Key, id and display all come from the variant that renders.
+ */
+function resolveAnswer(
+  exp: PayloadExperience,
+  raw: RawAssignment,
+  variant: PayloadVariant | undefined,
+  ctx: TargetingContext,
+): ResolvedAnswer {
+  const rawVariantId =
+    raw.variantId === null || raw.variantId === undefined
+      ? null
+      : String(raw.variantId);
+  if (raw.variantKey === null || !variant || variantApplies(variant, ctx)) {
+    return { key: raw.variantKey, variant, variantId: rawVariantId };
+  }
+  const next = isPersonalization(exp)
+    ? fallThroughVariant(exp, ctx)
+    : undefined;
+  if (!next) return { key: null, variant: undefined, variantId: null };
+  return { key: next.key, variant: next, variantId: String(next.id) };
 }
 
 function isFrequencyMode(mode: string | undefined): boolean {
@@ -378,20 +438,14 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
       continue;
     }
 
-    let effectiveKey = raw.variantKey;
-    let effectiveVariant = variant;
-    if (effectiveKey !== null && variant) {
-      if (!variantApplies(variant, ctx)) {
-        effectiveKey = null;
-        effectiveVariant = undefined;
-      }
-    }
+    const resolved = resolveAnswer(exp, raw, variant, ctx);
+    const effectiveKey = resolved.key;
     if (effectiveKey !== null) {
       const modes: Array<[string, DisplayMode]> = [
         [`ed:${exp.id}`, exp.display],
       ];
-      if (effectiveVariant) {
-        modes.push([`vd:${effectiveVariant.id}`, effectiveVariant.display]);
+      if (resolved.variant) {
+        modes.push([`vd:${resolved.variant.id}`, resolved.variant.display]);
       }
       const gated = modes.some(([, mode]) => isFrequencyMode(mode));
       if (gated) {
@@ -410,7 +464,8 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
       answer: { variantKey: effectiveKey, at: raw.at },
       variantId:
         effectiveKey !== null
-          ? (rawVariantId ?? (effectiveVariant ? String(effectiveVariant.id) : null))
+          ? (resolved.variantId ??
+            (resolved.variant ? String(resolved.variant.id) : null))
           : null,
     });
   }
@@ -469,19 +524,16 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
     needsTimezoneGate(exp, variant) &&
     !s.timezoneReady &&
     !s.timezoneFallback;
-  let variantFails = false;
+  let gated = false;
   if (!timezoneWaiting) {
     const ctx = buildContext(store, new Date(s.lastNow));
     if (!experienceApplies(exp, ctx)) return false;
-    if (raw.variantKey !== null && variant) {
-      if (!variantApplies(variant, ctx)) variantFails = true;
-    }
+    const resolved = resolveAnswer(exp, raw, variant, ctx);
+    gated =
+      resolved.key !== null &&
+      (isFrequencyMode(exp.display) ||
+        isFrequencyMode(resolved.variant?.display));
   }
-  const gated =
-    !variantFails &&
-    raw.variantKey !== null &&
-    (isFrequencyMode(exp.display) ||
-      isFrequencyMode(variant?.display));
   const frequencyWaiting = gated && s.frequencyReady === 'waiting';
   return timezoneWaiting || frequencyWaiting;
 }
