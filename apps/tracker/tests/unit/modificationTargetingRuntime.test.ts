@@ -418,6 +418,22 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toEqual([]);
   });
 
+  it('<intempt-variant> hides a changing slot at most 1 s', () => {
+    useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(999);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    expect(exposures).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
   it('<intempt-variant> RED releases to control 1 s after connect when no answer arrives', () => {
     const store = useSharedStore();
     defineVariantElement();
