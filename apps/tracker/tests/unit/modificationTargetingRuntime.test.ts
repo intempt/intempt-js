@@ -631,6 +631,26 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toEqual([]);
   });
 
+  it('<intempt-variant> a late answer in the view after a navigation with no answer stays control', async () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(store, payload([exp('e1')]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    stopRelease = startRelease(store);
+    vi.advanceTimersByTime(3000);
+    window.dispatchEvent(new Event('locationchange'));
+    await Promise.resolve();
+    handshake(store, [a('e1')]);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
   it('<intempt-variant> an SPA navigation after a rendered answer with none left shows control', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
