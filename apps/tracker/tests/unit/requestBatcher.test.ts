@@ -1361,6 +1361,100 @@ describe('RequestBatcher', () => {
     });
   });
 
+  describe('a flush asked for while a flush is building', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    /**
+     * Holds the next fillBatch() after it has read the queue, so the batch it
+     * returns is the one a flush built before anything queued during the hold.
+     */
+    function holdFirstFill() {
+      const queue: { fillBatch(n: number): Promise<unknown[]> } = (
+        batcher as any
+      ).queue;
+      const realFill = queue.fillBatch.bind(queue);
+      let filled!: () => void;
+      const reached = new Promise<void>((r) => (filled = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      vi.spyOn(queue, 'fillBatch').mockImplementationOnce(async (n: number) => {
+        const batch = await realFill(n);
+        filled();
+        await gate;
+        return batch;
+      });
+      return { reached, release };
+    }
+
+    it('sends an event queued during the build on the coalesced rerun, not on the next tick', async () => {
+      await batcher.start();
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-segment'));
+      void batcher.flush();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(1);
+      expect(JSON.stringify(sendCalls[0].data)).toContain('evt-segment');
+      batcher.stop();
+    });
+
+    it('coalesces a burst of flush calls made during the build into one rerun', async () => {
+      await batcher.start();
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-a'));
+      await batcher.enqueue(event('evt-b'));
+      void batcher.flush();
+      void batcher.flush();
+      void batcher.flush();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(1);
+      expect(JSON.stringify(sendCalls[0].data)).toContain('evt-a');
+      expect(JSON.stringify(sendCalls[0].data)).toContain('evt-b');
+      batcher.stop();
+    });
+
+    it('drops the requested rerun when the batcher is stopped during the build', async () => {
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-after-stop'));
+      void batcher.flush();
+      batcher.stop();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(0);
+    });
+
+    it('drops the requested rerun once the page is going away, and leaves the terminal state alone', async () => {
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-leaving'));
+      void batcher.flush();
+      batcher.pageGoingAway();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(0);
+      expect((batcher as any).pageTerminating).toBe(true);
+      batcher.stop();
+    });
+  });
+
   // --- Assertions from the measured mutation run (CHECKPOINT.md §3f) --------
   //
   // requestBatcher.ts held 95 survived + 15 no-coverage mutants after the

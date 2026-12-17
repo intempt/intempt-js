@@ -6,6 +6,10 @@ import {
   resolveCdnHost,
 } from '../modification/shared/configUrl.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
+import {
+  payloadIsSegmentGated,
+  setSegmentGated,
+} from '../modification/shared/segmentGate.ts';
 import { SDK_VERSION } from '../shared/version.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import type {
@@ -101,6 +105,7 @@ export async function init({
       }));
     if (!isDomainPayload(body)) {
       log.warn('config file missing or not v1; modification idle');
+      setSegmentGated(false);
       store.releaseRole('modification');
       return;
     }
@@ -108,6 +113,7 @@ export async function init({
     session?.stop();
     stopWiring?.();
     loaded = body;
+    setSegmentGated(payloadIsSegmentGated(body));
     resetTargetingRuntime(store);
     if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
     const flagDefs: Record<string, string> = {};
