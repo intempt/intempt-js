@@ -141,3 +141,11 @@ export function defineVariantElement(): void {
     },
   );
 }
+
+export function holdElements(): void {}
+
+export function markElementsReady(): void {}
+
+export function releaseHeldElements(): void {}
+
+export function resetElementHold(): void {}
