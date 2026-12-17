@@ -404,7 +404,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     vi.advanceTimersByTime(1);
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     expect(exposures).toEqual([]);
-    expect(store.get('answers')).toBeUndefined();
+    expect(store.get('answers')).toBeNull();
   });
 
   it('<intempt-variant> a late answer after the release keeps control and records no exposure', () => {

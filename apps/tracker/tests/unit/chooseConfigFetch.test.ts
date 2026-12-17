@@ -99,7 +99,17 @@ describe('choose init Content-Type guard (decision 123 D4)', () => {
           timeWindow: null,
           urlConditions: [],
           display: 'always',
-          variants: [],
+          variants: [
+            {
+              id: 'v1',
+              key: 'k1',
+              split: 100,
+              segmentId: -1,
+              device: 'all',
+              timeWindow: null,
+              urlConditions: [],
+            },
+          ],
           control: { split: 100 },
         },
       ],
