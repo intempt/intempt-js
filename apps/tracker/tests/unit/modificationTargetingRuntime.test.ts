@@ -737,7 +737,7 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       payload([
         exp('e1', {
           variants: [
-            ...pair(),
+            ...pair({}, { urlConditions: ['/c'] }),
             variantOf('v-e1-3', 'k3', { priority: 3, urlConditions: [] }),
             variantOf('v-e1-4', 'k4', { priority: 2, urlConditions: [] }),
           ],
@@ -797,7 +797,7 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       payload([
         exp('e1', {
           variants: [
-            ...pair(),
+            ...pair({}, { urlConditions: ['/c'] }),
             variantOf('v-e1-5', 'k5', {
               priority: 2,
               urlConditions: [],
@@ -810,6 +810,29 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
     );
     handshake(store, [a('e1')]);
     expect(store.get('answers')?.e1?.variantKey).toBe('k3');
+  });
+
+  it('skips a null-key variant when falling through and takes the next keyed one', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair({}, { urlConditions: ['/c'] }),
+            {
+              ...variantOf('v-e1-3', 'k3', { priority: 2, urlConditions: [] }),
+              key: null,
+            },
+            variantOf('v-e1-4', 'k4', { priority: 3, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k4');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-4' });
   });
 
   it('renders control when any variant lacks a priority (old payload file)', () => {

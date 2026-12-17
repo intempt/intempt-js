@@ -304,6 +304,7 @@ function fallThroughVariant(
   const ranked: Array<{ variant: PayloadVariant; priority: number }> = [];
   for (const variant of exp.variants) {
     if (typeof variant.priority !== 'number') return undefined;
+    if (variant.key === null) continue;
     ranked.push({ variant, priority: variant.priority });
   }
   ranked.sort(
