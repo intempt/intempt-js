@@ -62,7 +62,10 @@ export function defineVariantElement(): void {
             return;
           }
           if (gatePendingFor(store, id) || !hasAnswer(id, store)) {
-            hideAll();
+            // A rendered slot has no release timer left, so a removed answer falls back to control here.
+            if (this.phase === 'rendered' && !hasAnswer(id, store))
+              showMatching(this, null);
+            else hideAll();
             return;
           }
           this.phase = 'rendered';
