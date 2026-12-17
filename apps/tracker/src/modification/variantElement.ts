@@ -40,7 +40,8 @@ export function defineVariantElement(): void {
       // The hide budget runs from the first connect, so a re-attached element cannot re-arm it.
       private firstConnectAt: number | null = null;
       private releaseTimer: ReturnType<typeof setTimeout> | null = null;
-      // Set by a navigation on a released slot; the next answer for the new view takes the slot.
+      // Set by a navigation on a released slot for the answer that navigation promotes; cleared
+      // after its dispatch, so a later answer in the same view stays on control.
       private reopen = false;
 
       connectedCallback() {
@@ -98,7 +99,12 @@ export function defineVariantElement(): void {
         };
         const offExpose = store.subscribe('answers', expose);
         const onNav = (): void => {
-          if (this.phase === 'released') this.reopen = true;
+          if (this.phase === 'released') {
+            this.reopen = true;
+            queueMicrotask(() => {
+              this.reopen = false;
+            });
+          }
           render();
           expose();
         };
