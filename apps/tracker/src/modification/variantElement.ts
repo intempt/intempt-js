@@ -129,7 +129,11 @@ export function defineVariantElement(): void {
           }
         };
         window.addEventListener('locationchange', onNav);
+        // The parser connects the slot before it parses the children, so children added later are hidden here.
+        const childWatch = new MutationObserver(() => render());
+        childWatch.observe(this, { childList: true });
         this.off = () => {
+          childWatch.disconnect();
           offShow();
           offAnswers();
           offExpose();
