@@ -1,7 +1,6 @@
 import { exposeRendered } from './exposure.ts';
 import { getSharedStore } from './shared/store.ts';
 import {
-  LOAD_TIMEOUT_MS,
   getVariant,
   hasAnswer,
   markPresent,
@@ -11,6 +10,9 @@ import {
 import { gatePendingFor } from './targetingRuntime.ts';
 
 export const VARIANT_ELEMENT = 'intempt-variant';
+
+// Spec hide cap for a changing slot (PR-27); LOAD_TIMEOUT_MS stays the loader timeout.
+export const HIDE_CAP_MS = 1000;
 
 /**
  * `<intempt-variant experience-id="e1">` for static sites. Children carry
@@ -90,8 +92,7 @@ export function defineVariantElement(): void {
         if (this.firstConnectAt === null) this.firstConnectAt = Date.now();
         render();
         if (this.phase === 'pending') {
-          const remaining =
-            LOAD_TIMEOUT_MS - (Date.now() - this.firstConnectAt);
+          const remaining = HIDE_CAP_MS - (Date.now() - this.firstConnectAt);
           if (remaining <= 0) release();
           else this.releaseTimer = setTimeout(release, remaining);
         }

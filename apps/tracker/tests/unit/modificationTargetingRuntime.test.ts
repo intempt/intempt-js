@@ -434,7 +434,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toEqual([]);
   });
 
-  it('<intempt-variant> RED releases to control 1 s after connect when no answer arrives', () => {
+  it('<intempt-variant> releases to control 1 s after connect when no answer arrives', () => {
     const store = useSharedStore();
     defineVariantElement();
     const el = document.createElement(VARIANT_ELEMENT);
@@ -502,7 +502,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toEqual([]);
   });
 
-  it('<intempt-variant> RED a reconnect keeps the 1 s budget from the first connect', () => {
+  it('<intempt-variant> a reconnect keeps the 1 s budget from the first connect', () => {
     useSharedStore();
     defineVariantElement();
     const el = document.createElement(VARIANT_ELEMENT);
@@ -533,7 +533,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(vi.getTimerCount()).toBe(before);
   });
 
-  it('<intempt-variant> GUARD an answer before 1 s renders it once and the release never swaps it', () => {
+  it('<intempt-variant> an answer before 1 s renders it once and the release never swaps it', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
