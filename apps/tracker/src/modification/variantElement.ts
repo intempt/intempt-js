@@ -40,6 +40,8 @@ export function defineVariantElement(): void {
       // The hide budget runs from the first connect, so a re-attached element cannot re-arm it.
       private firstConnectAt: number | null = null;
       private releaseTimer: ReturnType<typeof setTimeout> | null = null;
+      // Set by a navigation on a released slot; the next answer for the new view takes the slot.
+      private reopen = false;
 
       connectedCallback() {
         const id = this.getAttribute('experience-id');
@@ -59,6 +61,17 @@ export function defineVariantElement(): void {
           showMatching(this, null);
         };
         const render = (): void => {
+          // The navigation listener can run before the pending answer is promoted (variant.ts),
+          // so the answer that lands after it is the one that reopens the slot.
+          if (
+            this.phase === 'released' &&
+            this.reopen &&
+            hasAnswer(id, store) &&
+            !gatePendingFor(store, id)
+          ) {
+            this.phase = 'rendered';
+            this.reopen = false;
+          }
           if (this.phase === 'released') {
             showMatching(this, null);
             return;
@@ -84,10 +97,17 @@ export function defineVariantElement(): void {
           }
         };
         const offExpose = store.subscribe('answers', expose);
+        const onNav = (): void => {
+          if (this.phase === 'released') this.reopen = true;
+          render();
+          expose();
+        };
+        window.addEventListener('locationchange', onNav);
         this.off = () => {
           offShow();
           offAnswers();
           offExpose();
+          window.removeEventListener('locationchange', onNav);
         };
         if (this.firstConnectAt === null) this.firstConnectAt = Date.now();
         render();
