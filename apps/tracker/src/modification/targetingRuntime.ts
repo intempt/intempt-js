@@ -450,12 +450,9 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
 
     const resolved = resolveAnswer(exp, raw, variant, ctx);
     const effectiveKey = resolved.key;
-    if (
-      effectiveKey === null &&
-      raw.variantKey !== null &&
-      !isPersonalization(exp)
-    ) {
-      // A served experiment arm that is missing here or does not apply: sticky, so control, no exposure.
+    if (effectiveKey === null && raw.variantKey !== null) {
+      // A served arm with no applicable variant here (sticky for experiments, no fall-through left for a
+      // personalization): control, and the visitor was not targeted, so no exposure.
       s.notApplicable.add(id);
     }
     if (effectiveKey !== null) {
