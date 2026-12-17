@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { modificationDevice } from '../../src/modification/device.ts';
 import {
   applyHandshake,
   replaceStagedAssignments,
@@ -252,7 +253,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     window.dispatchEvent(new Event('locationchange'));
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(store.get('answers')?.e1?.variantKey).toBeNull();
-    expect(exposures).toHaveLength(2);
+    expect(exposures).toHaveLength(1);
 
     window.history.replaceState({}, '', '/cart');
     window.dispatchEvent(new Event('locationchange'));
@@ -385,7 +386,126 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     const children = Array.from(el.children) as HTMLElement[];
     expect(children.map((c) => c.hidden)).toEqual([true, true]);
     vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+  });
+
+  it('<intempt-variant> releases to control 3 s after connect when no answer arrives', () => {
+    const store = useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(2999);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(1);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+    expect(store.get('answers')).toBeNull();
+  });
+
+  it('<intempt-variant> a late answer after the release keeps control and records no exposure', () => {
+    const store = useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    store.set('answers', { e1: { variantKey: 'k1', at: 1 } });
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
+  it('<intempt-variant> a late CONTROL answer after the release records no exposure', () => {
+    const store = useSharedStore();
+    stopRelease = startRelease(store);
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    store.set('answers', { e1: { variantKey: null, at: 1 } });
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
+  it('<intempt-variant> a reconnect keeps the 3 s budget from the first connect', () => {
+    useSharedStore();
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    vi.advanceTimersByTime(2000);
+    el.remove();
+    document.body.appendChild(el);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(999);
+    expect(children.map((c) => c.hidden)).toEqual([true, true]);
+    vi.advanceTimersByTime(1);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+  });
+
+  it('<intempt-variant> clears the release timer on disconnect', () => {
+    useSharedStore();
+    defineVariantElement();
+    const before = vi.getTimerCount();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    expect(vi.getTimerCount()).toBe(before + 1);
+    el.remove();
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
+  it('<intempt-variant> an answer before 3 s renders it once and the release never swaps it', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    reconcile(store);
+    vi.advanceTimersByTime(1000);
+    handshake(store, [a('e1')]);
     expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+    vi.advanceTimersByTime(3000);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
+  });
+
+  it('<intempt-variant> a served control answer before 3 s shows control and records its exposure', () => {
+    const store = useSharedStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    reconcile(store);
+    handshake(store, [a('e1', null)]);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
     expect(exposures).toHaveLength(1);
   });
 
@@ -658,5 +778,534 @@ describe('full SSE set replaces assignments (S3)', () => {
 
     expect(store.get('assignments')?.e1).toBeUndefined();
     expect(store.get('answers')?.e1).toBeUndefined();
+  });
+});
+
+describe('personalization fall-through to the staging pick (UC-044)', () => {
+  const otherDevice = () =>
+    modificationDevice() === 'mobile' ? 'desktop' : 'mobile';
+  // V1 (the server's pick) is '/b'-only; V2 is '/a'-only. On /a, V1 fails and V2 must render.
+  const pair = (
+    v1: Partial<PayloadVariant> = {},
+    v2: Partial<PayloadVariant> = {},
+  ) => [
+    variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/b'], ...v1 }),
+    variantOf('v-e1-2', 'k2', { priority: 2, urlConditions: ['/a'], ...v2 }),
+  ];
+
+  it('serves the next variant that applies when the assigned one fails its URL', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-2' });
+  });
+
+  it('keeps the assigned variant when it applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/b');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1' });
+  });
+
+  it('skips a variant on another device and takes the next one that applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    const device = otherDevice();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair({ urlConditions: [], device }, { urlConditions: [] }),
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+
+  it('skips a windowed variant outside its window and takes the next one that applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair(
+            {
+              urlConditions: [],
+              timeWindow: { days: null, from: 15 * 3600, to: 16 * 3600 },
+            },
+            { urlConditions: [] },
+          ),
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+
+  it('chooses the lowest priority among the variants that apply', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair({}, { urlConditions: ['/c'] }),
+            variantOf('v-e1-3', 'k3', { priority: 3, urlConditions: [] }),
+            variantOf('v-e1-4', 'k4', { priority: 2, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k4');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-4' });
+  });
+
+  it('breaks equal priorities by variant id, numerically', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/b'] }),
+            variantOf('v-e1-10', 'k10', { priority: 2, urlConditions: [] }),
+            variantOf('v-e1-9', 'k9', { priority: 2, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k9');
+  });
+
+  it('renders control when no variant applies', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { variants: pair({}, { urlConditions: ['/c'] }) })]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+  });
+
+  it('keeps a server control answer as control even when a variant would apply', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1', null)]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+  });
+
+  it('skips a segment-ineligible variant', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair({}, { urlConditions: ['/c'] }),
+            variantOf('v-e1-5', 'k5', {
+              priority: 2,
+              urlConditions: [],
+              segmentId: 5,
+            }),
+            variantOf('v-e1-3', 'k3', { priority: 3, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k3');
+  });
+
+  it('skips a null-key variant when falling through and takes the next keyed one', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair({}, { urlConditions: ['/c'] }),
+            {
+              ...variantOf('v-e1-3', 'k3', { priority: 2, urlConditions: [] }),
+              key: null,
+            },
+            variantOf('v-e1-4', 'k4', { priority: 3, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k4');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-4' });
+  });
+
+  it('renders control when any variant lacks a priority (old payload file)', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair(),
+            variantOf('v-e1-2', 'k2', { urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+  });
+
+  it('renders control when any variant has a null priority', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            ...pair(),
+            variantOf('v-e1-2', 'k2', { priority: null, urlConditions: [] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+  });
+
+  it('never falls through for an experiment: the sticky arm renders control', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { type: 'experiment', variants: pair() })]),
+    );
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+  });
+
+  it('exposes the variant that rendered after a fall-through (key and id agree)', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
+    handshake(store, [a('e1')]);
+    exposeRendered('e1', 'block', store);
+    expect(exposures).toHaveLength(1);
+    expect(exposures[0]).toMatchObject({
+      experienceId: 'e1',
+      variantKey: 'k2',
+      variantId: 'v-e1-2',
+    });
+  });
+
+  it('waits for the timezone before a fall-through reaches a windowed variant', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair(
+            {},
+            { timeWindow: { days: null, from: 9 * 3600, to: 14 * 3600 } },
+          ),
+        }),
+      ]),
+    );
+    reconcile(store);
+    expect(store.get('answers')).toEqual({});
+    expect(gatePendingFor(store, 'e1')).toBe(true);
+
+    onHandshakeApplied(store, 'UTC');
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+
+  it('withholds a fall-through to a once variant until frequency state settles', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { variants: pair({}, { display: 'once' }) })]),
+    );
+    reconcile(store);
+    expect(store.get('answers')).toEqual({});
+    expect(gatePendingFor(store, 'e1')).toBe(true);
+  });
+
+  it('gates on the chosen variant display, not the assigned one', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: pair({ display: 'once' }, { display: 'always' }),
+        }),
+      ]),
+    );
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+  });
+});
+
+describe('experiment arm renders only where it applies (EXPURL)', () => {
+  const twoArms = (id: string) => [
+    variantOf(`${id}-a`, 'k1', { urlConditions: ['/a'] }),
+    variantOf(`${id}-b`, 'k2', { urlConditions: ['/b'] }),
+  ];
+
+  it('an experiment arm missing from the payload renders control and records no exposure', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const control = vi.fn();
+    const block = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { type: 'experiment', variants: twoArms('e1') })]),
+    );
+    variant('e1', { control, k1: block });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k2', 'v-missing')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+    expect(block).not.toHaveBeenCalled();
+    expect(exposures).toEqual([]);
+  });
+
+  it('an experiment arm whose URL does not apply renders control on that page, for arm A and arm B', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const blockA = vi.fn();
+    const blockB = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', { type: 'experiment', variants: twoArms('e1') }),
+        exp('e2', { type: 'experiment', variants: twoArms('e2') }),
+      ]),
+    );
+    variant('e1', 'k1', blockA);
+    variant('e2', 'k2', blockB);
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k1', 'e1-a'), a('e2', 'k2', 'e2-b')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('answers')?.e2?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
+    expect(blockA).not.toHaveBeenCalled();
+    expect(blockB).not.toHaveBeenCalled();
+    expect(exposures).toEqual([]);
+  });
+
+  it('a non-applying experiment with a served control records no exposure on its block path', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const control = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    variant('e1', { control, k1: vi.fn() });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', null)]);
+    expect(control).toHaveBeenCalledTimes(1);
+    expect(exposures).toEqual([]);
+  });
+
+  it('<intempt-variant> a served control on a non-applying experiment records no exposure while its element is present', () => {
+    const store = useSharedStore();
+    window.history.replaceState({}, '', '/c');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    defineVariantElement();
+    const el = document.createElement(VARIANT_ELEMENT);
+    el.setAttribute('experience-id', 'e1');
+    el.innerHTML = '<p variant="control"></p><p variant="k1"></p>';
+    document.body.appendChild(el);
+    const children = Array.from(el.children) as HTMLElement[];
+    handshake(store, [a('e1', null)]);
+    expect(children.map((c) => c.hidden)).toEqual([false, true]);
+    expect(exposures).toEqual([]);
+  });
+
+  it('loadVariant on a served control for a non-applying experiment returns null and records no exposure', async () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1', null)]);
+    expect(await loadVariant('e1', { store })).toBeNull();
+    expect(exposures).toEqual([]);
+  });
+
+  it('a personalization with no applicable variant renders control and records no exposure', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    const control = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/a'] }),
+            variantOf('v-e1-2', 'k2', { priority: 2, urlConditions: ['/b'] }),
+          ],
+        }),
+      ]),
+    );
+    variant('e1', { control, k1: vi.fn() });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(control).toHaveBeenCalledTimes(1);
+    expect(exposures).toEqual([]);
+  });
+
+  it('a split control on an applying experiment still exposes control', () => {
+    const store = newStore();
+    const control = vi.fn();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', { type: 'experiment', variants: [variantOf('v-e1', 'k1')] }),
+      ]),
+    );
+    variant('e1', { control, k1: vi.fn() });
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', null)]);
+    expect(control).toHaveBeenCalledTimes(1);
+    expect(exposures).toEqual([
+      expect.objectContaining({ experienceId: 'e1', variantKey: null }),
+    ]);
+  });
+
+  it('a personalization whose served variant is missing from the payload falls through to the next applying variant', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          variants: [
+            variantOf('v-e1', 'k1', { priority: 1, urlConditions: ['/b'] }),
+            variantOf('v-e1-2', 'k2', { priority: 2, urlConditions: ['/a'] }),
+          ],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1', 'k9', 'v-missing')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1-2' });
+  });
+
+  it('a suppressed exposure does not swallow a later applicable exposure on the same page view', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+      ]),
+    );
+    handshake(store, [a('e1', 'k1')]);
+    expect(exposeRendered('e1', 'block', store)).toBe(false);
+    expect(exposures).toEqual([]);
+
+    window.history.replaceState({}, '', '/a');
+    reconcile(store);
+    expect(exposeRendered('e1', 'block', store)).toBe(true);
+    expect(exposures).toEqual([
+      expect.objectContaining({ experienceId: 'e1', variantKey: 'k1' }),
+    ]);
+  });
+
+  it('navigating from a non-applying page to an applying one exposes the variant arm and the control arm', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/c');
+    setRuntimePayload(
+      store,
+      payload([
+        exp('e1', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e1', 'k1')],
+        }),
+        exp('e2', {
+          type: 'experiment',
+          urlConditions: ['/a'],
+          variants: [variantOf('v-e2', 'k1')],
+        }),
+      ]),
+    );
+    variant('e1', 'k1', vi.fn());
+    variant('e2', 'k1', vi.fn());
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1', 'k1'), a('e2', null)]);
+    expect(exposures).toEqual([]);
+
+    window.history.replaceState({}, '', '/a');
+    window.dispatchEvent(new Event('locationchange'));
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('answers')?.e2?.variantKey).toBeNull();
+    expect(exposures).toHaveLength(2);
+    expect(exposures).toContainEqual(
+      expect.objectContaining({ experienceId: 'e1', variantKey: 'k1' }),
+    );
+    expect(exposures).toContainEqual(
+      expect.objectContaining({ experienceId: 'e2', variantKey: null }),
+    );
   });
 });

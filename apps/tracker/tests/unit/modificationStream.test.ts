@@ -81,7 +81,10 @@ describe('attachStream', () => {
     const s = fakeStream();
     attachStream(s, store, () => 5);
     s.emit('segments', { segments: [1], arms: [a('e1', 'k', 'v1')], ts: 1 });
-    s.emit('assignments', { assignments: [a('e2', null, null)] });
+    // The server sends the full set on each event (S3, a77f88b), so e1 is repeated.
+    s.emit('assignments', {
+      assignments: [a('e1', 'k', 'v1'), a('e2', null, null)],
+    });
     expect(store.get('answers')).toBeNull();
     expect(store.get('segments')).toBeNull();
     expect(store.get('pendingSegments')).toEqual({ ids: [1], at: 5 });

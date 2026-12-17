@@ -1,6 +1,13 @@
 import { exposeRendered } from './exposure.ts';
 import { getSharedStore } from './shared/store.ts';
-import { getVariant, hasAnswer, markPresent, onVariant } from './variant.ts';
+import {
+  LOAD_TIMEOUT_MS,
+  getVariant,
+  hasAnswer,
+  markPresent,
+  onVariant,
+  silenceExposure,
+} from './variant.ts';
 import { gatePendingFor } from './targetingRuntime.ts';
 
 export const VARIANT_ELEMENT = 'intempt-variant';
@@ -27,6 +34,10 @@ export function defineVariantElement(): void {
     class extends HTMLElement {
       private off: (() => void) | null = null;
       private unmark: (() => void) | null = null;
+      private phase: 'pending' | 'rendered' | 'released' = 'pending';
+      // The hide budget runs from the first connect, so a re-attached element cannot re-arm it.
+      private firstConnectAt: number | null = null;
+      private releaseTimer: ReturnType<typeof setTimeout> | null = null;
 
       connectedCallback() {
         const id = this.getAttribute('experience-id');
@@ -38,11 +49,24 @@ export function defineVariantElement(): void {
             (child as HTMLElement).hidden = true;
           }
         };
+        const release = (): void => {
+          this.releaseTimer = null;
+          if (this.phase !== 'pending') return;
+          this.phase = 'released';
+          silenceExposure(id);
+          showMatching(this, null);
+        };
         const render = (): void => {
+          if (this.phase === 'released') {
+            showMatching(this, null);
+            return;
+          }
           if (gatePendingFor(store, id) || !hasAnswer(id, store)) {
             hideAll();
             return;
           }
+          this.phase = 'rendered';
+          this.clearRelease();
           showMatching(this, getVariant(id, store));
         };
         const offShow = onVariant(id, () => render());
@@ -50,7 +74,9 @@ export function defineVariantElement(): void {
         // this subscription also releases the pending hold when the gate settles to control.
         const offAnswers = store.subscribe('answers', render);
         const expose = (): void => {
-          if (hasAnswer(id, store)) exposeRendered(id, 'block', store);
+          if (this.phase !== 'released' && hasAnswer(id, store)) {
+            exposeRendered(id, 'block', store);
+          }
         };
         const offExpose = store.subscribe('answers', expose);
         this.off = () => {
@@ -58,7 +84,14 @@ export function defineVariantElement(): void {
           offAnswers();
           offExpose();
         };
+        if (this.firstConnectAt === null) this.firstConnectAt = Date.now();
         render();
+        if (this.phase === 'pending') {
+          const remaining =
+            LOAD_TIMEOUT_MS - (Date.now() - this.firstConnectAt);
+          if (remaining <= 0) release();
+          else this.releaseTimer = setTimeout(release, remaining);
+        }
         expose();
       }
 
@@ -67,6 +100,13 @@ export function defineVariantElement(): void {
         this.off = null;
         this.unmark?.();
         this.unmark = null;
+        this.clearRelease();
+      }
+
+      private clearRelease(): void {
+        if (this.releaseTimer === null) return;
+        clearTimeout(this.releaseTimer);
+        this.releaseTimer = null;
       }
     },
   );

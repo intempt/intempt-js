@@ -34,6 +34,8 @@ interface TargetingPageState {
   waiters: Set<() => void>;
   /** Timestamp of the last reconcile, shared by gate checks for boundary parity. */
   lastNow: number;
+  /** Experiences whose served arm does not apply on this page: they render control with no exposure. */
+  notApplicable: Set<string>;
 }
 
 const states = new WeakMap<Store, TargetingPageState>();
@@ -52,6 +54,7 @@ function state(store: Store): TargetingPageState {
       frequencyTimer: null,
       waiters: new Set(),
       lastNow: Date.now(),
+      notApplicable: new Set(),
     };
     states.set(store, s);
     liveStates.add(s);
@@ -93,6 +96,7 @@ export function resetTargetingRuntime(store?: Store): void {
     clearTimer(s.timezoneTimer);
     clearTimer(s.frequencyTimer);
     s.payload = null;
+    s.notApplicable.clear();
     notify(s);
     s.waiters.clear();
   }
@@ -277,11 +281,75 @@ function findVariant(
   return undefined;
 }
 
+/** Only personalizations fall through to another variant; experiments keep their sticky arm. */
+function isPersonalization(exp: PayloadExperience): boolean {
+  return exp.type === 'personalization';
+}
+
 function needsTimezoneGate(
   exp: PayloadExperience,
   variant: PayloadVariant | undefined,
 ): boolean {
-  return Boolean(exp.timeWindow || variant?.timeWindow);
+  if (exp.timeWindow || variant?.timeWindow) return true;
+  // A fall-through can reach any windowed variant, so the gate covers all of them.
+  return (
+    isPersonalization(exp) && exp.variants.some((v) => Boolean(v.timeWindow))
+  );
+}
+
+/**
+ * Staging parity: the lowest-priority variant that still applies here (segment, device, window,
+ * URL). A variant without a priority (old payload file or null) means no fall-through: control.
+ */
+function fallThroughVariant(
+  exp: PayloadExperience,
+  ctx: TargetingContext,
+): PayloadVariant | undefined {
+  const ranked: Array<{ variant: PayloadVariant; priority: number }> = [];
+  for (const variant of exp.variants) {
+    if (typeof variant.priority !== 'number') return undefined;
+    if (variant.key === null) continue;
+    ranked.push({ variant, priority: variant.priority });
+  }
+  ranked.sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      a.variant.id.localeCompare(b.variant.id, undefined, { numeric: true }),
+  );
+  return ranked.find(({ variant }) => variantApplies(variant, ctx))?.variant;
+}
+
+interface ResolvedAnswer {
+  key: string | null;
+  variant: PayloadVariant | undefined;
+  variantId: string | null;
+}
+
+/**
+ * The answer this page renders. The server's assigned variant when it applies here; otherwise, for a
+ * personalization, the fall-through variant. Key, id and display all come from the variant that renders.
+ */
+function resolveAnswer(
+  exp: PayloadExperience,
+  raw: RawAssignment,
+  variant: PayloadVariant | undefined,
+  ctx: TargetingContext,
+): ResolvedAnswer {
+  const rawVariantId =
+    raw.variantId === null || raw.variantId === undefined
+      ? null
+      : String(raw.variantId);
+  if (
+    raw.variantKey === null ||
+    (variant !== undefined && variantApplies(variant, ctx))
+  ) {
+    return { key: raw.variantKey, variant, variantId: rawVariantId };
+  }
+  const next = isPersonalization(exp)
+    ? fallThroughVariant(exp, ctx)
+    : undefined;
+  if (!next) return { key: null, variant: undefined, variantId: null };
+  return { key: next.key, variant: next, variantId: String(next.id) };
 }
 
 function isFrequencyMode(mode: string | undefined): boolean {
@@ -335,6 +403,7 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
   if (!store.active) return;
   const s = state(store);
   s.lastNow = nowMs;
+  s.notApplicable.clear();
   const payload = s.payload;
   const now = new Date(nowMs);
   const rawMap = store.get('assignments') ?? {};
@@ -369,6 +438,7 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
     const ctx = buildContext(store, now);
     if (!experienceApplies(exp, ctx)) {
       // Present in the payload but not targeted here: render control (original page).
+      s.notApplicable.add(id);
       candidates.push({
         id,
         priority: raw.priority ?? exp.priority ?? null,
@@ -378,20 +448,19 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
       continue;
     }
 
-    let effectiveKey = raw.variantKey;
-    let effectiveVariant = variant;
-    if (effectiveKey !== null && variant) {
-      if (!variantApplies(variant, ctx)) {
-        effectiveKey = null;
-        effectiveVariant = undefined;
-      }
+    const resolved = resolveAnswer(exp, raw, variant, ctx);
+    const effectiveKey = resolved.key;
+    if (effectiveKey === null && raw.variantKey !== null) {
+      // A served arm with no applicable variant here (sticky for experiments, no fall-through left for a
+      // personalization): control, and the visitor was not targeted, so no exposure.
+      s.notApplicable.add(id);
     }
     if (effectiveKey !== null) {
       const modes: Array<[string, DisplayMode]> = [
         [`ed:${exp.id}`, exp.display],
       ];
-      if (effectiveVariant) {
-        modes.push([`vd:${effectiveVariant.id}`, effectiveVariant.display]);
+      if (resolved.variant) {
+        modes.push([`vd:${resolved.variant.id}`, resolved.variant.display]);
       }
       const gated = modes.some(([, mode]) => isFrequencyMode(mode));
       if (gated) {
@@ -410,7 +479,8 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
       answer: { variantKey: effectiveKey, at: raw.at },
       variantId:
         effectiveKey !== null
-          ? (rawVariantId ?? (effectiveVariant ? String(effectiveVariant.id) : null))
+          ? (resolved.variantId ??
+            (resolved.variant ? String(resolved.variant.id) : null))
           : null,
     });
   }
@@ -446,6 +516,11 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
   store.set('answers', answers);
 }
 
+/** True when this experience's served arm does not apply on the current page (control, no exposure). */
+export function isNotApplicable(store: Store, experienceId: string): boolean {
+  return state(store).notApplicable.has(String(experienceId));
+}
+
 /** True when this experience's effective answer is withheld waiting for the handshake context. */
 export function gatePendingFor(store: Store, experienceId: string): boolean {
   if (!store.active) return false;
@@ -469,19 +544,16 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
     needsTimezoneGate(exp, variant) &&
     !s.timezoneReady &&
     !s.timezoneFallback;
-  let variantFails = false;
+  let gated = false;
   if (!timezoneWaiting) {
     const ctx = buildContext(store, new Date(s.lastNow));
     if (!experienceApplies(exp, ctx)) return false;
-    if (raw.variantKey !== null && variant) {
-      if (!variantApplies(variant, ctx)) variantFails = true;
-    }
+    const resolved = resolveAnswer(exp, raw, variant, ctx);
+    gated =
+      resolved.key !== null &&
+      (isFrequencyMode(exp.display) ||
+        isFrequencyMode(resolved.variant?.display));
   }
-  const gated =
-    !variantFails &&
-    raw.variantKey !== null &&
-    (isFrequencyMode(exp.display) ||
-      isFrequencyMode(variant?.display));
   const frequencyWaiting = gated && s.frequencyReady === 'waiting';
   return timezoneWaiting || frequencyWaiting;
 }

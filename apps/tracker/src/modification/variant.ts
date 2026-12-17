@@ -38,6 +38,7 @@ interface ReleaseState {
   present: Map<string, number>;
   released: Map<string, { key: string | null; cleanup?: () => void }>;
   release: ((experienceId: string) => void) | null;
+  silenced: Set<string>;
 }
 
 const STATE_KEY = '__intemptVariantRelease';
@@ -53,7 +54,16 @@ function state(): ReleaseState {
     present: new Map(),
     released: new Map(),
     release: null,
+    silenced: new Set(),
   });
+}
+
+/**
+ * An `<intempt-variant>` that gave up waiting and showed control stops exposing this experience
+ * for the page view, every arm included, so late answers cannot skew the arm split.
+ */
+export function silenceExposure(experienceId: string): void {
+  state().silenced.add(experienceId);
 }
 
 /** Tests only. */
@@ -63,6 +73,7 @@ export function clearVariantRegistry(): void {
   s.blocks.clear();
   s.present.clear();
   s.released.clear();
+  s.silenced.clear();
 }
 
 /**
@@ -151,12 +162,14 @@ export function startRelease(store: Store = getSharedStore()): () => void {
         return;
       }
       dispatchVariant({ experienceId, variantKey: key });
-      exposeRendered(experienceId, 'block', store);
+      if (!s.silenced.has(experienceId))
+        exposeRendered(experienceId, 'block', store);
       return;
     }
     if (
       key === null &&
-      (s.blocks.has(experienceId) || s.present.has(experienceId))
+      (s.blocks.has(experienceId) || s.present.has(experienceId)) &&
+      !s.silenced.has(experienceId)
     ) {
       exposeRendered(experienceId, 'block', store);
     }

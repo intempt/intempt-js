@@ -3,7 +3,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { isPreviewing } from './shared/preview.ts';
 import { getSharedStore, type Store } from './shared/store.ts';
 import { getAssignment } from './assignments.ts';
-import { markRendered } from './targetingRuntime.ts';
+import { isNotApplicable, markRendered } from './targetingRuntime.ts';
 
 const log = createLogger('Modification');
 
@@ -36,6 +36,8 @@ export function exposeRendered(
     return false;
   }
   if (exposed.has(experienceId)) return false;
+  // Before the dedupe add: a suppressed call must not block a later applicable exposure on this page view.
+  if (isNotApplicable(store, experienceId)) return false;
   exposed.add(experienceId);
 
   const assignment = getAssignment(store, experienceId);
