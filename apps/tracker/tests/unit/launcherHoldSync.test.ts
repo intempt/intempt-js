@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runLauncher, type LauncherDeps } from '../../src/entries/launcher.ts';
-import { resetElementHold } from '../../src/modification/variantElement.ts';
+import {
+  releaseHeldElements,
+  resetElementHold,
+} from '../../src/modification/variantElement.ts';
 
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_HOST = 'https://cdn.example.com/';
@@ -43,9 +46,27 @@ function mountSlot(): HTMLElement[] {
   return Array.from(slot.children) as HTMLElement[];
 }
 
+function mountEmptySlot(): HTMLElement {
+  const slot = document.createElement('intempt-variant');
+  slot.setAttribute('experience-id', 'e1');
+  document.body.appendChild(slot);
+  return slot;
+}
+
+function variantChildren(): HTMLElement[] {
+  const control = document.createElement('span');
+  control.setAttribute('variant', 'control');
+  const v1 = document.createElement('span');
+  v1.setAttribute('variant', 'v1');
+  return [control, v1];
+}
+
 const hidden = (kids: HTMLElement[]): boolean[] => kids.map((k) => k.hidden);
 
 const EXIT_WINDOW_MS = 100;
+
+const nextTask = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   document.body.innerHTML = '';
@@ -73,6 +94,45 @@ describe('launcher holds slots from its own start', () => {
     const later = mountSlot();
     expect(hidden(inPage)).toEqual([true, true]);
     expect(hidden(later)).toEqual([true, true]);
+  });
+
+  // The parser connects a slot before it parses its children: the children arrive after the hold.
+  it('holds children that are parsed into a slot after the launcher runs', async () => {
+    runLauncher(CONFIG, deps({ fetchConfig: () => new Promise(() => {}) }));
+    const slot = mountEmptySlot();
+    slot.append(...variantChildren());
+    await Promise.resolve();
+    expect(hidden(Array.from(slot.children) as HTMLElement[])).toEqual([
+      true,
+      true,
+    ]);
+  });
+
+  it('holds children that arrive in a later task too', async () => {
+    runLauncher(CONFIG, deps({ fetchConfig: () => new Promise(() => {}) }));
+    const slot = mountEmptySlot();
+    const [control, v1] = variantChildren();
+    slot.append(control);
+    await nextTask();
+    expect(control.hidden).toBe(true);
+    slot.append(v1);
+    await nextTask();
+    expect(hidden(Array.from(slot.children) as HTMLElement[])).toEqual([
+      true,
+      true,
+    ]);
+  });
+
+  it('shows control for a child parsed after the release, and hides the variants', async () => {
+    runLauncher(CONFIG, deps({ fetchConfig: () => new Promise(() => {}) }));
+    const slot = mountEmptySlot();
+    releaseHeldElements();
+    slot.append(...variantChildren());
+    await Promise.resolve();
+    expect(hidden(Array.from(slot.children) as HTMLElement[])).toEqual([
+      false,
+      true,
+    ]);
   });
 
   // Well under the 1 s cap: only an exit-path release can turn the slot to control in this window.
