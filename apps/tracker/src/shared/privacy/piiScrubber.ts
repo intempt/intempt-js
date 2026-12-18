@@ -221,6 +221,17 @@ export type PiiScrubber = <T>(payload: T) => T;
 const MAX_DEPTH = 12;
 
 /**
+ * Keys never copied onto a rebuilt object. Assigning `output['__proto__']` swaps
+ * the output's prototype, and `constructor`/`prototype` are the other usual
+ * prototype-pollution vectors for attacker-shaped (e.g. `JSON.parse`d) payloads.
+ */
+const UNSAFE_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+/**
  * Build a scrubber. When `enabled` is not `true` the returned function is the
  * identity function — the disabled path costs one closure call and no traversal,
  * so the default configuration pays essentially nothing for this module.
@@ -306,6 +317,10 @@ export function createPiiScrubber(
       const output: Record<string, unknown> = {};
 
       for (const key of Object.keys(source)) {
+        if (UNSAFE_KEYS.has(key)) {
+          continue;
+        }
+
         const normalized = key.toLowerCase();
 
         if (exemptKeys.has(normalized)) {

@@ -526,3 +526,31 @@ describe('depth cap boundary', () => {
     expect(result).toContain('a@b.com');
   });
 });
+
+describe('prototype-pollution keys', () => {
+  it.each(['__proto__', 'constructor', 'prototype'])(
+    'drops an own "%s" key instead of copying it onto the output',
+    (key) => {
+      const payload = JSON.parse(
+        `{"${key}": {"polluted": "yes"}, "note": "kept"}`,
+      ) as Record<string, unknown>;
+
+      const result = scrub(payload) as Record<string, unknown>;
+
+      expect(Object.prototype.hasOwnProperty.call(result, key)).toBe(false);
+      expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(result.note).toBe('kept');
+    },
+  );
+
+  it('drops the keys at depth too', () => {
+    const payload = JSON.parse('{"a": {"b": {"__proto__": {"x": 1}, "c": 1}}}');
+
+    const result = scrub(payload) as { a: { b: Record<string, unknown> } };
+
+    expect(Object.getPrototypeOf(result.a.b)).toBe(Object.prototype);
+    expect((result.a.b as { x?: number }).x).toBeUndefined();
+    expect(result.a.b.c).toBe(1);
+  });
+});
