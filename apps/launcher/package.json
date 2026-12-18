@@ -18,7 +18,7 @@
     "@intempt/config": "workspace:*",
     "@intempt/test-utils": "workspace:*",
     "@types/node": "^20.12.5",
-    "jsdom": "^30.0.1",
+    "jsdom": "^30.1.3",
     "prettier": "^3.9.6",
     "typescript": "^5.4.4",
     "vite": "^6.4.6",
