@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { CHOOSE_FILE } from '../../src/modification/hideContract.ts';
 
 // INT-8179: the legacy frozen bundle ran a variant's `changes[].js` as an inline <script>
 // (createElement('script') + textContent). The launcher must never execute a payload
@@ -46,12 +47,67 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-function scan(text: string): { sink: string; line: number }[] {
+function scan(text: string): { sink: string; line: number; index: number }[] {
   return SINKS.flatMap(({ name, pattern }) =>
     [...text.matchAll(pattern)].map((m) => ({
       sink: name,
       line: lineOf(text, m.index ?? 0),
+      index: m.index ?? 0,
     })),
+  );
+}
+
+// Named exemption (ANS-FIX-NF-2-R5): the lazy choose loader is the one place a second script is
+// injected. It is exempt only while it keeps its reviewed shape; any other shape is refused.
+const EXEMPT_FILE = 'src/entries/launcher.ts';
+const EXEMPT_FN = 'loadChooseFile';
+const EXEMPT_SINKS = ['script-element', 'script-src'];
+const EXEMPT_CALL =
+  'loadChooseFile(new URL(`v1/' + CHOOSE_FILE + '`, cdnHost).href)';
+
+function functionSpan(
+  text: string,
+  name: string,
+): { start: number; end: number } | null {
+  const defs = [
+    ...text.matchAll(new RegExp(`^(?:export )?function ${name}\\b`, 'gm')),
+  ];
+  if (defs.length !== 1) return null;
+  const start = defs[0].index ?? 0;
+  const close = text.indexOf('\n}', start);
+  return close < 0 ? null : { start, end: close + 2 };
+}
+
+// Holds only for the reviewed shape: one definition, exactly one element and one src assignment
+// of the url parameter inside it, and the single call site built from CHOOSE_FILE.
+function exemptionHolds(text: string): boolean {
+  const span = functionSpan(text, EXEMPT_FN);
+  if (!span) return false;
+  const body = text.slice(span.start, span.end);
+  const sinks = scan(body)
+    .map((h) => h.sink)
+    .sort();
+  const shaped =
+    sinks.join(',') === [...EXEMPT_SINKS].sort().join(',') &&
+    body.includes('script.src = url;');
+  const calls = text.split(`${EXEMPT_FN}(`).length - 1;
+  return shaped && calls === 2 && text.includes(EXEMPT_CALL);
+}
+
+// Hits that remain after the named exemption, as the guard reports them.
+function unexempted(text: string, file: string) {
+  const span =
+    file === EXEMPT_FILE && exemptionHolds(text)
+      ? functionSpan(text, EXEMPT_FN)
+      : null;
+  return scan(text).filter(
+    (h) =>
+      !(
+        span &&
+        EXEMPT_SINKS.includes(h.sink) &&
+        h.index >= span.start &&
+        h.index < span.end
+      ),
   );
 }
 
@@ -63,9 +119,13 @@ describe('INT-8179: no code-execution sink under apps/tracker/src', () => {
   it('no source file contains an execution sink (file:line)', () => {
     const hits = new Map<string, string>();
     for (const file of sourceFiles(SRC)) {
-      for (const { sink, line } of scan(readFileSync(file, 'utf8'))) {
-        const location = `${relative(TRACKER, file)}:${line}`;
-        if (!hits.has(location)) hits.set(location, sink);
+      const location = relative(TRACKER, file);
+      for (const { sink, line } of unexempted(
+        readFileSync(file, 'utf8'),
+        location,
+      )) {
+        const at = `${location}:${line}`;
+        if (!hits.has(at)) hits.set(at, sink);
       }
     }
     expect([...hits].map(([location, sink]) => `${location} ${sink}`)).toEqual(
@@ -121,4 +181,41 @@ describe('INT-8179: sink matcher self-test', () => {
       expect(scan(code)).toEqual([]);
     });
   }
+});
+
+describe('INT-8179: named exemption for the lazy choose loader only', () => {
+  const real = readFileSync(resolve(SRC, 'entries/launcher.ts'), 'utf8');
+
+  it('the real loader is exempt in its reviewed shape, and nothing else in the file is', () => {
+    expect(exemptionHolds(real)).toBe(true);
+    expect(unexempted(real, EXEMPT_FILE)).toEqual([]);
+  });
+
+  it('a second script element outside the loader is still refused', () => {
+    const text = `${real}\nexport function leak(u: string) {\n  document.createElement('script').src = u;\n}\n`;
+    expect(exemptionHolds(text)).toBe(true);
+    expect(unexempted(text, EXEMPT_FILE).map((h) => h.sink)).toEqual(
+      expect.arrayContaining(['script-element', 'script-src']),
+    );
+  });
+
+  it('a loader that sets src from a payload-derived value is refused', () => {
+    const text = real.replace('script.src = url;', 'script.src = payload.url;');
+    expect(text).not.toBe(real);
+    expect(exemptionHolds(text)).toBe(false);
+    expect(unexempted(text, EXEMPT_FILE).map((h) => h.sink)).toEqual(
+      expect.arrayContaining(['script-element', 'script-src']),
+    );
+  });
+
+  it('a second call site that is not built from CHOOSE_FILE is refused', () => {
+    const text = real.replace(EXEMPT_CALL, 'loadChooseFile(payload.url)');
+    expect(text).not.toBe(real);
+    expect(exemptionHolds(text)).toBe(false);
+    expect(unexempted(text, EXEMPT_FILE).length).toBeGreaterThan(0);
+  });
+
+  it('the same loader shape in another file gets no exemption', () => {
+    expect(unexempted(real, 'src/entries/other.ts').length).toBeGreaterThan(0);
+  });
 });
