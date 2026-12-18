@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CHOOSE_CONTRACT_VERSION,
+  CHOOSE_FILE,
+  CHOOSE_GLOBAL,
+} from '../../src/modification/hideContract.ts';
 
 const { initTracker, initChoose } = vi.hoisted(() => ({
   initTracker: vi.fn(() => ({})),
@@ -29,9 +34,26 @@ async function loadLauncher(setupGlobals: () => void): Promise<void> {
   await import('../../src/entries/launcher.iife.ts');
 }
 
+// choose is a separate lazy file: the launcher injects it and takes its entry on load. jsdom does
+// not run injected scripts, so the test plays that file: it leaves the entry and fires load.
+function playChooseFile(): void {
+  const script = document.head.querySelector(
+    `script[src$="${CHOOSE_FILE}"]`,
+  ) as HTMLScriptElement | null;
+  if (!script) throw new Error('choose file was not injected');
+  (window as unknown as Record<string, unknown>)[CHOOSE_GLOBAL] = {
+    version: CHOOSE_CONTRACT_VERSION,
+    init: initChoose,
+    release: () => {},
+  };
+  script.dispatchEvent(new Event('load'));
+}
+
 beforeEach(() => {
   initTracker.mockClear();
   initChoose.mockClear();
+  document.head.innerHTML = '';
+  delete (window as unknown as Record<string, unknown>)[CHOOSE_GLOBAL];
   delete (window as unknown as Record<string, unknown>).__INTEMPT_TOKEN__;
   delete (window as unknown as Record<string, unknown>).__intemptSource;
   Object.defineProperty(document, 'currentScript', {
@@ -75,6 +97,7 @@ describe('launcher IIFE (published script entry)', () => {
     await loadLauncher(() => {
       (window as unknown as Record<string, unknown>).__INTEMPT_TOKEN__ = TOKEN;
     });
+    playChooseFile();
     await vi.waitFor(() => expect(initChoose).toHaveBeenCalled());
 
     const urls = fetchMock.mock.calls.map((c) => String(c[0]));
@@ -120,6 +143,7 @@ describe('launcher IIFE (published script entry)', () => {
         configurable: true,
       });
     });
+    playChooseFile();
     await vi.waitFor(() => expect(initChoose).toHaveBeenCalled());
 
     expect(initTracker).toHaveBeenCalledWith({ token: TOKEN, shopify: false });
@@ -146,6 +170,7 @@ describe('launcher IIFE (published script entry)', () => {
         extra: { shopify: true },
       };
     });
+    playChooseFile();
     await vi.waitFor(() => expect(initChoose).toHaveBeenCalled());
 
     expect(initTracker).toHaveBeenCalledWith({ token: TOKEN, shopify: true });

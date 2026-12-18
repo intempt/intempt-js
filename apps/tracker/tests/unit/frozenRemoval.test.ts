@@ -38,10 +38,18 @@ describe('frozen/ removal (K5)', () => {
       const script = pkg.scripts[name];
       expect(script, `${name} step`).toContain('BUILD_TARGET=launcher');
       expect(script, `${name} step`).toContain('BUILD_TARGET=lib');
-      expect(script, `${name} step`).not.toMatch(/&& vite build --mode (?!.*BUILD_TARGET)/);
-      // The core step is a bare `vite build` right after `tsc &&`; the launcher step
-      // is the first BUILD_TARGET one, so exactly two vite invocations may remain.
-      expect(script.split('vite build').length - 1, `${name} vite steps`).toBe(2);
+      expect(script, `${name} step`).not.toMatch(
+        /&& vite build --mode (?!.*BUILD_TARGET)/,
+      );
+      // Every vite step names its target: launcher, the lazy choose file (PLAN-NF-2-R3), lib.
+      // A bare core step would show up as a step without BUILD_TARGET.
+      const steps = script
+        .split('&&')
+        .filter((step) => step.includes('vite build'));
+      expect(
+        steps.map((step) => step.match(/BUILD_TARGET=(\w+)/)?.[1]),
+        `${name} vite steps`,
+      ).toEqual(['launcher', 'choose', 'lib']);
     }
   });
 
