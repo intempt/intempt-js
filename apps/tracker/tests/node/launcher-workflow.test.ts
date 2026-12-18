@@ -33,7 +33,7 @@ describe('Launcher workflow publishes the tracker launcher entry', () => {
 
   it('publishes apps/tracker/dist/intempt-launcher.js via apps/tracker/scripts/publish-cdn.sh', () => {
     expect(workflow).toMatch(
-      /working-directory: apps\/tracker\n\s+run: scripts\/publish-cdn\.sh/,
+      /working-directory: apps\/tracker\n\s+run: \|\n\s+scripts\/publish-cdn\.sh "\$\{\{ env\.AWS_S3_BUCKET_NAME \}\}" choose\n\s+scripts\/publish-cdn\.sh "\$\{\{ env\.AWS_S3_BUCKET_NAME \}\}" launcher/,
     );
     expect(workflow).toContain('apps/tracker/dist/intempt-launcher.js');
     expect(workflow).toContain(
