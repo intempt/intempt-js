@@ -673,6 +673,144 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
+  it('failed WS retry keeps retrying and attaches WS closing SSE once Centrifugo is back', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    connect(sock);
+    sock.closeWith(1006);
+    t.fire(15_000);
+    await flush();
+    t.sockets[1]!.open();
+    t.fire(5_000);
+    expect(t.active().some((x) => x.ms === 500)).toBe(true);
+    t.fire(500);
+    t.sockets[2]!.open();
+    t.fire(5_000);
+    expect(t.active().some((x) => x.ms === 1_000)).toBe(true);
+    t.fire(1_000);
+    t.sockets[3]!.open();
+    t.fire(5_000);
+    await flush();
+    // 3 failed reconnect attempts -> SSE fallback with retry timer (attempt 0: 0.5*5k).
+    expect(t.sockets).toHaveLength(4);
+    expect(t.streams).toHaveLength(1);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    // First retry attempt fires while Centrifugo is still down; the fresh client fails
+    // pre-ack -> cold-start onConnectFailed(false) must still keep the retry chain alive.
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(5);
+    t.sockets[4]!.closeWith(1006);
+    await flush();
+    expect(t.active().some((x) => x.ms === 5_000)).toBe(true);
+    expect(t.streams.filter((s) => !s.closed)).toHaveLength(1);
+    // Next retry succeeds: WS attaches and the fallback SSE closes.
+    t.fire(5_000);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(t.sockets).toHaveLength(6);
+    connect(t.sockets[5]!);
+    expect(t.streams.every((s) => s.closed)).toBe(true);
+    // 60 s = the client idle watchdog and 570 s = the session expiry: neither is a retry timer.
+    expect(t.active().some((x) => x.ms < 60_000)).toBe(false);
+    h.stop();
+  });
+
+  it('retry backoff doubles with full jitter up to the 300 s cap and resets after connect', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    connect(sock);
+    sock.closeWith(1006);
+    t.fire(15_000);
+    await flush();
+    t.sockets[1]!.open();
+    t.fire(5_000);
+    t.fire(500);
+    t.sockets[2]!.open();
+    t.fire(5_000);
+    t.fire(1_000);
+    t.sockets[3]!.open();
+    t.fire(5_000);
+    await flush();
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    const seq = [
+      2_500, 5_000, 10_000, 20_000, 40_000, 80_000, 150_000, 150_000,
+    ];
+    for (let i = 0; i < seq.length - 1; i += 1) {
+      expect(t.active().some((x) => x.ms === seq[i])).toBe(true);
+      t.fire(seq[i]!);
+      await flush();
+      t.sockets.at(-1)!.closeWith(1006);
+      await flush();
+      expect(t.streams.filter((s) => !s.closed)).toHaveLength(1);
+    }
+    expect(t.active().some((x) => x.ms === 150_000)).toBe(true);
+    // A successful attach resets the backoff: the next fallback starts again at cap 5 s.
+    t.fire(150_000);
+    await flush();
+    connect(t.sockets.at(-1)!);
+    t.sockets.at(-1)!.closeWith(1006);
+    t.fire(15_000);
+    await flush();
+    t.sockets.at(-1)!.open();
+    t.fire(5_000);
+    t.fire(500);
+    t.sockets.at(-1)!.open();
+    t.fire(5_000);
+    t.fire(1_000);
+    t.sockets.at(-1)!.open();
+    t.fire(5_000);
+    await flush();
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    h.stop();
+  });
+
+  it('a retry requested while a shorter timer is armed still continues after that attempt fails', async () => {
+    const nearExpiry = reply({ expiresAt: expiresAt(31_700) });
+    const farExpiry = reply();
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(nearExpiry)))
+      .mockImplementation(async () => new Response(JSON.stringify(farExpiry)));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    connect(sock);
+    sock.closeWith(1006);
+    t.fire(15_000);
+    await flush();
+    t.sockets[1]!.open();
+    t.fire(5_000);
+    t.fire(500);
+    t.sockets[2]!.open();
+    t.fire(5_000);
+    t.fire(1_000);
+    t.sockets[3]!.open();
+    t.fire(5_000);
+    await flush();
+    // Fallback armed the 1.7 s expiry timer (< 2.5 s retry delay), so the retry timer was skipped.
+    expect(t.active().some((x) => x.ms === 1_700)).toBe(true);
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(false);
+    // The shorter timer fires the retry attempt; it fails pre-ack and must still arm the next retry.
+    t.fire(1_700);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    t.sockets.at(-1)!.closeWith(1006);
+    await flush();
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    expect(t.streams.filter((s) => !s.closed)).toHaveLength(1);
+    h.stop();
+  });
+
   it('product change closes the socket, re-handshakes non-staged and opens the new stream url', async () => {
     const first = reply({ assignments: [a('1', 'k1', 'v1')] });
     const second = reply({

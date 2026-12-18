@@ -159,6 +159,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
   let mintedAt: number | null = null;
   let authStrikes = 0;
   let wsRetryAttempt = 0;
+  let wsRetryRecovering = false;
   // Each cycle takes a generation; a cycle superseded by a product change drops its answer.
   let generation = 0;
   let requestedProductId: string | null = null;
@@ -288,6 +289,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const scheduleWsRetry = () => {
     if (stopped) return;
+    wsRetryRecovering = true;
     const cap = Math.min(
       WS_RETRY_MAX_MS,
       WS_RETRY_START_MS * 2 ** wsRetryAttempt,
@@ -335,12 +337,13 @@ export function startSession(deps: SessionDeps): SessionHandle {
         },
         onConnectFailed: (retryWs: boolean) => {
           if (stopped) return;
-          fallbackToSse(retryWs);
+          fallbackToSse(retryWs || wsRetryRecovering);
         },
         onConnected: () => {
           if (stopped) return;
           authStrikes = 0;
           wsRetryAttempt = 0;
+          wsRetryRecovering = false;
           if (timer === null && session && ws?.connected) {
             scheduleExpiry(session);
           }
@@ -370,6 +373,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     clearKilled();
     const follower = role === 'follower';
     if (!res.stream) {
+      wsRetryRecovering = false;
       closeWs();
       closeStream();
       openSse(session);
