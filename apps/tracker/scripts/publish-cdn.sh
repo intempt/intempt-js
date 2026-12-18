@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
-# Publishes dist/intempt-launcher.js to the CDN bucket as v1/intempt-js-launcher.js and writes a
-# sha256 manifest next to it (v1/intempt-js-launcher.js.manifest.json: tracker version, commit, run).
+# Publishes dist/intempt-launcher.js (default) or dist/intempt-js-choose.js to the CDN bucket as
+# v1/<file> and writes a sha256 manifest next to it (v1/<file>.manifest.json: tracker version, commit, run).
 #
-# Usage: scripts/publish-cdn.sh <bucket>
-#   (run from apps/tracker, after `BUILD_TARGET=launcher pnpm exec vite build --mode production --minify`)
+# Usage: scripts/publish-cdn.sh <bucket> [launcher|choose]
+#   (run from apps/tracker, after `BUILD_TARGET=launcher pnpm exec vite build --mode production --minify`;
+#    the choose file after `BUILD_TARGET=choose ...`. Publish choose BEFORE launcher: the launcher loads it.)
 #
 # The bucket policy denies writes to v1/* for every principal except
 # GithubActionsIntemptJSDeployer (infra: layers/edge/cdn.intempt.com/sdk-lockdown.tf), and every
 # write emails audit-tamper-alarms. Check the live file against the manifest:
 #   curl -s https://cdn.intempt.com/v1/intempt-js-launcher.js | sha256sum
 #   curl -s https://cdn.intempt.com/v1/intempt-js-launcher.js.manifest.json
+#   (choose: replace intempt-js-launcher.js with intempt-js-choose.js)
 #
 # The object is uploaded with its SHA-256 checksum, so S3 rejects a body that does not match,
 # and the stored checksum is read back and compared before the manifest is written.
 set -euo pipefail
 
 bucket="${1:?bucket}"
-file="dist/intempt-launcher.js"
-key="v1/intempt-js-launcher.js"
+case "${2:-launcher}" in
+  launcher) name="intempt-js-launcher.js"; file="dist/intempt-launcher.js" ;;
+  choose) name="intempt-js-choose.js"; file="dist/intempt-js-choose.js" ;;
+  *) echo "unknown file: ${2}" >&2; exit 1 ;;
+esac
+key="v1/$name"
 
 test -s "$file" || { echo "$file is missing or empty" >&2; exit 1; }
 
@@ -48,13 +54,13 @@ fi
 echo "s3://$bucket/$key version $version sha256 $sha256_hex"
 
 manifest="$(mktemp)"
-SHA256="$sha256_hex" SIZE="$size" VERSION_ID="$version" KEY="$key" TRACKER_VERSION="$tracker_version" \
+SHA256="$sha256_hex" SIZE="$size" VERSION_ID="$version" KEY="$key" FILE_NAME="$name" TRACKER_VERSION="$tracker_version" \
 PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" node -e '
   const env = process.env;
   const server = env.GITHUB_SERVER_URL || "https://github.com";
   const repo = env.GITHUB_REPOSITORY || "intempt/intempt-js";
   console.log(JSON.stringify({
-    file: "intempt-js-launcher.js",
+    file: env.FILE_NAME,
     sha256: env.SHA256,
     size: Number(env.SIZE),
     trackerVersion: env.TRACKER_VERSION,
@@ -75,10 +81,10 @@ aws s3api put-object \
   --checksum-algorithm SHA256 >/dev/null
 
 mkdir -p dist-manifest
-cp "$manifest" dist-manifest/intempt-js-launcher.js.manifest.json
+cp "$manifest" "dist-manifest/$name.manifest.json"
 
 {
-  echo "### Launcher CDN publish"
+  echo "### $name CDN publish"
   echo
   echo "sha256 \`$sha256_hex\` ($size bytes), tracker $tracker_version"
   echo

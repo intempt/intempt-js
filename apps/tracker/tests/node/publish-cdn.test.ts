@@ -43,6 +43,10 @@ beforeEach(async () => {
   const body = 'console.log("launcher fixture");\n';
   await writeFile(join(root, 'apps/tracker/dist/intempt-launcher.js'), body);
   await writeFile(
+    join(root, 'apps/tracker/dist/intempt-js-choose.js'),
+    'console.log("choose fixture");\n',
+  );
+  await writeFile(
     join(root, 'apps/tracker/package.json'),
     '{"version":"1.2.3"}\n',
   );
@@ -61,6 +65,19 @@ afterEach(async () => {
 
 const run = (overrides: Record<string, string> = {}) =>
   execFileAsync('bash', ['scripts/publish-cdn.sh', 'test-bucket'], {
+    cwd: join(root, 'apps/tracker'),
+    env: {
+      ...process.env,
+      PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
+      AWS_CALLS: calls,
+      FAKE_CHECKSUM: expectedChecksum,
+      GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
+      ...overrides,
+    },
+  });
+
+const runChoose = (overrides: Record<string, string> = {}) =>
+  execFileAsync('bash', ['scripts/publish-cdn.sh', 'test-bucket', 'choose'], {
     cwd: join(root, 'apps/tracker'),
     env: {
       ...process.env,
@@ -112,6 +129,61 @@ describe('publish-cdn.sh (apps/tracker launcher)', () => {
     const summary = await readFile(join(root, 'summary.md'), 'utf8');
     expect(summary).toContain('"trackerVersion": "1.2.3"');
     expect(summary).toContain('"file": "intempt-js-launcher.js"');
+  });
+
+  it('publishes dist/intempt-js-choose.js as v1/intempt-js-choose.js with its own manifest', async () => {
+    expectedChecksum = createHash('sha256')
+      .update('console.log("choose fixture");\n')
+      .digest('base64');
+    await runChoose({ FAKE_CHECKSUM: expectedChecksum });
+    const lines = await callLines();
+
+    const chooseUpload = lines.find(
+      (line) =>
+        line.includes('s3api put-object') &&
+        line.includes('--key v1/intempt-js-choose.js '),
+    );
+    expect(chooseUpload).toContain('--body dist/intempt-js-choose.js');
+    expect(chooseUpload).toContain('--cache-control public, max-age=60');
+    expect(
+      lines.some((line) =>
+        line.includes('--key v1/intempt-js-choose.js.manifest.json '),
+      ),
+    ).toBe(true);
+    expect(
+      lines.some((line) => line.includes('v1/intempt-js-launcher.js')),
+    ).toBe(false);
+
+    const summary = await readFile(join(root, 'summary.md'), 'utf8');
+    expect(summary).toContain('"file": "intempt-js-choose.js"');
+    const manifest = await readFile(
+      join(
+        root,
+        'apps/tracker/dist-manifest/intempt-js-choose.js.manifest.json',
+      ),
+      'utf8',
+    );
+    expect(JSON.parse(manifest).file).toBe('intempt-js-choose.js');
+  });
+
+  it('rejects an unknown file argument before any upload', async () => {
+    const failure = await execFileAsync(
+      'bash',
+      ['scripts/publish-cdn.sh', 'test-bucket', 'nope'],
+      {
+        cwd: join(root, 'apps/tracker'),
+        env: {
+          ...process.env,
+          PATH: `${join(root, 'bin')}:${process.env.PATH ?? ''}`,
+          AWS_CALLS: calls,
+        },
+      },
+    ).then(
+      () => null,
+      (error: unknown) => error as { stderr?: string },
+    );
+    expect(failure?.stderr).toContain('unknown file: nope');
+    expect(await callLines()).toEqual([]);
   });
 
   it('fails when the stored checksum does not match the uploaded body', async () => {

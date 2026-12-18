@@ -78,7 +78,7 @@
     "format:check": "prettier --check .",
     "size": "size-limit",
     "docs:api": "typedoc",
-    "scan:secrets": "node scripts/scanBundleSecrets.js",
+    "scan:secrets": "node scripts/scanBundleSecrets.js && node scripts/scanBundleSecrets.js dist/intempt-js-choose.js",
     "verify:consumer": "node scripts/verifyConsumer.mjs"
   },
   "devDependencies": {

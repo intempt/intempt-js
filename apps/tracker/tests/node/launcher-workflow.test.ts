@@ -41,6 +41,29 @@ describe('Launcher workflow publishes the tracker launcher entry', () => {
     );
   });
 
+  it('builds the choose target and publishes it before the launcher', () => {
+    expect(workflow).toMatch(/BUILD_TARGET=choose pnpm exec vite build/);
+    expect(workflow).toContain(
+      'publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}" choose',
+    );
+    expect(
+      workflow.indexOf('publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}" choose'),
+    ).toBeLessThan(
+      workflow.indexOf(
+        'publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}" launcher',
+      ),
+    );
+  });
+
+  it('invalidates and keeps the choose file and its manifest beside the launcher', () => {
+    expect(workflow).toContain("'/v1/intempt-js-choose.js'");
+    expect(workflow).toContain("'/v1/intempt-js-choose.js.manifest.json'");
+    expect(workflow).toContain('apps/tracker/dist/intempt-js-choose.js');
+    expect(workflow).toContain(
+      'apps/tracker/dist-manifest/intempt-js-choose.js.manifest.json',
+    );
+  });
+
   it('has no reference to the old tracker-only apps/launcher build', () => {
     expect(workflow).not.toContain('apps/launcher');
     expect(workflow).not.toContain('intempt-launcher run build');

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createSdkHarness } from '@intempt/test-utils/browser/fixtures';
 
@@ -88,13 +89,29 @@ const { test, expect, loadSdk } = createSdkHarness({
   // the prod CDN would, instead of letting the catch-all abort it
   // (net::ERR_FAILED page error, K5-R2).
   extraRoutes: async (page) => {
-    await page.route(`https://cdn.intempt.com/${TOKEN}/experiences/**`, (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        headers: { 'access-control-allow-origin': '*' },
-        body: EMPTY_INDEX,
-      }),
+    // The launcher loads the choose file beside itself (`v1/intempt-js-choose.js`); unrouted, the
+    // catch-all aborts it and every held slot releases to control.
+    await page.route(
+      'https://cdn.intempt.com/v1/intempt-js-choose.js',
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/javascript',
+          body: readFileSync(
+            resolve(process.cwd(), 'dist/intempt-js-choose.js'),
+            'utf-8',
+          ),
+        }),
+    );
+    await page.route(
+      `https://cdn.intempt.com/${TOKEN}/experiences/**`,
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          headers: { 'access-control-allow-origin': '*' },
+          body: EMPTY_INDEX,
+        }),
     );
   },
   pageHtml: ({ wantsStub, stubScript, cdnUrl, configQuery }) =>
