@@ -61,7 +61,8 @@ function makeChannels() {
 
 function makeLocks() {
   type Waiting = {
-    cb: () => unknown;
+    name: string;
+    cb: (lock?: unknown) => unknown;
     options: Record<string, unknown>;
     resolve: (v: unknown) => void;
     reject: (e: unknown) => void;
@@ -73,7 +74,7 @@ function makeLocks() {
   const start = (w: Waiting) => {
     busy = true;
     Promise.resolve()
-      .then(() => w.cb())
+      .then(() => w.cb({ name: w.name, mode: 'exclusive' }))
       .then(
         (v) => {
           busy = false;
@@ -103,15 +104,18 @@ function makeLocks() {
     const options = (
       typeof optionsOrCb === 'function' ? {} : (optionsOrCb ?? {})
     ) as Record<string, unknown>;
-    const cb = (
-      typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb
-    ) as () => unknown;
+    const cb = (typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb) as (
+      lock?: unknown,
+    ) => unknown;
     requests.push({ name, options });
     return new Promise((resolve, reject) => {
-      const w: Waiting = { cb, options, resolve, reject };
+      const w: Waiting = { name, cb, options, resolve, reject };
       if (options.ifAvailable) {
         if (busy) {
-          resolve(undefined);
+          Promise.resolve().then(() => {
+            w.cb(null);
+            w.resolve(undefined);
+          });
           return;
         }
         start(w);
@@ -280,6 +284,49 @@ describe('tabLeader', () => {
     expect(wire).not.toContain('product');
     a.stop();
     b.stop();
+  });
+
+  it('ifAvailableNullCallbackStaysFollower', async () => {
+    const net = makeChannels();
+    const pending: Array<() => void> = [];
+    const locks = {
+      request(name: string, optionsOrCb: unknown, maybeCb?: unknown) {
+        void name;
+        const options = (
+          typeof optionsOrCb === 'function' ? {} : (optionsOrCb ?? {})
+        ) as Record<string, unknown>;
+        const cb = (
+          typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb
+        ) as (lock: unknown) => unknown;
+        if (options.ifAvailable) {
+          return Promise.resolve().then(() => {
+            cb(null);
+          });
+        }
+        pending.push(() => cb({ name: 'lock', mode: 'exclusive' }));
+        return new Promise<void>(() => {});
+      },
+    } as unknown as LockManager;
+    const roles: TabRole[] = [];
+    const leader = createTabLeader({
+      clientToken: SHORT,
+      locks,
+      channelFactory: net.channelFactory,
+      win: win(makeWindow()),
+    });
+    leader.onRole((r) => roles.push(r));
+
+    expect(await leader.start()).toBe('follower');
+    expect(leader.role()).toBe('follower');
+    expect(roles).toEqual(['follower']);
+    expect(net.created).toHaveLength(1);
+    const ch = net.created[0]!;
+    expect(ch.posted).toContainEqual({ v: 1, k: 'hello' });
+    const before = ch.posted.length;
+    leader.publish({ kind: 'state', payload: { ts: 1 } });
+    expect(ch.posted).toHaveLength(before);
+    expect(pending).toHaveLength(1);
+    leader.stop();
   });
 
   it('first tab becomes leader, second follower; only leader publishes', async () => {

@@ -363,7 +363,8 @@ const pushProject = (
 
 function makeCoordinatorEnv() {
   type Waiting = {
-    cb: () => unknown;
+    name: string;
+    cb: (lock?: unknown) => unknown;
     options: Record<string, unknown>;
     resolve: (v: unknown) => void;
     reject: (e: unknown) => void;
@@ -373,7 +374,7 @@ function makeCoordinatorEnv() {
   const start = (w: Waiting) => {
     busy = true;
     Promise.resolve()
-      .then(() => w.cb())
+      .then(() => w.cb({ name: w.name, mode: 'exclusive' }))
       .then(
         (v) => {
           busy = false;
@@ -405,13 +406,15 @@ function makeCoordinatorEnv() {
       ) as Record<string, unknown>;
       const cb = (
         typeof optionsOrCb === 'function' ? optionsOrCb : maybeCb
-      ) as () => unknown;
-      void name;
+      ) as (lock?: unknown) => unknown;
       return new Promise((resolve, reject) => {
-        const w: Waiting = { cb, options, resolve, reject };
+        const w: Waiting = { name, cb, options, resolve, reject };
         if (options.ifAvailable) {
           if (busy) {
-            resolve(undefined);
+            Promise.resolve().then(() => {
+              w.cb(null);
+              w.resolve(undefined);
+            });
             return;
           }
           start(w);
@@ -1265,6 +1268,21 @@ describe('TESTER T5b extras (real coordinator, async channel)', () => {
     expect(tabs.map((t) => t.sockets.length).sort()).toEqual([0, 0, 1]);
     expect(tabs.map((t) => t.streams.length)).toEqual([0, 0, 0]);
     hs.forEach((h) => h.stop());
+  });
+
+  it('aBusyIfAvailableLockNullCallbackMakesTheSecondTabAFollowerWithNoSocket', async () => {
+    const env = makeCoordinatorEnv();
+    const L = mk(env);
+    const F = mk(env);
+    const hL = startSession(L.deps as never);
+    await wait();
+    const hF = startSession(F.deps as never);
+    await wait();
+    expect(L.sockets).toHaveLength(1);
+    expect(F.sockets).toHaveLength(0);
+    expect(F.streams).toHaveLength(0);
+    hL.stop();
+    hF.stop();
   });
 
   it('leader stop -> exactly one follower takes over and opens the socket', async () => {
