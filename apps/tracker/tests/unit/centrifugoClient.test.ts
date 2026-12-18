@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   BACKOFF_MAX_MS,
   BACKOFF_START_MS,
+  RECONNECT_FAIL_LIMIT,
   RECONNECT_RESYNC_JITTER_MS,
+  RECONNECT_WINDOW_MS,
   WS_CONNECT_TIMEOUT_MS,
   WS_IDLE_TIMEOUT_MS,
   WS_PONG_TIMEOUT_MS,
@@ -61,6 +63,7 @@ function setup(
   over: Partial<{
     random: () => number;
     makeSocket: (url: string) => ClientSocket;
+    now: () => number;
   }> = {},
 ) {
   const sockets: FakeSocket[] = [];
@@ -98,6 +101,7 @@ function setup(
       if (t) t.cleared = true;
     },
     random: over.random ?? (() => 0.5),
+    now: over.now ?? (() => Date.now()),
   });
   const active = () => timers.filter((t) => !t.cleared);
   const fire = (ms: number) => {
@@ -269,6 +273,15 @@ describe('centrifugoClient', () => {
     s.closeWith(1006);
     expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
     t.fire(15_000);
+    const s2 = t.sockets.at(-1)!;
+    expect(s2.url).toBe(URL);
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    s2.open();
+    expect(JSON.parse(s2.sent[0]!)).toEqual({
+      id: 1,
+      connect: { token: 'jwt-2' },
+    });
+    s2.emit({ id: 1, connect: {} });
     expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
     expect(t.client.token).toBe('jwt-2');
   });
@@ -292,43 +305,110 @@ describe('centrifugoClient', () => {
     expect(s.closed).toBe(true);
     expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
     t.fire(15_000);
+    const r = t.sockets.at(-1)!;
+    r.open();
+    r.emit({ id: 1, connect: {} });
     expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('unexpected close after connect waits 0-30 s jitter then reconnects (resync), retries backoff 1-60 s', () => {
+  it('post-ack close reconnects with the held token after 0-30 s jitter; ack resets and fires onReconnect', () => {
     const t = setup({ random: () => 0.5 });
-    const s = t.connectAndAck();
+    const s = t.connectAndAck('jwt-1');
     s.closeWith(1006);
     const first = t.active().find((x) => x.ms <= RECONNECT_RESYNC_JITTER_MS);
     expect(first).toBeDefined();
     expect(first!.ms).toBe(15_000);
     expect(first!.ms).toBeGreaterThanOrEqual(0);
     t.fire(15_000);
+    // M1: retry reuses the held token; no reconnect callback until ack.
+    expect(t.sockets).toHaveLength(2);
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    const next = t.sockets[1]!;
+    expect(next.url).toBe(URL);
+    t.client.refresh('jwt-refreshed');
+    next.open();
+    expect(JSON.parse(next.sent[0]!)).toEqual({
+      id: 1,
+      connect: { token: 'jwt-refreshed' },
+    });
+    next.emit({ id: 1, connect: {} });
     expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
-
-    let expected = 1_000;
-    for (let attempt = 1; attempt <= 7; attempt++) {
-      expected = Math.min(BACKOFF_MAX_MS, BACKOFF_START_MS * 2 ** attempt);
-      t.client.connect(URL, `jwt-${attempt}`);
-      const next = t.sockets.at(-1)!;
-      next.open();
-      next.closeWith(1006);
-      const timer = t.active().find((x) => x.ms <= BACKOFF_MAX_MS);
-      expect(timer).toBeDefined();
-      expect(timer!.ms).toBe(Math.floor(0.5 * expected));
-      expect(timer!.ms).toBeLessThanOrEqual(BACKOFF_MAX_MS);
-      t.fire(timer!.ms);
-    }
-    expect(t.handlers.onReconnect).toHaveBeenCalledTimes(8);
-
-    t.client.connect(URL, 'jwt-ok');
-    const ok = t.sockets.at(-1)!;
-    ok.open();
-    ok.emit({ id: 1, connect: {} });
-    ok.closeWith(1006);
+    // The ack resets the backoff: a new drop waits the 0-30 s jitter again.
+    next.closeWith(1006);
     const reset = t.active().find((x) => x.ms <= RECONNECT_RESYNC_JITTER_MS);
     expect(reset).toBeDefined();
     expect(reset!.ms).toBe(15_000);
+  });
+
+  it('reconnect retries use 1-60 s full-jitter backoff (first retry cap 1 s); 3 pre-ack failures call onConnectFailed', () => {
+    expect(RECONNECT_FAIL_LIMIT).toBe(3);
+    expect(BACKOFF_START_MS).toBe(1_000);
+    expect(BACKOFF_MAX_MS).toBe(60_000);
+    const t = setup({ random: () => 0.5 });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    t.fire(15_000);
+
+    let expected = 1_000;
+    for (let fail = 1; fail <= RECONNECT_FAIL_LIMIT; fail++) {
+      const next = t.sockets.at(-1)!;
+      next.open();
+      next.closeWith(1006);
+      if (fail < RECONNECT_FAIL_LIMIT) {
+        const timer = t.active().find((x) => x.ms <= BACKOFF_MAX_MS);
+        expect(timer).toBeDefined();
+        expect(timer!.ms).toBe(Math.floor(0.5 * expected));
+        expect(timer!.ms).toBe(
+          Math.floor(0.5 * Math.min(BACKOFF_MAX_MS, expected)),
+        );
+        t.fire(timer!.ms);
+        expected = Math.min(BACKOFF_MAX_MS, expected * 2);
+      }
+    }
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledWith(true);
+    expect(t.sockets).toHaveLength(1 + RECONNECT_FAIL_LIMIT);
+    expect(t.active()).toEqual([]);
+  });
+
+  it('reconnect gives up after 30 s without ack and reports the WS retry fallback', () => {
+    expect(RECONNECT_WINDOW_MS).toBe(30_000);
+    let nowMs = 1_000;
+    const t = setup({ random: () => 0.5, now: () => nowMs });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    nowMs += RECONNECT_WINDOW_MS;
+    t.fire(15_000);
+    expect(t.sockets).toHaveLength(1);
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledWith(true);
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+  });
+
+  it('pre-ack connect error reply in reconnect mode counts as a failed attempt', () => {
+    const t = setup({ random: () => 0.5 });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    t.fire(15_000);
+    const next = t.sockets.at(-1)!;
+    next.open();
+    next.emit({ id: 1, error: { code: 103 } });
+    expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+    expect(t.active().some((x) => x.ms === 500)).toBe(true);
+  });
+
+  it('auth close before ack on a reconnect attempt reports onAuthError (expired/invalid token)', () => {
+    const t = setup({ random: () => 0.5 });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    t.fire(15_000);
+    const next = t.sockets.at(-1)!;
+    next.open();
+    next.closeWith(3500);
+    expect(t.handlers.onAuthError).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+    expect(t.sockets).toHaveLength(2);
   });
 
   it('connect failure cases call onConnectFailed once', () => {
@@ -408,6 +488,9 @@ describe('centrifugoClient', () => {
       u.connectAndAck().closeWith(code);
       expect(u.active().find((x) => x.ms === 15_000)).toBeDefined();
       u.fire(15_000);
+      const rs = u.sockets.at(-1)!;
+      rs.open();
+      rs.emit({ id: 1, connect: {} });
       expect(u.handlers.onReconnect).toHaveBeenCalledTimes(1);
     }
 
@@ -424,6 +507,9 @@ describe('centrifugoClient', () => {
     adviceTrue.connectAndAck().closeWith(3501, '{"reconnect":true}');
     expect(adviceTrue.active().find((x) => x.ms === 15_000)).toBeDefined();
     adviceTrue.fire(15_000);
+    const at = adviceTrue.sockets.at(-1)!;
+    at.open();
+    at.emit({ id: 1, connect: {} });
     expect(adviceTrue.handlers.onReconnect).toHaveBeenCalledTimes(1);
   });
 
@@ -444,6 +530,9 @@ describe('centrifugoClient', () => {
         expect(t.handlers.onReconnect).not.toHaveBeenCalled();
         expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
         t.fire(15_000);
+        const cs = t.sockets.at(-1)!;
+        cs.open();
+        cs.emit({ id: 1, connect: {} });
         expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
       } else {
         expect(t.handlers[handler]).toHaveBeenCalledTimes(1);
@@ -484,6 +573,9 @@ describe('centrifugoClient', () => {
     expect(t.handlers.onReconnect).not.toHaveBeenCalled();
     expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
     t.fire(15_000);
+    const idleNext = t.sockets.at(-1)!;
+    idleNext.open();
+    idleNext.emit({ id: 1, connect: {} });
     expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
 
     const fallback = setup();

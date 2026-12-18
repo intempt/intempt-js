@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startSession } from '../../src/modification/stream.ts';
+import {
+  AUTH_BACKOFF_MAX_MS,
+  AUTH_BACKOFF_START_MS,
+  AUTH_FRESH_MS,
+  AUTH_STRIKE_LIMIT,
+  WS_RETRY_MAX_MS,
+  WS_RETRY_START_MS,
+  startSession,
+  type StreamLike,
+} from '../../src/modification/stream.ts';
 import {
   configureLogger,
   resetLogger,
@@ -15,7 +24,6 @@ import {
   exposeRendered,
   resetExposureDedupe,
 } from '../../src/modification/exposure.ts';
-import type { StreamLike } from '../../src/modification/stream.ts';
 
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const NOW = 1_000_000;
@@ -444,6 +452,12 @@ describe('startSession with the Centrifugo stream', () => {
     sa.emit({ id: 2, error: { code: 109 } });
     await flush();
     expect(sa.closed).toBe(true);
+    // M2: auth error on a fresh token backs off instead of re-handshaking now.
+    expect(auth.sockets).toHaveLength(1);
+    expect(auth.streams).toHaveLength(0);
+    expect(auth.active().map((x) => x.ms)).toEqual([2_500]);
+    auth.fire(2_500);
+    await flush();
     expect(auth.sockets).toHaveLength(2);
     auth.sockets[1]!.open();
     expect(JSON.parse(auth.sockets[1]!.sent[0]!)).toEqual({
@@ -474,16 +488,15 @@ describe('startSession with the Centrifugo stream', () => {
     expect(fallback.streams[0]!.url).toBe('https://api.test/stream');
     hb.stop();
 
-    const resync = base(
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify(reply())))
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify(reply({ stream: { url: URL0, token: 'jwt-2' } })),
-          ),
-        ) as unknown as typeof fetch,
-    );
+    const resyncFetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(reply())))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify(reply({ stream: { url: URL0, token: 'jwt-2' } })),
+        ),
+      ) as unknown as typeof fetch;
+    const resync = base(resyncFetch);
     const hc = startSession(resync.deps);
     await flush();
     const sc = resync.sockets[0]!;
@@ -493,17 +506,31 @@ describe('startSession with the Centrifugo stream', () => {
     expect(resync.active().some((x) => x.ms === 15_000)).toBe(true);
     resync.fire(15_000);
     await flush();
+    // M1: the retry reuses the held stream token; no handshake yet.
+    expect(resyncFetch).toHaveBeenCalledTimes(1);
     expect(resync.sockets).toHaveLength(2);
-    resync.sockets[1]!.open();
-    expect(JSON.parse(resync.sockets[1]!.sent[0]!)).toEqual({
+    const sr = resync.sockets[1]!;
+    expect(sr.sent).toEqual([]);
+    sr.open();
+    expect(JSON.parse(sr.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { token: 'jwt-1' },
     });
+    sr.emit({ id: 1, connect: {} });
+    await flush();
+    await flush();
+    // One resync handshake after ack refreshes the token in-band.
+    expect(resyncFetch).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(sr.sent.at(-1)!)).toEqual({
+      id: 2,
+      refresh: { token: 'jwt-2' },
+    });
+    expect(resync.sockets).toHaveLength(2);
     expect(resync.streams).toHaveLength(0);
     hc.stop();
   });
 
-  it('socket close after connect runs a renewal handshake after 0-30 s jitter and reconnects with the fresh token (M3)', async () => {
+  it('socket close after connect reconnects with the held token after 0-30 s jitter, then one resync refreshes in-band (M1/M3)', async () => {
     const first = reply({ assignments: [a('e1', 'k1', 'v1')] });
     const second = reply({
       assignments: [a('e1', 'k2', 'v2')],
@@ -522,18 +549,30 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.active().some((x) => x.ms === 15_000)).toBe(true);
     t.fire(15_000);
     await flush();
+    // M1: no handshake on the retry, the held stream token is reused.
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.sockets).toHaveLength(2);
+    const sock2 = t.sockets[1]!;
+    expect(sock2.url).toBe(URL0);
+    sock2.open();
+    expect(JSON.parse(sock2.sent[0]!)).toEqual({
+      id: 1,
+      connect: { token: 'jwt-1' },
+    });
+    sock2.emit({ id: 1, connect: {} });
+    await flush();
+    await flush();
+    // One resync handshake after ack: staged apply + in-band refresh.
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
     expect(t.store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
-    expect(t.sockets).toHaveLength(2);
-    expect(t.sockets[1]!.url).toBe('wss://api.test/v2');
-    t.sockets[1]!.open();
-    expect(JSON.parse(t.sockets[1]!.sent[0]!)).toEqual({
-      id: 1,
-      connect: { token: 'jwt-2' },
+    expect(JSON.parse(sock2.sent.at(-1)!)).toEqual({
+      id: 2,
+      refresh: { token: 'jwt-2' },
     });
-    t.sockets[1]!.emit({ id: 1, connect: {} });
-    t.sockets[1]!.closeWith(1006);
+    expect(t.sockets).toHaveLength(2);
+    expect(t.streams).toHaveLength(0);
+    sock2.closeWith(1006);
     expect(t.active().some((x) => x.ms === 15_000)).toBe(true);
     h.stop();
   });
@@ -564,6 +603,12 @@ describe('startSession with the Centrifugo stream', () => {
     sock.closeWith(1006);
     t.fire(15_000);
     await flush();
+    expect(t.sockets).toHaveLength(2);
+    t.sockets[1]!.open();
+    t.sockets[1]!.emit({ id: 1, connect: {} });
+    await flush();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
     expect(t.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
     const { promotePending } =
       await import('../../src/modification/targetingRuntime.ts');
@@ -574,7 +619,7 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
-  it('socket close triggers SSE fallback when reconnect cannot connect', async () => {
+  it('socket close triggers SSE fallback after three failed reconnect attempts, and retries WS later with backoff', async () => {
     const first = reply();
     const second = reply({
       token: 'sess2',
@@ -592,17 +637,39 @@ describe('startSession with the Centrifugo stream', () => {
     sock.closeWith(1006);
     t.fire(15_000);
     await flush();
+    // M1: retries reuse the held token, no handshake.
+    expect(f).toHaveBeenCalledTimes(1);
     expect(t.sockets).toHaveLength(2);
     t.sockets[1]!.open();
     t.fire(5_000);
+    expect(t.active().some((x) => x.ms === 500)).toBe(true);
+    t.fire(500);
+    expect(t.sockets).toHaveLength(3);
+    t.sockets[2]!.open();
+    t.fire(5_000);
+    expect(t.active().some((x) => x.ms === 1_000)).toBe(true);
+    t.fire(1_000);
+    expect(t.sockets).toHaveLength(4);
+    t.sockets[3]!.open();
+    t.fire(5_000);
     await flush();
+    // 3 consecutive pre-ack failures -> legacy SSE with the current session token.
+    expect(t.sockets).toHaveLength(4);
     expect(t.sockets[1]!.closed).toBe(true);
     expect(t.streams).toHaveLength(1);
     expect(t.streams[0]!.url).toBe('https://api.test/stream');
     expect(t.streams[0]!.headers).toEqual({
       Authorization: `Source ${SHORT}`,
-      'X-Intempt-Session': 'sess2',
+      'X-Intempt-Session': 'sess',
     });
+    expect(f).toHaveBeenCalledTimes(1);
+    // The WS retry is scheduled later with jittered backoff (cap 5 min).
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(5);
+    expect(t.sockets[4]!.url).toBe(URL0);
     h.stop();
   });
 
@@ -708,6 +775,13 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.active().some((x) => x.ms === 15_000)).toBe(true);
     t.fire(15_000);
     await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.sockets).toHaveLength(2);
+    const sock2 = t.sockets[1]!;
+    sock2.open();
+    sock2.emit({ id: 1, connect: {} });
+    await flush();
+    await flush();
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.sockets).toHaveLength(2);
     expect(t.streams).toHaveLength(0);
@@ -779,6 +853,143 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.store.get('pendingSegments')).toEqual({ ids: [2], at: NOW });
     push({ ts: NOW, segments: [3] });
     expect(t.store.get('pendingSegments')).toEqual({ ids: [3], at: NOW });
+    h.stop();
+  });
+
+  it('renewal expiry while the socket is down defers to the single resync on reconnect (L4)', async () => {
+    const first = reply();
+    const second = reply({ stream: { url: URL0, token: 'jwt-2' } });
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(first)))
+      .mockResolvedValueOnce(new Response(JSON.stringify(second)));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    connect(sock);
+    sock.closeWith(1006);
+    t.fire(570_000);
+    await flush();
+    // No handshake while the socket is down and the token is still valid.
+    expect(f).toHaveBeenCalledTimes(1);
+    t.fire(15_000);
+    await flush();
+    expect(t.sockets).toHaveLength(2);
+    expect(f).toHaveBeenCalledTimes(1);
+    const sock2 = t.sockets[1]!;
+    sock2.open();
+    sock2.emit({ id: 1, connect: {} });
+    await flush();
+    await flush();
+    // Exactly one resync handshake, after ack, refreshing in-band.
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(sock2.sent.at(-1)!)).toEqual({
+      id: 2,
+      refresh: { token: 'jwt-2' },
+    });
+    expect(t.sockets).toHaveLength(2);
+    h.stop();
+  });
+
+  it('M2: auth errors on a fresh token back off (5 s start, cap 5 min); 3 in a row fall back to SSE and retry WS later', async () => {
+    let n = 0;
+    const f = vi.fn(async () => {
+      n += 1;
+      return new Response(
+        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${n}` } })),
+      );
+    });
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    expect(AUTH_FRESH_MS).toBe(30_000);
+    expect(AUTH_STRIKE_LIMIT).toBe(3);
+    expect(AUTH_BACKOFF_START_MS).toBe(5_000);
+    expect(AUTH_BACKOFF_MAX_MS).toBe(300_000);
+    expect(WS_RETRY_START_MS).toBe(5_000);
+    expect(WS_RETRY_MAX_MS).toBe(300_000);
+    // Strike 1: connect error 109 right after the handshake minted the token.
+    const s1 = t.sockets[0]!;
+    s1.open();
+    s1.emit({ id: 1, error: { code: 109 } });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.sockets).toHaveLength(1);
+    expect(t.streams).toHaveLength(0);
+    expect(t.active().map((x) => x.ms)).toContain(2_500);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(2);
+    // Strike 2: 5 s start doubled -> 10 s full-jitter cap (5 s delay).
+    const s2 = t.sockets[1]!;
+    s2.open();
+    s2.emit({ id: 1, error: { code: 101 } });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.active().map((x) => x.ms)).toEqual([5_000]);
+    t.fire(5_000);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(t.sockets).toHaveLength(3);
+    // Strike 3: fall back to legacy SSE, no fourth handshake yet.
+    const s3 = t.sockets[2]!;
+    s3.open();
+    s3.emit({ id: 1, error: { code: 110 } });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(t.sockets).toHaveLength(3);
+    expect(t.streams).toHaveLength(1);
+    expect(t.streams[0]!.url).toBe('https://api.test/stream');
+    // WS retried later with jittered backoff (cap 5 min).
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(4);
+    expect(t.sockets).toHaveLength(4);
+    expect(t.sockets[3]!.url).toBe(URL0);
+    h.stop();
+  });
+
+  it('M2: auth error after the 30 s fresh window resyncs immediately; connect ack resets strikes', async () => {
+    let nowMs = NOW;
+    let n = 0;
+    const f = vi.fn(async () => {
+      n += 1;
+      return new Response(
+        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${n}` } })),
+      );
+    });
+    const t = base(f as unknown as typeof fetch, { now: () => nowMs });
+    const h = startSession(t.deps);
+    await flush();
+    const s0 = t.sockets[0]!;
+    connect(s0);
+    // Fresh auth error -> backoff, not immediate.
+    s0.closeWith(3500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    const s1 = t.sockets[1]!;
+    connect(s1, 'jwt-2');
+    // Token is now exactly 30 s old: no longer fresh -> immediate resync.
+    nowMs = NOW + AUTH_FRESH_MS;
+    s1.closeWith(3500);
+    await flush();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(t.sockets).toHaveLength(3);
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(false);
+    const s2 = t.sockets[2]!;
+    connect(s2, 'jwt-3');
+    // s2's ack reset the strike counter, so the next fresh auth error uses 5 s start.
+    s2.closeWith(3500);
+    await flush();
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
     h.stop();
   });
 
