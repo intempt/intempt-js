@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.0.2 — 2026-12-18
+
+### Changed
+
+- **Dev dependencies only; no runtime or API change.** Dropped the deprecated `@types/cypress` and
+  `@types/uuid` from the tracker (INT-8826), bumped pnpm to 12.10.0, bumped jsdom to 30.1.3 and
+  forced `tldts` to 7.4.24 or later.
+
 ## 7.0.1 — 2026-12-14
 
 ### Fixed
