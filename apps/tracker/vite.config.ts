@@ -8,9 +8,9 @@ const { version } = JSON.parse(readFileSync('./package.json', 'utf-8')) as {
   version: string;
 };
 
-// One config, two builds selected by BUILD_TARGET: unset/`launcher` = the script-tag file
-// `intempt-launcher.js` (the npm `init` and `intemptjs/choose` entries bundled into one IIFE),
-// `lib` = ES modules for the npm package `intemptjs` (entry `.` and subpath `./choose`).
+// One config, builds selected by BUILD_TARGET: unset/`launcher` = the script-tag file
+// `intempt-launcher.js` (the npm `init` and the page-start code), `choose` = the lazy file
+// `intempt-js-choose.js` (run after `launcher`, same dist/), `lib` = ES modules for the npm package `intemptjs` (entry `.` and subpath `./choose`).
 const target = process.env.BUILD_TARGET ?? 'launcher';
 
 const iife = (input: string, file: string, name: string) => ({
@@ -23,6 +23,12 @@ const rollupByTarget = {
     'src/entries/launcher.iife.ts',
     'intempt-launcher.js',
     'IntemptLauncher',
+  ),
+  // Second CDN file, loaded by the launcher in parallel. Its own build: IIFE output takes one input.
+  choose: iife(
+    'src/entries/choose.iife.ts',
+    'intempt-js-choose.js',
+    'IntemptChoose',
   ),
   lib: {
     // Without 'strict' Vite's app mode tree-shakes the entries' exports away (the shipped lib
@@ -64,7 +70,8 @@ export default defineConfig({
     // The launcher build runs first and clears dist/; the lib build clears dist/lib/.
     // Without the launcher clearing, a stale file from an earlier build would leak
     // into the published tarball.
-    emptyOutDir: true,
+    // The choose build runs after the launcher build and must keep its output.
+    emptyOutDir: target !== 'choose',
     minify: 'terser', // Switch to terser for better control
     rollupOptions: {
       ...rollupByTarget,

@@ -8,12 +8,20 @@ import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { createLogger } from '../shared/logger/logger.ts';
 import { init as initTracker } from './tracker.ts';
-import { init as initChoose } from './choose.ts';
 import {
-  defineVariantElement,
-  holdElements,
-  releaseHeldElements,
-} from '../modification/variantElement.ts';
+  CHOOSE_CONTRACT_VERSION,
+  CHOOSE_FILE,
+  CHOOSE_GLOBAL,
+  HIDE_CAP_MS,
+} from '../modification/hideContract.ts';
+import {
+  clearHide,
+  controlOnly,
+  hidePending,
+  hideToControl,
+  isVariantDefined,
+} from '../modification/hideStub.ts';
+import { getSdkScriptNonce } from '../shared/cspNonce.ts';
 
 const log = createLogger('Launcher');
 
@@ -27,16 +35,24 @@ export interface LauncherConfig {
   shopify?: boolean;
 }
 
+/** What the lazy choose file hands over (choose.iife.ts): its version and its init and release. */
+export interface ChooseEntry {
+  version: number;
+  init: (args: {
+    token: string;
+    shopify?: boolean;
+    payload: DomainPayload;
+  }) => Promise<void>;
+  release: () => void;
+}
+
 export interface LauncherDeps {
   cdnHost: string;
   fetchConfig: (url: string) => Promise<unknown>;
   /** False when this instance must stand down (another tracker owns the page, a crawler, SSR). */
   startTracker: (cfg: LauncherConfig) => boolean;
-  startChoose: (args: {
-    token: string;
-    shopify?: boolean;
-    payload: DomainPayload;
-  }) => Promise<void>;
+  /** Loads the second CDN file (choose); rejects when it does not load. */
+  loadChoose: () => Promise<ChooseEntry>;
 }
 
 type Holder = {
@@ -71,29 +87,57 @@ export function readLauncherConfig(
 }
 
 /**
- * The script-tag file: the npm `init` (tracker) and the `intemptjs/choose` entry bundled into one
- * IIFE, no frozen core and no second CDN file (plan 111 item 5). Starts the tracker, fetches the
- * source's config file in parallel and, once a valid v1 file arrived, starts choose.
+ * The script-tag file: starts the tracker, loads the choose file and the source's config file in
+ * parallel. Slots stay hidden until choose settles; every exit shows them as control (ANS-D16).
  */
 export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
   if (!deps.startTracker(cfg)) {
     log.debug('another tracker owns this page; launcher stands down');
     return;
   }
-  // Before the fetch: slots already in the page would paint for the whole config fetch. Every
-  // exit below releases the hold; init() holds again, so the choose entry is unchanged.
-  holdElements();
-  defineVariantElement();
+  // Before any fetch: slots already in the page must not paint their children while the files load.
+  hidePending();
+  let entry: ChooseEntry | null = null;
+  let settled = false;
+  let exited = false;
+  const toControl = (): void => {
+    if (isVariantDefined()) entry?.release();
+    else hideToControl();
+  };
+  const exit = (reason: string, level: 'debug' | 'warn'): void => {
+    if (exited || settled) return;
+    exited = true;
+    log[level](`choose not started: ${reason}`);
+    toControl();
+  };
+  // The cap runs from launch; a choose that settles later still governs the slots.
+  setTimeout(() => {
+    if (!settled) toControl();
+  }, HIDE_CAP_MS);
+  const choose = deps.loadChoose().then(
+    (loaded) => {
+      if (loaded.version !== CHOOSE_CONTRACT_VERSION) {
+        exit('choose file version mismatch', 'warn');
+        return null;
+      }
+      entry = loaded;
+      return loaded;
+    },
+    () => {
+      exit('choose file did not load', 'warn');
+      return null;
+    },
+  );
   const config = loadDomainPayload({
     token: cfg.token,
     cdnHost: deps.cdnHost,
     fetchConfig: deps.fetchConfig,
   }).catch(() => null);
-  void config
-    .then((payload) => {
+  void Promise.all([choose, config])
+    .then(async ([loaded, payload]) => {
+      if (!loaded || exited) return;
       if (!payload) {
-        log.warn('config file missing or invalid; modification idle');
-        releaseHeldElements();
+        exit('config file missing or invalid; modification idle', 'warn');
         return;
       }
       // K1 (INT-8032 T6.2): with neither experiences nor flags there is nothing
@@ -104,27 +148,53 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
         payload.experiences.length === 0 &&
         (payload.flags?.length ?? 0) === 0
       ) {
-        log.debug('config has no experiences or flags; modification idle');
-        releaseHeldElements();
+        exit('config has no experiences or flags; modification idle', 'debug');
         return;
       }
-      void deps
-        .startChoose({
-          token: cfg.token,
-          shopify: cfg.shopify === true,
-          payload,
-        })
-        .catch(() => releaseHeldElements());
+      await loaded.init({
+        token: cfg.token,
+        shopify: cfg.shopify === true,
+        payload,
+      });
+      settled = true;
+      // A define that happened is governed by the element; otherwise the rule keeps control only.
+      if (isVariantDefined()) clearHide();
+      else controlOnly();
     })
-    .catch(() => releaseHeldElements());
+    .catch(() => exit('choose init failed', 'warn'));
 }
 
 export function browserDeps(): LauncherDeps {
+  const cdnHost = resolveCdnHost(undefined, EnvConfig.getCdnLink());
   return {
-    cdnHost: resolveCdnHost(undefined, EnvConfig.getCdnLink()),
+    cdnHost,
     fetchConfig: fetchJsonConfig,
     startTracker: (cfg) =>
       initTracker({ token: cfg.token, shopify: cfg.shopify }) !== null,
-    startChoose: (args) => initChoose(args),
+    loadChoose: () =>
+      loadChooseFile(new URL(`v1/${CHOOSE_FILE}`, cdnHost).href),
   };
+}
+
+/** Injects the choose file; it sets its entry on window while it evaluates, and the entry is taken here. */
+function loadChooseFile(url: string): Promise<ChooseEntry> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = url;
+    script.async = true;
+    const nonce = getSdkScriptNonce();
+    if (nonce) script.nonce = nonce;
+    script.onload = () => {
+      const holder = window as unknown as Record<
+        string,
+        ChooseEntry | undefined
+      >;
+      const loaded = holder[CHOOSE_GLOBAL];
+      delete holder[CHOOSE_GLOBAL];
+      if (loaded) resolve(loaded);
+      else reject(new Error('choose file loaded without its entry'));
+    };
+    script.onerror = () => reject(new Error('choose file failed to load'));
+    (document.head ?? document.documentElement).appendChild(script);
+  });
 }

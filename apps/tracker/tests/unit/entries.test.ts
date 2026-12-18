@@ -177,12 +177,19 @@ describe('modification init (C-6.3)', () => {
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const CFG: LauncherConfig = { token: SHORT };
 
+// The choose entry's init: the per-call mock the assertions below read.
+let startChoose = vi.fn(async () => {});
 function deps(over: Partial<LauncherDeps> = {}) {
+  startChoose = vi.fn(async () => {});
   const d: LauncherDeps = {
     cdnHost: CDN_HOST,
     fetchConfig: vi.fn(async () => PAYLOAD),
     startTracker: vi.fn(() => true),
-    startChoose: vi.fn(async () => {}),
+    loadChoose: async () => ({
+      version: 1,
+      init: startChoose,
+      release: () => {},
+    }),
     ...over,
   };
   return { d };
@@ -232,7 +239,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     const { d } = deps({ startTracker: () => false });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
     expect(d.fetchConfig).not.toHaveBeenCalled();
   });
 
@@ -244,7 +251,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     const { d } = deps({ fetchConfig: async () => body });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
   });
 
   it('starts no choose when the config fetch rejects', async () => {
@@ -255,7 +262,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
   });
 
   it('starts no choose when the loaded payload has no experiences and no flags (K1)', async () => {
@@ -264,18 +271,20 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     await settle();
     expect(d.startTracker).toHaveBeenCalled();
     expect(d.fetchConfig).toHaveBeenCalled();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
   });
 
   it('starts choose with the token, shopify and the fetched payload', async () => {
     const withFlag = {
       ...PAYLOAD,
-      flags: [{ kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' }],
+      flags: [
+        { kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' },
+      ],
     };
     const { d } = deps({ fetchConfig: vi.fn(async () => withFlag) });
     runLauncher({ token: SHORT, shopify: true }, d);
     await settle();
-    expect(d.startChoose).toHaveBeenCalledWith({
+    expect(startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: true,
       payload: withFlag,
@@ -285,12 +294,14 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
   it('passes shopify false by default', async () => {
     const withFlag = {
       ...PAYLOAD,
-      flags: [{ kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' }],
+      flags: [
+        { kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' },
+      ],
     };
     const { d } = deps({ fetchConfig: vi.fn(async () => withFlag) });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).toHaveBeenCalledWith({
+    expect(startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: false,
       payload: withFlag,
@@ -312,7 +323,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
         const { d } = deps({ fetchConfig });
         runLauncher(CFG, d);
         await settle();
-        expect(d.startChoose).not.toHaveBeenCalled();
+        expect(startChoose).not.toHaveBeenCalled();
         expect(
           records.some(
             (r) =>

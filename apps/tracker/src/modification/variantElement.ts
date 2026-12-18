@@ -8,11 +8,9 @@ import {
   silenceExposure,
 } from './variant.ts';
 import { gatePendingFor } from './targetingRuntime.ts';
+import { HIDE_CAP_MS, RELEASED_ATTR, VARIANT_TAG } from './hideContract.ts';
 
-export const VARIANT_ELEMENT = 'intempt-variant';
-
-// Spec hide cap for a changing slot (PR-27); LOAD_TIMEOUT_MS stays the loader timeout.
-export const HIDE_CAP_MS = 1000;
+export const VARIANT_ELEMENT = VARIANT_TAG;
 
 type Hold = { reveal: () => void; release: () => void };
 
@@ -150,6 +148,8 @@ export function defineVariantElement(): void {
         this.hold = hold;
         mounted.add(hold);
         if (this.firstConnectAt === null) this.firstConnectAt = Date.now();
+        // Slots that this define upgrades while the launcher already released to control.
+        if (document.documentElement.hasAttribute(RELEASED_ATTR)) release();
         render();
         if (this.phase === 'pending') {
           const remaining = HIDE_CAP_MS - (Date.now() - this.firstConnectAt);
@@ -175,6 +175,8 @@ export function defineVariantElement(): void {
       }
     },
   );
+  // Cleared right after the upgrades above: slots that connect later go through the hold.
+  document.documentElement.removeAttribute(RELEASED_ATTR);
 }
 
 /**

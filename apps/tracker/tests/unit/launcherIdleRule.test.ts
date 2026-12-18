@@ -28,12 +28,19 @@ const PAYLOAD = {
   experiences: [],
 };
 
+// The choose entry's init: the per-call mock the assertions below read.
+let startChoose = vi.fn(async () => {});
 function deps(over: Partial<LauncherDeps> = {}) {
+  startChoose = vi.fn(async () => {});
   const d: LauncherDeps = {
     cdnHost: 'https://cdn.example.com/',
     fetchConfig: vi.fn(async () => PAYLOAD),
     startTracker: vi.fn(() => true),
-    startChoose: vi.fn(async () => {}),
+    loadChoose: async () => ({
+      version: 1,
+      init: startChoose,
+      release: () => {},
+    }),
     ...over,
   };
   return { d };
@@ -41,9 +48,7 @@ function deps(over: Partial<LauncherDeps> = {}) {
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-function payloadWith(
-  over: Partial<DomainPayload>,
-): DomainPayload {
+function payloadWith(over: Partial<DomainPayload>): DomainPayload {
   return { ...PAYLOAD, ...over } as DomainPayload;
 }
 
@@ -88,7 +93,7 @@ describe('launcher idle rule (K1, INT-8032 T6.2)', () => {
     });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).toHaveBeenCalledWith({
+    expect(startChoose).toHaveBeenCalledWith({
       token: TOKEN,
       shopify: false,
       payload: flagOnly,
@@ -101,7 +106,7 @@ describe('launcher idle rule (K1, INT-8032 T6.2)', () => {
     });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
   });
 
   it('a config with experiences still starts choose', async () => {
@@ -117,7 +122,7 @@ describe('launcher idle rule (K1, INT-8032 T6.2)', () => {
     });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).toHaveBeenCalledWith({
+    expect(startChoose).toHaveBeenCalledWith({
       token: TOKEN,
       shopify: false,
       payload: withExperience,

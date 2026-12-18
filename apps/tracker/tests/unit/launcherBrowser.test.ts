@@ -20,10 +20,10 @@ beforeEach(() => {
 afterEach(reset);
 
 describe('browserDeps', () => {
-  it('reads the CDN base and starts choose through the bundled entry', () => {
+  it('reads the CDN base and loads choose from the second CDN file', () => {
     const d = browserDeps();
     expect(d.cdnHost).toBe('https://cdn.example.com/');
-    expect(typeof d.startChoose).toBe('function');
+    expect(typeof d.loadChoose).toBe('function');
   });
 
   it('fetchConfig fetches with credentials omit and returns the parsed application/json body', async () => {
