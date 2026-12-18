@@ -447,8 +447,10 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (msg.kind === 'state') return onState('state', msg.payload);
     if (msg.kind === 'project') return onProject(msg.type, msg.payload);
     if (msg.kind === 'sync') {
-      clearKilled();
-      noteHandshake();
+      if (!msg.reply) {
+        clearKilled();
+        noteHandshake();
+      }
       sse = msg.mode === 'sse';
       if (!sse) return closeStream();
     } else sse = true;
@@ -461,6 +463,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     tab.onRole((r) => {
       if (stopped) return;
       role = r;
+      if (r === 'follower') closeWs();
       if (r === 'leader') {
         clearScheduled();
         closeTransports();

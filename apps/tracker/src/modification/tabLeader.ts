@@ -7,7 +7,7 @@ export type RelayMessage =
       type: 'kill' | 'restore';
       payload: Record<string, unknown>;
     }
-  | { kind: 'sync'; mode: 'ws' | 'sse' }
+  | { kind: 'sync'; mode: 'ws' | 'sse'; reply?: true }
   | { kind: 'fallback' };
 
 export interface BroadcastChannelLike {
@@ -67,21 +67,25 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
     const d = e.data;
     if (!obj(d) || d.v !== 1) return;
     if (d.k === 'hello') {
-      if (ch && role === 'leader' && mode) ch.postMessage(mode);
+      if (ch && role === 'leader' && mode) ch.postMessage({ ...mode, r: 1 });
       return;
     }
     if (role !== 'follower') return;
     const m: RelayMessage | null =
       d.k === 'state' && obj(d.p)
         ? { kind: 'state', payload: d.p }
-        : d.k === 'project' && (d.t === 'kill' || d.t === 'restore')
+        : d.k === 'project' && obj(d.p) && (d.t === 'kill' || d.t === 'restore')
           ? {
               kind: 'project',
               type: d.t,
-              payload: d.p as Record<string, unknown>,
+              payload: d.p,
             }
           : d.k === 'sync' && (d.md === 'ws' || d.md === 'sse')
-            ? { kind: 'sync', mode: d.md }
+            ? {
+                kind: 'sync',
+                mode: d.md,
+                ...(d.r === 1 ? { reply: true } : {}),
+              }
             : d.k === 'fallback'
               ? { kind: 'fallback' }
               : null;
@@ -158,6 +162,7 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
     return new Promise<TabRole>((resolve) => {
       let leader = false;
       const asked = (): Promise<void> => {
+        if (stopped || hidden) return Promise.resolve();
         leader = true;
         set('leader');
         resolve('leader');
@@ -174,10 +179,10 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
       ).then(
         () => {
           if (leader) return;
+          if (stopped || hidden) return resolve(role ?? 'standalone');
           set('follower');
           resolve('follower');
           ch?.postMessage({ v: 1, k: 'hello' });
-          if (stopped || hidden) return;
           const c = new AbortController();
           abort = c;
           (
