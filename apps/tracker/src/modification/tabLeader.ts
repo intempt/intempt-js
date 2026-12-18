@@ -43,11 +43,8 @@ export interface TabLeaderFactory {
 
 export const createTabLeader: TabLeaderFactory = (deps) => {
   const name = `intempt:stream:${deps.clientToken}`;
-  const win =
-    deps.win ??
-    (typeof window !== 'undefined' ? (window as unknown as WindowLike) : null);
-  let role: TabRole = 'standalone';
-  let notified = false;
+  const win = deps.win ?? (window as unknown as WindowLike);
+  let role: TabRole | null = null;
   let stopped = false;
   let hidden = false;
   let ch: BroadcastChannelLike | null = null;
@@ -58,75 +55,65 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
   let msgCb: ((m: RelayMessage) => void) | null = null;
 
   const set = (next: TabRole) => {
-    if (notified && role === next) return;
-    notified = true;
+    if (role === next) return;
     role = next;
     roleCb?.(next);
   };
 
   const obj = (v: unknown): v is Record<string, unknown> =>
-    typeof v === 'object' && v !== null && !Array.isArray(v);
-
-  const decode = (d: Record<string, unknown>): RelayMessage | null => {
-    if (d.v !== 1) return null;
-    if (d.k === 'state')
-      return obj(d.p) ? { kind: 'state', payload: d.p } : null;
-    if (d.k === 'project')
-      return obj(d.p) && (d.t === 'kill' || d.t === 'restore')
-        ? { kind: 'project', type: d.t as 'kill' | 'restore', payload: d.p }
-        : null;
-    if (d.k === 'sync')
-      return d.md === 'ws' || d.md === 'sse'
-        ? { kind: 'sync', mode: d.md }
-        : null;
-    return d.k === 'fallback' ? { kind: 'fallback' } : null;
-  };
+    !!v && typeof v === 'object';
 
   const onMsg = (e: MessageEvent) => {
     const d = e.data;
     if (!obj(d) || d.v !== 1) return;
     if (d.k === 'hello') {
-      if (role === 'leader' && mode) ch?.postMessage(mode);
+      if (ch && role === 'leader' && mode) ch.postMessage(mode);
       return;
     }
     if (role !== 'follower') return;
-    const m = decode(d);
+    const m: RelayMessage | null =
+      d.k === 'state' && obj(d.p)
+        ? { kind: 'state', payload: d.p }
+        : d.k === 'project' && (d.t === 'kill' || d.t === 'restore')
+          ? {
+              kind: 'project',
+              type: d.t,
+              payload: d.p as Record<string, unknown>,
+            }
+          : d.k === 'sync' && (d.md === 'ws' || d.md === 'sse')
+            ? { kind: 'sync', mode: d.md }
+            : d.k === 'fallback'
+              ? { kind: 'fallback' }
+              : null;
     if (m) msgCb?.(m);
   };
 
   const closeCh = () => {
     if (ch) {
       ch.onmessage = null;
-      try {
-        ch.close();
-      } catch {
-        // ignore
-      }
+      ch.close();
       ch = null;
     }
   };
 
-  const clear = (force: boolean) => {
-    if (release && (force || role === 'leader')) {
-      const r = release;
-      release = null;
-      r();
-    }
+  const clear = () => {
+    release?.();
+    release = null;
     abort?.abort();
     abort = null;
     closeCh();
   };
 
-  const solo = (done?: (r: TabRole) => void) => {
+  const solo = () => {
     closeCh();
     set('standalone');
-    done?.('standalone');
+    return 'standalone' as const;
   };
 
   const lifecycle = (e: Event) => {
     if (e.type === 'pagehide') {
       hidden = true;
-      clear(false);
+      clear();
     } else if ((e as { persisted?: boolean }).persisted) {
       hidden = false;
       void elect();
@@ -134,77 +121,57 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
   };
 
   const send = (m: RelayMessage) => {
-    if (stopped || role !== 'leader' || !ch) return;
+    if (role !== 'leader' || !ch) return;
     const o: Record<string, unknown> = { v: 1, k: m.kind };
     if ('payload' in m) o.p = m.payload;
+    else mode = o;
     if ('type' in m) o.t = m.type;
     if ('mode' in m) o.md = m.mode;
-    if (!('payload' in m)) mode = o;
     ch.postMessage(o);
   };
 
   const elect = (): Promise<TabRole> => {
-    if (stopped) return Promise.resolve(role);
     let l = deps.locks;
     if (l === undefined) {
       try {
-        l =
-          typeof navigator !== 'undefined' && navigator.locks
-            ? navigator.locks
-            : null;
+        l = navigator.locks ?? null;
       } catch {
         l = null;
       }
     }
-    if (!l) {
-      solo();
-      return Promise.resolve('standalone');
-    }
+    if (!l) return Promise.resolve(solo());
     if (!ch) {
       try {
         const f =
           deps.channelFactory ??
           ((n: string) =>
-            typeof BroadcastChannel === 'undefined'
-              ? null
-              : (new BroadcastChannel(n) as unknown as BroadcastChannelLike));
+            new BroadcastChannel(n) as unknown as BroadcastChannelLike);
         ch = f(name);
       } catch {
         ch = null;
       }
       if (ch) ch.onmessage = onMsg;
     }
-    if (!ch) {
-      solo();
-      return Promise.resolve('standalone');
-    }
-    if (win) {
-      win.addEventListener('pagehide', lifecycle);
-      win.addEventListener('pageshow', lifecycle);
-    }
+    if (!ch) return Promise.resolve(solo());
+    for (const t of ['pagehide', 'pageshow'])
+      win.addEventListener(t, lifecycle);
     return new Promise<TabRole>((resolve) => {
       let leader = false;
-      const hold = new Promise<void>((r) => {
-        release = r;
-      });
       const asked = (): Promise<void> => {
         leader = true;
         set('leader');
         resolve('leader');
-        return hold;
+        return new Promise<void>((r) => {
+          release = r;
+        });
       };
-      let req: Promise<unknown>;
-      try {
-        req = l.request(
+      (
+        l.request(
           name,
           { mode: 'exclusive', ifAvailable: true },
           asked,
-        ) as Promise<unknown>;
-      } catch {
-        solo(resolve);
-        return;
-      }
-      req.then(
+        ) as Promise<unknown>
+      ).then(
         () => {
           if (leader) return;
           set('follower');
@@ -213,29 +180,22 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
           if (stopped || hidden) return;
           const c = new AbortController();
           abort = c;
-          try {
-            (
-              l.request(name, { mode: 'exclusive', signal: c.signal }, () => {
-                if (stopped || hidden) return;
-                abort = null;
-                return asked();
-              }) as Promise<unknown>
-            ).then(
-              () => undefined,
-              () => undefined,
-            );
-          } catch {
-            abort = null;
-          }
+          (
+            l.request(name, { mode: 'exclusive', signal: c.signal }, () => {
+              if (stopped || hidden) return;
+              abort = null;
+              return asked();
+            }) as Promise<unknown>
+          ).catch(() => {});
         },
-        () => solo(resolve),
+        () => resolve(solo()),
       );
     });
   };
 
   return {
     start: elect,
-    role: () => role,
+    role: () => role!,
     onRole(cb) {
       roleCb = cb;
       return () => {
@@ -251,11 +211,9 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
     publish: send,
     stop() {
       stopped = true;
-      clear(true);
-      if (win) {
-        win.removeEventListener('pagehide', lifecycle);
-        win.removeEventListener('pageshow', lifecycle);
-      }
+      clear();
+      for (const t of ['pagehide', 'pageshow'])
+        win.removeEventListener(t, lifecycle);
       roleCb = null;
       msgCb = null;
     },
