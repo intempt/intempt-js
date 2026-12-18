@@ -161,8 +161,8 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
       win.addEventListener(t, lifecycle);
     return new Promise<TabRole>((resolve) => {
       let leader = false;
-      const asked = (): Promise<void> => {
-        if (stopped || hidden) return Promise.resolve();
+      const asked = (lock?: Lock | null): Promise<void> => {
+        if (lock === null || stopped || hidden) return Promise.resolve();
         leader = true;
         set('leader');
         resolve('leader');
@@ -186,10 +186,10 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
           const c = new AbortController();
           abort = c;
           (
-            l.request(name, { mode: 'exclusive', signal: c.signal }, () => {
+            l.request(name, { mode: 'exclusive', signal: c.signal }, (lock) => {
               if (stopped || hidden) return;
               abort = null;
-              return asked();
+              return asked(lock);
             }) as Promise<unknown>
           ).catch(() => {});
         },
