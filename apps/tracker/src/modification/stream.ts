@@ -29,6 +29,12 @@ import {
   type StatePayload,
 } from './streamState.ts';
 import { unsilenceExposure } from './exposure.ts';
+import {
+  createTabLeader,
+  type RelayMessage,
+  type TabLeaderFactory,
+  type TabRole,
+} from './tabLeader.ts';
 
 const log = createLogger('Stream');
 
@@ -116,6 +122,7 @@ export interface SessionDeps extends HandshakeDeps {
   /** The page's product (productId.ts): held in this page's memory, never in the shared store. */
   productId?: ProductIdSource;
   random?: () => number;
+  tabLeader?: TabLeaderFactory;
 }
 
 export interface SessionHandle {
@@ -157,6 +164,18 @@ export function startSession(deps: SessionDeps): SessionHandle {
   let requestedProductId: string | null = null;
   const killedIds = new Set<string>();
   const cursor: StateCursor = { lastTs: null };
+  const tab = (deps.tabLeader ?? createTabLeader)({
+    clientToken: deps.clientToken,
+  });
+  const publish = tab.publish;
+  let role: TabRole = 'standalone';
+  let sse = false;
+
+  const announceFallback = () => {
+    if (sse) return;
+    sse = true;
+    publish({ kind: 'fallback' });
+  };
 
   const clearScheduled = () => {
     if (timer !== null) clearT(timer);
@@ -173,9 +192,9 @@ export function startSession(deps: SessionDeps): SessionHandle {
       timer = null;
       timerMs = null;
       if (stopped) return;
-      if (ws) {
-        if (ws.connected) void resync();
-      } else void cycle();
+      if ((ws && ws.connected) || (role === 'follower' && handshaken))
+        void resync();
+      else if (!ws) void cycle();
     }, ms);
   };
 
@@ -245,15 +264,18 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const onState = (type: string, payload: Record<string, unknown>) => {
     if (type !== 'state') return;
+    publish({ kind: 'state', payload });
     applyState(deps.store, payload as StatePayload, now(), killedIds, cursor);
   };
 
   const onProject = (type: string, payload: Record<string, unknown>) => {
+    if (type !== 'kill' && type !== 'restore') return;
     const raw = payload.experienceIds;
     if (!Array.isArray(raw) || raw.length === 0) return;
+    publish({ kind: 'project', type, payload });
     const ids = raw.map((id) => String(id));
     if (type === 'kill') applyKill(deps.store, ids, killedIds, now());
-    else if (type === 'restore') applyRestore(ids, killedIds);
+    else applyRestore(ids, killedIds);
   };
 
   const authDelay = (attemptIndex: number) => {
@@ -279,9 +301,12 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const fallbackToSse = (retryWs: boolean) => {
     closeWs();
-    if (session) openSse(session);
-    else schedule(POLL_MS);
+    if (session) {
+      closeStream();
+      openSse(session);
+    } else schedule(POLL_MS);
     if (retryWs) scheduleWsRetry();
+    announceFallback();
   };
 
   const openWs = (res: HandshakeResponse) => {
@@ -337,6 +362,37 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (ws === client) scheduleExpiry(res);
   };
 
+  const afterHandshake = (res: HandshakeResponse) => {
+    handshaken = true;
+    session = { token: res.token, expiresAt: res.expiresAt };
+    mintedAt = now();
+    noteHandshake();
+    clearKilled();
+    const follower = role === 'follower';
+    if (!res.stream) {
+      closeWs();
+      closeStream();
+      openSse(session);
+      if (follower) return;
+      publish({ kind: 'sync', mode: 'sse' });
+      announceFallback();
+      return;
+    }
+    if (follower) {
+      if (sse) {
+        if (!stream) openSse(session);
+      } else closeStream();
+      scheduleExpiry(res);
+      return;
+    }
+    if (ws) {
+      ws.refresh(res.stream.token);
+      scheduleExpiry(res);
+    } else openWs(res);
+    sse = false;
+    publish({ kind: 'sync', mode: 'ws' });
+  };
+
   const resync = async () => {
     const gen = ++generation;
     requestedProductId = deps.productId?.get() ?? null;
@@ -356,23 +412,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       closeWs();
       return schedule(POLL_MS);
     }
-    handshaken = true;
-    const res = result.response;
-    session = { token: res.token, expiresAt: res.expiresAt };
-    mintedAt = now();
-    noteHandshake();
-    clearKilled();
-    if (res.stream) {
-      if (ws) {
-        ws.refresh(res.stream.token);
-        scheduleExpiry(res);
-      } else {
-        openWs(res);
-      }
-    } else {
-      closeWs();
-      openSse(session);
-    }
+    afterHandshake(result.response);
   };
 
   async function cycle(opts: { productChange?: boolean } = {}): Promise<void> {
@@ -393,14 +433,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     });
     if (stopped || gen !== generation || result.status === 'bot') return;
     if (result.status === 'failed') return schedule(POLL_MS);
-    handshaken = true;
-    const res = result.response;
-    session = { token: res.token, expiresAt: res.expiresAt };
-    mintedAt = now();
-    noteHandshake();
-    clearKilled();
-    if (res.stream) openWs(res);
-    else openSse(res);
+    afterHandshake(result.response);
   }
 
   const offProduct = deps.productId?.subscribe((id) => {
@@ -409,7 +442,38 @@ export function startSession(deps: SessionDeps): SessionHandle {
     void cycle({ productChange: true });
   });
 
-  void cycle();
+  const onRelay = (msg: RelayMessage) => {
+    if (stopped || role !== 'follower') return;
+    if (msg.kind === 'state') return onState('state', msg.payload);
+    if (msg.kind === 'project') return onProject(msg.type, msg.payload);
+    if (msg.kind === 'sync') {
+      if (!msg.reply) {
+        clearKilled();
+        noteHandshake();
+      }
+      sse = msg.mode === 'sse';
+      if (!sse) return closeStream();
+    } else sse = true;
+    if (session && !stream) openSse(session);
+  };
+  tab.onMessage(onRelay);
+  void tab.start().then((next) => {
+    if (stopped) return;
+    role = next;
+    tab.onRole((r) => {
+      if (stopped) return;
+      role = r;
+      if (r === 'follower') closeWs();
+      if (r === 'leader') {
+        clearScheduled();
+        closeTransports();
+        sse = false;
+        void resync();
+      }
+    });
+    void cycle();
+  });
+
   return {
     stop() {
       stopped = true;
@@ -417,6 +481,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       clearScheduled();
       closeTransports();
       clearKilled();
+      tab.stop();
     },
   };
 }

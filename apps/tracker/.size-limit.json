@@ -20,15 +20,15 @@
     "brotli": false
   },
   {
-    "name": "intempt-js-choose.js — gzip (lazy second CDN file; pinned ~3% over measured 16.68 kB)",
+    "name": "intempt-js-choose.js — gzip (lazy second CDN file; pinned to 18.6 kB per orc ruling RULING-T5b-SIZE)",
     "path": "dist/intempt-js-choose.js",
-    "limit": "17.2 kB",
+    "limit": "18.6 kB",
     "gzip": true
   },
   {
-    "name": "intempt-js-choose.js — brotli (pinned ~3% over measured 14.82 kB)",
+    "name": "intempt-js-choose.js — brotli (pinned to 16.5 kB per orc ruling RULING-T5b-SIZE)",
     "path": "dist/intempt-js-choose.js",
-    "limit": "15.3 kB",
+    "limit": "16.5 kB",
     "gzip": false,
     "brotli": true
   }
