@@ -32,17 +32,58 @@ export interface HandshakeResponse {
   timezone?: string;
   frequency?: FrequencySeed[];
   flags?: StoreKeys['flags'];
+  stream?: { url: string; token: string };
 }
 
 export interface ApplyHandshakeOptions {
   /** Reconnect: store the response for the next navigation instead of swapping the page. */
   stage?: boolean;
+  killedIds?: ReadonlySet<string>;
+}
+
+export function controlAssignment(
+  raw: RawAssignment,
+  now: number,
+): RawAssignment {
+  return {
+    ...raw,
+    variantKey: null,
+    variantId: null,
+    control: true,
+    stored: false,
+    at: now,
+  };
+}
+
+export function dropKilledFlags(
+  flags: StoreKeys['flags'] | undefined,
+  killedIds?: ReadonlySet<string>,
+): StoreKeys['flags'] | undefined {
+  if (
+    !flags ||
+    typeof flags !== 'object' ||
+    !killedIds ||
+    killedIds.size === 0
+  ) {
+    return flags;
+  }
+  const out: StoreKeys['flags'] = {};
+  for (const [key, entry] of Object.entries(flags)) {
+    const id =
+      entry && typeof entry === 'object' ? entry.experienceId : undefined;
+    if (id !== undefined && id !== null && killedIds.has(String(id))) continue;
+    out[key] = entry;
+  }
+  return out;
 }
 
 function toRaw(a: Assignment, now: number): RawAssignment {
   return {
     experienceId: String(a.experienceId),
-    variantId: a.variantId === null || a.variantId === undefined ? null : String(a.variantId),
+    variantId:
+      a.variantId === null || a.variantId === undefined
+        ? null
+        : String(a.variantId),
     variantKey: a.variantKey,
     control: a.control,
     stored: a.stored,
@@ -84,7 +125,7 @@ export function applyHandshake(
     } else {
       store.remove('pendingTimezone');
     }
-    applyFlags(store, res.flags);
+    applyFlags(store, dropKilledFlags(res.flags, options.killedIds));
     return;
   }
   store.remove('pendingSegments');
@@ -97,8 +138,8 @@ export function applyHandshake(
   applyFrequencySeeds(store, res.frequency);
   // Timezone before applyFlags: a flag read woken by the flags write must see the project timezone.
   onHandshakeApplied(store, res.timezone);
-  applyFlags(store, res.flags);
-  reconcile(store, now);
+  applyFlags(store, dropKilledFlags(res.flags, options.killedIds));
+  reconcile(store, now, options.killedIds);
 }
 
 /** The server sends the FULL served set each time; a flag no longer served is simply absent. */
@@ -164,10 +205,7 @@ export function stageSegments(
   store.set('pendingSegments', { ids, at: now });
 }
 
-export function stageFrequency(
-  store: Store,
-  seeds: FrequencySeed[],
-): void {
+export function stageFrequency(store: Store, seeds: FrequencySeed[]): void {
   store.set('pendingFrequency', seeds);
 }
 

@@ -3,11 +3,7 @@ import type {
   PayloadExperience,
   PayloadVariant,
 } from './payload.types.ts';
-import type {
-  FrequencySeed,
-  RawAssignment,
-  Store,
-} from './shared/store.ts';
+import type { FrequencySeed, RawAssignment, Store } from './shared/store.ts';
 import { modificationDevice } from './device.ts';
 import { readPreview } from './shared/preview.ts';
 import { shouldDisplay, markDisplayed } from './frequency.ts';
@@ -262,9 +258,7 @@ function findExperience(
   payload: DomainPayload,
   experienceId: string | number,
 ): PayloadExperience | undefined {
-  return payload.experiences.find(
-    (e) => String(e.id) === String(experienceId),
-  );
+  return payload.experiences.find((e) => String(e.id) === String(experienceId));
 }
 
 function findVariant(
@@ -272,7 +266,9 @@ function findVariant(
   raw: RawAssignment,
 ): PayloadVariant | undefined {
   if (raw.variantId) {
-    const byId = exp.variants.find((v) => String(v.id) === String(raw.variantId));
+    const byId = exp.variants.find(
+      (v) => String(v.id) === String(raw.variantId),
+    );
     if (byId) return byId;
   }
   if (raw.variantKey !== null) {
@@ -399,7 +395,11 @@ interface Candidate {
  * Rebuilds the effective `answers`/`arms` for the current page from raw server assignments,
  * payload targeting, page preview, frequency state and project timezone. Pure CPU + store.
  */
-export function reconcile(store: Store, nowMs: number = Date.now()): void {
+export function reconcile(
+  store: Store,
+  nowMs: number = Date.now(),
+  killedIds?: ReadonlySet<string>,
+): void {
   if (!store.active) return;
   const s = state(store);
   s.lastNow = nowMs;
@@ -411,6 +411,16 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
 
   for (const raw of Object.values(rawMap)) {
     const id = String(raw.experienceId);
+    if (killedIds?.has(id)) {
+      s.notApplicable.add(id);
+      candidates.push({
+        id,
+        priority: raw.priority ?? null,
+        answer: { variantKey: null, at: raw.at },
+        variantId: null,
+      });
+      continue;
+    }
     const rawVariantId =
       raw.variantId === null || raw.variantId === undefined
         ? null
@@ -512,7 +522,10 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
     if (c.variantId) arms[c.id] = c.variantId;
   }
   store.set('arms', arms);
-  store.set('answerOrder', candidates.map((c) => c.id));
+  store.set(
+    'answerOrder',
+    candidates.map((c) => c.id),
+  );
   store.set('answers', answers);
 }
 
@@ -541,9 +554,7 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
   if (!exp) return false;
   const variant = findVariant(exp, raw);
   const timezoneWaiting =
-    needsTimezoneGate(exp, variant) &&
-    !s.timezoneReady &&
-    !s.timezoneFallback;
+    needsTimezoneGate(exp, variant) && !s.timezoneReady && !s.timezoneFallback;
   let gated = false;
   if (!timezoneWaiting) {
     const ctx = buildContext(store, new Date(s.lastNow));
@@ -599,8 +610,10 @@ export function markRendered(
   if (!exp) return;
   const armId = store.get('arms')?.[String(experienceId)];
   const variant =
-    (armId ? exp.variants.find((v) => String(v.id) === String(armId)) : undefined) ??
-    exp.variants.find((v) => v.key === variantKey);
+    (armId
+      ? exp.variants.find((v) => String(v.id) === String(armId))
+      : undefined) ?? exp.variants.find((v) => v.key === variantKey);
   markDisplayed(store, `ed:${String(exp.id)}`, exp.display);
-  if (variant) markDisplayed(store, `vd:${String(variant.id)}`, variant.display);
+  if (variant)
+    markDisplayed(store, `vd:${String(variant.id)}`, variant.display);
 }
