@@ -357,7 +357,7 @@ describe('T5a tester edge: client lifecycle', () => {
       sockets.at(-1)!.open();
       sockets.at(-1)!.closeWith(1006);
     }
-    const reconnectDelays = delays.filter((d) => d !== 5_000);
+    const reconnectDelays = delays.filter((d) => d !== 5_000 && d !== 60_000);
     // first jitter cap 0-30 s, then retry caps 1 s and 2 s (full jitter)
     expect(reconnectDelays).toHaveLength(3);
     expect(reconnectDelays[0]).toBeLessThanOrEqual(30_000);
