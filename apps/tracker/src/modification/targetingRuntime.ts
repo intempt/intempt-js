@@ -3,7 +3,11 @@ import type {
   PayloadExperience,
   PayloadVariant,
 } from './payload.types.ts';
-import type { FrequencySeed, RawAssignment, Store } from './shared/store.ts';
+import type {
+  FrequencySeed,
+  RawAssignment,
+  Store,
+} from './shared/store.ts';
 import { modificationDevice } from './device.ts';
 import { readPreview } from './shared/preview.ts';
 import { shouldDisplay, markDisplayed } from './frequency.ts';
@@ -258,7 +262,9 @@ function findExperience(
   payload: DomainPayload,
   experienceId: string | number,
 ): PayloadExperience | undefined {
-  return payload.experiences.find((e) => String(e.id) === String(experienceId));
+  return payload.experiences.find(
+    (e) => String(e.id) === String(experienceId),
+  );
 }
 
 function findVariant(
@@ -266,9 +272,7 @@ function findVariant(
   raw: RawAssignment,
 ): PayloadVariant | undefined {
   if (raw.variantId) {
-    const byId = exp.variants.find(
-      (v) => String(v.id) === String(raw.variantId),
-    );
+    const byId = exp.variants.find((v) => String(v.id) === String(raw.variantId));
     if (byId) return byId;
   }
   if (raw.variantKey !== null) {
@@ -522,10 +526,7 @@ export function reconcile(
     if (c.variantId) arms[c.id] = c.variantId;
   }
   store.set('arms', arms);
-  store.set(
-    'answerOrder',
-    candidates.map((c) => c.id),
-  );
+  store.set('answerOrder', candidates.map((c) => c.id));
   store.set('answers', answers);
 }
 
@@ -554,7 +555,9 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
   if (!exp) return false;
   const variant = findVariant(exp, raw);
   const timezoneWaiting =
-    needsTimezoneGate(exp, variant) && !s.timezoneReady && !s.timezoneFallback;
+    needsTimezoneGate(exp, variant) &&
+    !s.timezoneReady &&
+    !s.timezoneFallback;
   let gated = false;
   if (!timezoneWaiting) {
     const ctx = buildContext(store, new Date(s.lastNow));
@@ -610,10 +613,8 @@ export function markRendered(
   if (!exp) return;
   const armId = store.get('arms')?.[String(experienceId)];
   const variant =
-    (armId
-      ? exp.variants.find((v) => String(v.id) === String(armId))
-      : undefined) ?? exp.variants.find((v) => v.key === variantKey);
+    (armId ? exp.variants.find((v) => String(v.id) === String(armId)) : undefined) ??
+    exp.variants.find((v) => v.key === variantKey);
   markDisplayed(store, `ed:${String(exp.id)}`, exp.display);
-  if (variant)
-    markDisplayed(store, `vd:${String(variant.id)}`, variant.display);
+  if (variant) markDisplayed(store, `vd:${String(variant.id)}`, variant.display);
 }

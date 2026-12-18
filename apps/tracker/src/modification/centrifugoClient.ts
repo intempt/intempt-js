@@ -14,7 +14,8 @@ export interface CentrifugoHandlers {
   onState(type: string, payload: Record<string, unknown>): void;
   onProject(type: string, payload: Record<string, unknown>): void;
   onAuthError(): void;
-  onConnectFailed(): void;
+  onConnectFailed(retryWs: boolean): void;
+  onConnected?: () => void;
   onReconnect(): void;
 }
 
@@ -24,6 +25,7 @@ export interface CentrifugoDeps {
   setTimer?: (cb: () => void, ms: number) => unknown;
   clearTimer?: (id: unknown) => void;
   random?: () => number;
+  now?: () => number;
 }
 
 export interface CentrifugoClient {
@@ -38,6 +40,8 @@ export const WS_CONNECT_TIMEOUT_MS = 5_000;
 export const WS_PONG_TIMEOUT_MS = 5_000;
 export const WS_IDLE_TIMEOUT_MS = 60_000;
 export const RECONNECT_RESYNC_JITTER_MS = 30_000;
+export const RECONNECT_FAIL_LIMIT = 3;
+export const RECONNECT_WINDOW_MS = 30_000;
 export const BACKOFF_START_MS = 1000;
 export const BACKOFF_MAX_MS = 60_000;
 
@@ -80,13 +84,18 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     deps.clearTimer ??
     ((id: unknown) => clearTimeout(id as ReturnType<typeof setTimeout>));
   const random = deps.random ?? (() => Math.random());
+  const now = deps.now ?? (() => Date.now());
   const handlers = deps.handlers;
 
+  let url = '';
   let sock: ClientSocket | null = null;
   let stopped = false;
   let connected = false;
   let reconnectMode = false;
   let attempt = 0;
+  let failStreak = 0;
+  let reconnectStartedAt = 0;
+  let ackIsReconnect = false;
   let nextId = 2;
   let pendingRefreshId: number | null = null;
   let heldToken = '';
@@ -128,21 +137,127 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     cb();
   };
 
+  const openSocket: (socketUrl: string, asReconnect: boolean) => void = (
+    socketUrl,
+    asReconnect,
+  ) => {
+    ackIsReconnect = asReconnect;
+    let s: ClientSocket;
+    try {
+      s = makeSocket(socketUrl);
+    } catch {
+      failAttempt();
+      return;
+    }
+    sock = s;
+    s.onopen = () => {
+      if (stopped || sock !== s) return;
+      s.send(JSON.stringify({ id: 1, connect: { token: heldToken } }));
+    };
+    s.onmessage = (e) => {
+      if (stopped || sock !== s) return;
+      const raw = String(e.data);
+      let any = false;
+      for (const line of raw.split('\n')) {
+        if (!line) continue;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (!obj(parsed)) continue;
+        any = true;
+        onFrame(parsed);
+        if (stopped || sock !== s) return;
+      }
+      if (any) resetIdle();
+    };
+    s.onclose = (e) => {
+      if (stopped || sock !== s) return;
+      if (!connected) {
+        const code = typeof e.code === 'number' ? e.code : 0;
+        if (reconnectMode && isAuthErrorCode(code)) {
+          stopWith(handlers.onAuthError);
+          return;
+        }
+        failAttempt();
+        return;
+      }
+      const code = typeof e.code === 'number' ? e.code : 0;
+      const kind = classifyDisconnect(code, e.reason);
+      if (kind === 'auth') {
+        stopWith(handlers.onAuthError);
+        return;
+      }
+      if (kind === 'reconnect') {
+        beginReconnect();
+        return;
+      }
+      stopWith(() => handlers.onConnectFailed(false));
+    };
+    s.onerror = () => {
+      if (stopped || sock !== s) return;
+      if (!connected) failAttempt();
+    };
+    connectTimer = setT(() => {
+      connectTimer = null;
+      if (stopped || connected || sock !== s) return;
+      failAttempt();
+    }, WS_CONNECT_TIMEOUT_MS);
+  };
+
+  const reconnectAttempt = () => {
+    if (stopped) return;
+    if (now() - reconnectStartedAt >= RECONNECT_WINDOW_MS) {
+      stopWith(() => handlers.onConnectFailed(true));
+      return;
+    }
+    openSocket(url, true);
+  };
+
   const scheduleReconnect = () => {
     if (stopped || reconnectTimer !== null) return;
     reconnectMode = true;
     const cap =
       attempt === 0
         ? RECONNECT_RESYNC_JITTER_MS
-        : Math.min(BACKOFF_MAX_MS, BACKOFF_START_MS * 2 ** attempt);
+        : Math.min(BACKOFF_MAX_MS, BACKOFF_START_MS * 2 ** (attempt - 1));
     attempt += 1;
     const delay = Math.floor(random() * cap);
     reconnectTimer = setT(() => {
       reconnectTimer = null;
-      if (stopped) return;
-      handlers.onReconnect();
+      reconnectAttempt();
     }, delay);
   };
+
+  const beginReconnect = () => {
+    if (stopped) return;
+    reconnectMode = true;
+    attempt = 0;
+    failStreak = 0;
+    reconnectStartedAt = now();
+    teardown();
+    scheduleReconnect();
+  };
+
+  function failAttempt(): void {
+    if (stopped) return;
+    if (reconnectMode) {
+      failStreak += 1;
+      teardown();
+      if (
+        failStreak >= RECONNECT_FAIL_LIMIT ||
+        now() - reconnectStartedAt >= RECONNECT_WINDOW_MS
+      ) {
+        stopWith(() => handlers.onConnectFailed(true));
+      } else {
+        scheduleReconnect();
+      }
+      return;
+    }
+    stopWith(() => handlers.onConnectFailed(false));
+  }
 
   const resetIdle = () => {
     idleTimer = clr(idleTimer);
@@ -150,19 +265,8 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     idleTimer = setT(() => {
       idleTimer = null;
       if (stopped || !connected) return;
-      teardown();
-      scheduleReconnect();
+      beginReconnect();
     }, idleMs);
-  };
-
-  const failAttempt = (kind: 'close' | 'timeout' | 'throw') => {
-    if (stopped) return;
-    teardown();
-    if (reconnectMode && kind === 'close') {
-      scheduleReconnect();
-      return;
-    }
-    stopWith(handlers.onConnectFailed);
   };
 
   const classifyDisconnect = (
@@ -178,7 +282,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
 
   const onDisconnectFrame = (d: Record<string, unknown>) => {
     if (!connected) {
-      failAttempt('close');
+      failAttempt();
       return;
     }
     const code = typeof d.code === 'number' ? d.code : 0;
@@ -187,18 +291,18 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
       stopWith(handlers.onAuthError);
       return;
     }
-    teardown();
     if (kind === 'reconnect') {
-      scheduleReconnect();
+      beginReconnect();
       return;
     }
-    stopWith(handlers.onConnectFailed);
+    stopWith(() => handlers.onConnectFailed(false));
   };
 
   const onConnectOk = (connect: Record<string, unknown>) => {
     if (connected) return;
     connected = true;
     attempt = 0;
+    failStreak = 0;
     reconnectMode = false;
     connectTimer = clr(connectTimer);
     const ping = connect.ping;
@@ -207,28 +311,37 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
         ? 2 * ping * 1000 + WS_PONG_TIMEOUT_MS
         : WS_IDLE_TIMEOUT_MS;
     resetIdle();
+    const wasReconnect = ackIsReconnect;
+    ackIsReconnect = false;
+    handlers.onConnected?.();
+    if (wasReconnect) handlers.onReconnect();
   };
 
   const onReplyError = (id: number, error: Record<string, unknown>) => {
     const code = typeof error.code === 'number' ? error.code : 0;
     if (id === 1) {
-      teardown();
-      if (isAuthErrorCode(code)) stopWith(handlers.onAuthError);
-      else stopWith(handlers.onConnectFailed);
+      if (isAuthErrorCode(code)) {
+        stopWith(handlers.onAuthError);
+        return;
+      }
+      if (reconnectMode) {
+        failAttempt();
+        return;
+      }
+      stopWith(() => handlers.onConnectFailed(false));
       return;
     }
     if (pendingRefreshId !== null && id === pendingRefreshId) {
       pendingRefreshId = null;
-      teardown();
       if (isAuthErrorCode(code)) {
         stopWith(handlers.onAuthError);
         return;
       }
       if (isReconnectCode(code)) {
-        scheduleReconnect();
+        beginReconnect();
         return;
       }
-      stopWith(handlers.onConnectFailed);
+      stopWith(() => handlers.onConnectFailed(false));
     }
   };
 
@@ -276,70 +389,16 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     }
   };
 
-  const connect = (url: string, token: string) => {
+  const connect = (socketUrl: string, token: string) => {
     if (stopped) return;
     reconnectTimer = clr(reconnectTimer);
     teardown();
+    url = socketUrl;
     heldToken = token;
-    let s: ClientSocket;
-    try {
-      s = makeSocket(url);
-    } catch {
-      failAttempt('throw');
-      return;
-    }
-    sock = s;
-    s.onopen = () => {
-      if (stopped || sock !== s) return;
-      s.send(JSON.stringify({ id: 1, connect: { token } }));
-    };
-    s.onmessage = (e) => {
-      if (stopped || sock !== s) return;
-      const raw = String(e.data);
-      let any = false;
-      for (const line of raw.split('\n')) {
-        if (!line) continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (!obj(parsed)) continue;
-        any = true;
-        onFrame(parsed);
-        if (stopped || sock !== s) return;
-      }
-      if (any) resetIdle();
-    };
-    s.onclose = (e) => {
-      if (stopped || sock !== s) return;
-      if (!connected) {
-        failAttempt('close');
-        return;
-      }
-      teardown();
-      const code = typeof e.code === 'number' ? e.code : 0;
-      const kind = classifyDisconnect(code, e.reason);
-      if (kind === 'auth') {
-        stopWith(handlers.onAuthError);
-        return;
-      }
-      if (kind === 'reconnect') {
-        scheduleReconnect();
-        return;
-      }
-      stopWith(handlers.onConnectFailed);
-    };
-    s.onerror = () => {
-      if (stopped || sock !== s) return;
-      if (!connected) failAttempt('close');
-    };
-    connectTimer = setT(() => {
-      connectTimer = null;
-      if (stopped || connected || sock !== s) return;
-      failAttempt('timeout');
-    }, WS_CONNECT_TIMEOUT_MS);
+    reconnectMode = false;
+    attempt = 0;
+    failStreak = 0;
+    openSocket(socketUrl, false);
   };
 
   const refresh = (token: string) => {

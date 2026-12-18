@@ -431,19 +431,17 @@ describe('T5a tester edge: stream with a WebSocket', () => {
   });
 
   it('expiry renewal fires while the socket is down (jitter pending): the single resync happens after reconnect ack', async () => {
-    const f = vi
-      .fn()
-      .mockImplementation(() =>
-        Promise.resolve(
-          new Response(
-            JSON.stringify(
-              reply({
-                stream: { url: URL0, token: `jwt-${f.mock.calls.length}` },
-              }),
-            ),
+    const f = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            reply({
+              stream: { url: URL0, token: `jwt-${f.mock.calls.length}` },
+            }),
           ),
         ),
-      );
+      ),
+    );
     const t = streamBase(f as unknown as typeof fetch);
     const h = startSession(t.deps as never);
     await flush();

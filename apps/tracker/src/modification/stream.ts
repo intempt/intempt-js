@@ -48,6 +48,12 @@ const CLOSED = 2;
 const POLL_MS = 60_000;
 const EXPIRY_SKEW_MS = 30_000;
 const STATE_CLOCK_SKEW_MS = 30_000;
+export const AUTH_FRESH_MS = 30_000;
+export const AUTH_BACKOFF_START_MS = 5_000;
+export const AUTH_BACKOFF_MAX_MS = 300_000;
+export const AUTH_STRIKE_LIMIT = 3;
+export const WS_RETRY_START_MS = 5_000;
+export const WS_RETRY_MAX_MS = 300_000;
 
 function parse<T>(e: MessageEvent): T | null {
   try {
@@ -135,27 +141,41 @@ export function startSession(deps: SessionDeps): SessionHandle {
     deps.clearTimer ??
     ((id) => clearTimeout(id as ReturnType<typeof setTimeout>));
   const now = () => deps.now?.() ?? Date.now();
+  const random = deps.random ?? (() => Math.random());
   let stopped = false;
   let timer: unknown = null;
+  let timerMs: number | null = null;
   let stream: StreamLike | null = null;
   let ws: CentrifugoClient | null = null;
   let session: SessionToken | null = null;
   let handshaken = false;
+  let mintedAt: number | null = null;
+  let authStrikes = 0;
+  let wsRetryAttempt = 0;
   // Each cycle takes a generation; a cycle superseded by a product change drops its answer.
   let generation = 0;
   let requestedProductId: string | null = null;
   const killedIds = new Set<string>();
   const cursor: StateCursor = { lastTs: null };
 
+  const clearScheduled = () => {
+    if (timer !== null) clearT(timer);
+    timer = null;
+    timerMs = null;
+  };
+
   const schedule = (ms: number) => {
     if (stopped) return;
     // A stream error and the expiry both schedule a cycle; two live timers would handshake twice.
     if (timer !== null) clearT(timer);
+    timerMs = ms;
     timer = setT(() => {
       timer = null;
+      timerMs = null;
       if (stopped) return;
-      if (ws) void renewalCycle();
-      else void cycle();
+      if (ws) {
+        if (ws.connected) void resync();
+      } else void cycle();
     }, ms);
   };
 
@@ -225,9 +245,6 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const onState = (type: string, payload: Record<string, unknown>) => {
     if (type !== 'state') return;
-    const ts = payload.ts;
-    if (typeof ts !== 'number' || !Number.isFinite(ts)) return;
-    if (cursor.lastTs !== null && ts <= cursor.lastTs) return;
     applyState(deps.store, payload as StatePayload, now(), killedIds, cursor);
   };
 
@@ -239,6 +256,34 @@ export function startSession(deps: SessionDeps): SessionHandle {
     else if (type === 'restore') applyRestore(ids, killedIds);
   };
 
+  const authDelay = (attemptIndex: number) => {
+    const cap = Math.min(
+      AUTH_BACKOFF_MAX_MS,
+      AUTH_BACKOFF_START_MS * 2 ** attemptIndex,
+    );
+    return Math.floor(random() * cap);
+  };
+
+  const scheduleWsRetry = () => {
+    if (stopped) return;
+    const cap = Math.min(
+      WS_RETRY_MAX_MS,
+      WS_RETRY_START_MS * 2 ** wsRetryAttempt,
+    );
+    const delay = Math.floor(random() * cap);
+    if (timer === null || timerMs === null || delay < timerMs) {
+      wsRetryAttempt += 1;
+      schedule(delay);
+    }
+  };
+
+  const fallbackToSse = (retryWs: boolean) => {
+    closeWs();
+    if (session) openSse(session);
+    else schedule(POLL_MS);
+    if (retryWs) scheduleWsRetry();
+  };
+
   const openWs = (res: HandshakeResponse) => {
     const creds = res.stream!;
     const client = createCentrifugoClient({
@@ -248,20 +293,36 @@ export function startSession(deps: SessionDeps): SessionHandle {
         onAuthError: () => {
           if (stopped) return;
           closeWs();
-          void cycle();
+          const fresh = mintedAt !== null && now() - mintedAt < AUTH_FRESH_MS;
+          if (!fresh) {
+            authStrikes = 0;
+            clearScheduled();
+            void resync();
+            return;
+          }
+          authStrikes += 1;
+          if (authStrikes >= AUTH_STRIKE_LIMIT) {
+            authStrikes = 0;
+            fallbackToSse(true);
+            return;
+          }
+          schedule(authDelay(authStrikes - 1));
         },
-        onConnectFailed: () => {
+        onConnectFailed: (retryWs: boolean) => {
           if (stopped) return;
-          closeWs();
-          if (session) openSse(session);
-          else schedule(POLL_MS);
+          fallbackToSse(retryWs);
+        },
+        onConnected: () => {
+          if (stopped) return;
+          authStrikes = 0;
+          wsRetryAttempt = 0;
+          if (timer === null && session && ws?.connected) {
+            scheduleExpiry(session);
+          }
         },
         onReconnect: () => {
           if (stopped) return;
-          if (timer !== null) {
-            clearT(timer);
-            timer = null;
-          }
+          clearScheduled();
           void resync();
         },
       },
@@ -269,6 +330,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       setTimer: setT,
       clearTimer: clearT,
       random: deps.random,
+      now,
     });
     ws = client;
     client.connect(creds.url, creds.token);
@@ -276,44 +338,6 @@ export function startSession(deps: SessionDeps): SessionHandle {
   };
 
   const resync = async () => {
-    const gen = generation;
-    const ids = await waitForIds(deps.store);
-    if (stopped || gen !== generation) return;
-    if (!ids) {
-      closeWs();
-      return schedule(POLL_MS);
-    }
-    const result = await handshake(deps, ids, {
-      stage: true,
-      productId: requestedProductId,
-      killedIds,
-    });
-    if (stopped || gen !== generation || result.status === 'bot') return;
-    if (result.status === 'failed') {
-      closeWs();
-      return schedule(POLL_MS);
-    }
-    handshaken = true;
-    const res = result.response;
-    session = { token: res.token, expiresAt: res.expiresAt };
-    noteHandshake();
-    clearKilled();
-    if (!ws) return;
-    if (res.stream) {
-      ws.connect(res.stream.url, res.stream.token);
-      scheduleExpiry(res);
-    } else {
-      closeWs();
-      openSse(session);
-    }
-  };
-
-  const renewalCycle = async () => {
-    if (stopped) return;
-    if (!ws) {
-      void cycle();
-      return;
-    }
     const gen = ++generation;
     requestedProductId = deps.productId?.get() ?? null;
     const ids = await waitForIds(deps.store);
@@ -335,11 +359,16 @@ export function startSession(deps: SessionDeps): SessionHandle {
     handshaken = true;
     const res = result.response;
     session = { token: res.token, expiresAt: res.expiresAt };
+    mintedAt = now();
     noteHandshake();
     clearKilled();
     if (res.stream) {
-      ws?.refresh(res.stream.token);
-      scheduleExpiry(res);
+      if (ws) {
+        ws.refresh(res.stream.token);
+        scheduleExpiry(res);
+      } else {
+        openWs(res);
+      }
     } else {
       closeWs();
       openSse(session);
@@ -367,6 +396,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     handshaken = true;
     const res = result.response;
     session = { token: res.token, expiresAt: res.expiresAt };
+    mintedAt = now();
     noteHandshake();
     clearKilled();
     if (res.stream) openWs(res);
@@ -375,10 +405,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const offProduct = deps.productId?.subscribe((id) => {
     if (stopped || id === requestedProductId) return;
-    if (timer !== null) {
-      clearT(timer);
-      timer = null;
-    }
+    clearScheduled();
     void cycle({ productChange: true });
   });
 
@@ -387,8 +414,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     stop() {
       stopped = true;
       offProduct?.();
-      if (timer !== null) clearT(timer);
-      timer = null;
+      clearScheduled();
       closeTransports();
       clearKilled();
     },
