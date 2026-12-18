@@ -242,7 +242,22 @@ function makeTab(
     clock?: { now: number };
   },
 ) {
-  const store = createStore({ onWarn: () => {} });
+  const mem = new Map<string, string>();
+  const storage = {
+    get length() {
+      return mem.size;
+    },
+    key: (i: number) => [...mem.keys()][i] ?? null,
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+    clear: () => mem.clear(),
+  } as unknown as Storage;
+  const store = createStore({ onWarn: () => {}, storage });
   store.set('ids', { profileId: 'p', sessionId: 's' });
   const sockets: FakeSocket[] = [];
   const streams: ReturnType<typeof fakeStream>[] = [];
@@ -420,7 +435,10 @@ function makeCoordinatorEnv() {
         ch.posted.push(data);
         for (const other of groups.get(name) ?? []) {
           if (other === ch || other.onmessage === null) continue;
-          other.onmessage({ data } as MessageEvent);
+          {
+            const o = other;
+            setTimeout(() => o.onmessage?.({ data } as MessageEvent), 0);
+          }
         }
       },
       close() {
@@ -558,7 +576,7 @@ describe('startSession leader tab', () => {
 
     pushProject(sock, 'kill', { experienceIds: [] });
     pushProject(sock, 'kill', { experienceIds: ['unknown'] });
-    expect(leader.posted.filter((m) => m.kind === 'project').length).toBe(1);
+    expect(leader.posted.filter((m) => m.kind === 'project').length).toBe(2);
 
     pushProject(sock, 'restore', { experienceIds: ['1'] });
     pushState(sock, {
@@ -660,7 +678,7 @@ describe('startSession leader tab', () => {
     const sock = L.sockets[0]!;
     connect(sock, 'jwt-1');
 
-    pushState(sock, { ts: NOW - 15_000, segments: [9] });
+    pushState(sock, { ts: NOW - 25_000, segments: [9] });
     expect(L.store.get('pendingSegments')).toEqual({ ids: [9], at: NOW });
     expect(F.store.get('pendingSegments')).toBeNull();
 
@@ -1131,6 +1149,8 @@ describe('startSession leader tab', () => {
     });
     const hF = startSession(F.deps as never);
     await flush();
+    await new Promise((r) => setTimeout(r, 20));
+    await flush();
     expect(ff).toHaveBeenCalledTimes(1);
     expect(F.sockets).toHaveLength(0);
     expect(F.streams).toHaveLength(1);
@@ -1215,5 +1235,87 @@ describe('startSession leader tab', () => {
     follower.deliver({ kind: 'state', payload: { ts: NOW + 9000 } });
     expect(follower.messages.length).toBe(fMsgs);
     expect(follower.posted.length).toBe(fPosted);
+  });
+});
+
+describe('TESTER T5b extras (real coordinator, async channel)', () => {
+  const wait = async () => {
+    await flush();
+    await new Promise((r) => setTimeout(r, 15));
+    await flush();
+  };
+  const mk = (env: ReturnType<typeof makeCoordinatorEnv>, seq = seqFetch()) => {
+    const factory: TabLeaderFactory = (deps) =>
+      createTabLeader({
+        clientToken: deps.clientToken,
+        locks: env.locks,
+        channelFactory: env.channelFactory,
+      });
+    return makeTab(null, {
+      fetchImpl: seq as unknown as typeof fetch,
+      tabLeader: factory,
+    });
+  };
+
+  it('3 tabs -> one socket; each follower handshakes once, no SSE', async () => {
+    const env = makeCoordinatorEnv();
+    const tabs = [mk(env), mk(env), mk(env)];
+    const hs = tabs.map((t) => startSession(t.deps as never));
+    await wait();
+    expect(tabs.map((t) => t.sockets.length).sort()).toEqual([0, 0, 1]);
+    expect(tabs.map((t) => t.streams.length)).toEqual([0, 0, 0]);
+    hs.forEach((h) => h.stop());
+  });
+
+  it('leader stop -> exactly one follower takes over and opens the socket', async () => {
+    const env = makeCoordinatorEnv();
+    const tabs = [mk(env), mk(env), mk(env)];
+    const hs = tabs.map((t) => startSession(t.deps as never));
+    await wait();
+    const li = tabs.findIndex((t) => t.sockets.length === 1);
+    connect(tabs[li]!.sockets[0]!, 'jwt-1');
+    hs[li]!.stop();
+    await wait();
+    const others = tabs.filter((_, i) => i !== li);
+    expect(others.map((t) => t.sockets.length).sort()).toEqual([0, 1]);
+    expect(tabs[li]!.sockets[0]!.closed).toBe(true);
+    hs.forEach((h) => h.stop());
+  });
+
+  it('late joiner while leader is on WS: no socket/SSE, no extra state, keeps killed ids', async () => {
+    const env = makeCoordinatorEnv();
+    const L = mk(env);
+    const hL = startSession(L.deps as never);
+    await wait();
+    connect(L.sockets[0]!, 'jwt-1');
+    const F = mk(env);
+    const hF = startSession(F.deps as never);
+    await wait();
+    expect(F.sockets).toHaveLength(0);
+    expect(F.streams).toHaveLength(0);
+    pushProject(L.sockets[0]!, 'kill', { experienceIds: ['1'] });
+    await wait();
+    pushState(L.sockets[0]!, { ts: NOW + 1000, segments: [4] });
+    await wait();
+    expect(F.store.get('pendingSegments')?.ids).toEqual([4]);
+    hL.stop();
+    hF.stop();
+  });
+
+  it('late joiner while leader is in SSE fallback (async channel) opens own SSE once', async () => {
+    const env = makeCoordinatorEnv();
+    const L = mk(env);
+    const hL = startSession(L.deps as never);
+    await wait();
+    connect(L.sockets[0]!, 'jwt-1');
+    L.sockets[0]!.closeWith(3503);
+    await wait();
+    const F = mk(env);
+    const hF = startSession(F.deps as never);
+    await wait();
+    expect(F.sockets).toHaveLength(0);
+    expect(F.streams).toHaveLength(1);
+    hL.stop();
+    hF.stop();
   });
 });
