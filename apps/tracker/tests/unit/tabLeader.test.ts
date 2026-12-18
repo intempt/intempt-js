@@ -369,6 +369,8 @@ describe('tabLeader', () => {
       t: 'bogus',
       p: { experienceIds: ['e1'] },
     });
+    bChannel.deliver({ v: 1, k: 'project', t: 'kill' });
+    bChannel.deliver({ v: 1, k: 'project', t: 'kill', p: 'bad' });
     bChannel.deliver({ v: 1, k: 'sync', md: 'bad' });
     expect(bMsgs.length).toBe(before);
 
@@ -466,6 +468,96 @@ describe('tabLeader', () => {
     expect(a.role()).toBe('leader');
     expect(aRoles).toContain('leader');
     a.stop();
+  });
+
+  it('hello reply is marked as a reply and carries only the current mode', async () => {
+    const shared = makeLocks();
+    const net = makeChannels();
+    const mk = () =>
+      createTabLeader({
+        clientToken: SHORT,
+        locks: shared.locks,
+        channelFactory: net.channelFactory,
+        win: win(makeWindow()),
+      });
+    const a = mk();
+    const b = mk();
+    const c = mk();
+    await a.start();
+    await b.start();
+    a.publish({ kind: 'sync', mode: 'ws' });
+    const bMsgs: RelayMessage[] = [];
+    const cMsgs: RelayMessage[] = [];
+    b.onMessage((m) => bMsgs.push(m));
+    c.onMessage((m) => cMsgs.push(m));
+    await c.start();
+    const aChannel = net.created.at(0)!;
+    expect(aChannel.posted.at(-1)).toEqual({
+      v: 1,
+      k: 'sync',
+      md: 'ws',
+      r: 1,
+    });
+    expect(bMsgs).toEqual([{ kind: 'sync', mode: 'ws', reply: true }]);
+    expect(cMsgs).toEqual([{ kind: 'sync', mode: 'ws', reply: true }]);
+    a.stop();
+    b.stop();
+    c.stop();
+  });
+
+  it('stop before the lock grant releases the lock and reports no role', async () => {
+    const shared = makeLocks();
+    const net = makeChannels();
+    const a = createTabLeader({
+      clientToken: SHORT,
+      locks: shared.locks,
+      channelFactory: net.channelFactory,
+      win: win(makeWindow()),
+    });
+    const b = createTabLeader({
+      clientToken: SHORT,
+      locks: shared.locks,
+      channelFactory: net.channelFactory,
+      win: win(makeWindow()),
+    });
+    const roles: TabRole[] = [];
+    a.onRole((r) => roles.push(r));
+    const started = a.start();
+    a.stop();
+    await flush();
+    expect(shared.busy).toBe(false);
+    expect(roles).toEqual([]);
+    expect(await b.start()).toBe('leader');
+    await started;
+    b.stop();
+  });
+
+  it('pagehide before the lock grant releases the lock and reports no role', async () => {
+    const shared = makeLocks();
+    const net = makeChannels();
+    const winA = makeWindow();
+    const a = createTabLeader({
+      clientToken: SHORT,
+      locks: shared.locks,
+      channelFactory: net.channelFactory,
+      win: win(winA),
+    });
+    const b = createTabLeader({
+      clientToken: SHORT,
+      locks: shared.locks,
+      channelFactory: net.channelFactory,
+      win: win(makeWindow()),
+    });
+    const roles: TabRole[] = [];
+    a.onRole((r) => roles.push(r));
+    const started = a.start();
+    winA.dispatch('pagehide');
+    await flush();
+    expect(shared.busy).toBe(false);
+    expect(roles).toEqual([]);
+    expect(await b.start()).toBe('leader');
+    await started;
+    b.stop();
   });
 
   it('no liveness machinery: no timers, no steal, no heartbeat/term/ping on the channel', async () => {

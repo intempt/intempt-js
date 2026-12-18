@@ -167,6 +167,7 @@ interface FakeTab {
   messages: RelayMessage[];
   deliver(msg: RelayMessage): void;
   promote(): void;
+  demote(): void;
 }
 
 function makeBus() {
@@ -219,6 +220,11 @@ function makeBus() {
       role = 'leader';
       f.role = 'leader';
       for (const cb of [...roleCbs]) cb('leader');
+    };
+    f.demote = () => {
+      role = 'follower';
+      f.role = 'follower';
+      for (const cb of [...roleCbs]) cb('follower');
     };
     tabs.push(f);
     return f;
@@ -564,6 +570,72 @@ describe('startSession leader tab', () => {
     expect(F.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
     expect(L.store.get('flags')?.['new-nav']).toBeDefined();
     expect(F.store.get('flags')?.['new-nav']).toBeDefined();
+    hL.stop();
+    hF.stop();
+  });
+
+  it('hello reply sync switches mode only: follower keeps killed ids and cursor', async () => {
+    const bus = makeBus();
+    const leader = bus.create('leader');
+    const follower = bus.create('follower');
+    const flags = {
+      'new-nav': { value: true, valueType: 'boolean', experienceId: '1' },
+    };
+    const fl = seqFetch({
+      0: { assignments: [a('1', 'k1', 'v1')], flags },
+    });
+    const ff = seqFetch({
+      0: { assignments: [a('1', 'k1', 'v1')], flags },
+    });
+    const L = makeTab(leader, { fetchImpl: fl as unknown as typeof fetch });
+    const F = makeTab(follower, {
+      fetchImpl: ff as unknown as typeof fetch,
+      clock: { now: NOW },
+    });
+    L.store.claimRole('tracker', '1.0.0');
+    F.store.claimRole('tracker', '1.0.0');
+    const hL = startSession(L.deps as never);
+    const hF = startSession(F.deps as never);
+    await flush();
+    const sock = L.sockets[0]!;
+    connect(sock, 'jwt-1');
+
+    pushProject(sock, 'kill', { experienceIds: ['1'] });
+    expect(F.store.get('answers')?.['1']?.variantKey).toBeNull();
+    expect(exposeRendered('1', 'block', F.store)).toBe(false);
+    const callsBefore = ff.mock.calls.length;
+
+    F.clock.now = NOW + 60_000;
+    follower.deliver({ kind: 'sync', mode: 'ws', reply: true });
+    expect(F.store.get('answers')?.['1']?.variantKey).toBeNull();
+    expect(exposeRendered('1', 'block', F.store)).toBe(false);
+    expect(ff.mock.calls.length).toBe(callsBefore);
+
+    pushState(sock, { ts: NOW, segments: [5] });
+    expect(F.store.get('pendingSegments')).toEqual({
+      ids: [5],
+      at: NOW + 60_000,
+    });
+    hL.stop();
+    hF.stop();
+  });
+
+  it('restored leader demoted to follower closes its socket', async () => {
+    const bus = makeBus();
+    const leader = bus.create('leader');
+    const follower = bus.create('follower');
+    const L = makeTab(leader, {
+      fetchImpl: seqFetch() as unknown as typeof fetch,
+    });
+    const F = makeTab(follower, {
+      fetchImpl: seqFetch() as unknown as typeof fetch,
+    });
+    const hL = startSession(L.deps as never);
+    const hF = startSession(F.deps as never);
+    await flush();
+    expect(L.sockets).toHaveLength(1);
+    leader.demote();
+    expect(L.sockets[0]!.closed).toBe(true);
     hL.stop();
     hF.stop();
   });
