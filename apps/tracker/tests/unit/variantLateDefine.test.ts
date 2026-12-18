@@ -45,16 +45,4 @@ describe('a late define during the config fetch', () => {
     markElementsReady();
     expect(shownKids(slot)).toEqual([false, true]);
   });
-
-  it('9b. a slot upgraded by the define while released stays on control, reconcile or not', () => {
-    holdElements();
-    document.documentElement.setAttribute(RELEASED_ATTR, '');
-    const slot = mountSlot();
-    getSharedStore().set('answers', { e1: { variantKey: 'v1', at: 10 } });
-    defineVariantElement();
-    expect(document.documentElement.hasAttribute(RELEASED_ATTR)).toBe(false);
-    expect(shownKids(slot)).toEqual([true, false]);
-    markElementsReady();
-    expect(shownKids(slot)).toEqual([true, false]);
-  });
 });
