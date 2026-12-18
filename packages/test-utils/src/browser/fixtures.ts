@@ -52,6 +52,8 @@ export type SdkHarnessOptions = {
   configQuery: string;
   /** Script injected before the bundle when the `/stub` page is requested. */
   stubScript?: string;
+  /** Response headers of the fixture page (e.g. a strict Content-Security-Policy). */
+  headers?: Record<string, string>;
   /**
    * Consumer routes (e.g. the CDN config files a launcher fetches beside its
    * script). Registered after the built-ins, so they win for their patterns;
@@ -74,6 +76,7 @@ export function createSdkHarness({
   bundlePath,
   configQuery,
   stubScript = '',
+  headers = {},
   extraRoutes,
   pageHtml,
 }: SdkHarnessOptions) {
@@ -132,6 +135,7 @@ export function createSdkHarness({
           return route.fulfill({
             status: 200,
             contentType: 'text/html',
+            headers,
             body: pageHtml({ wantsStub, stubScript, cdnUrl, configQuery }),
           });
         });
