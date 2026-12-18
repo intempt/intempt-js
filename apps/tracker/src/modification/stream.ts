@@ -169,16 +169,11 @@ export function startSession(deps: SessionDeps): SessionHandle {
   });
   let role: TabRole = 'standalone';
   let tabStarted = false;
-  let sseNotified = false;
-  let leaderSse = false;
-
-  const publish = (msg: RelayMessage) => {
-    if (role !== 'follower') tab.publish(msg);
-  };
+  let sse = false;
 
   const announceFallback = () => {
-    if (role === 'follower' || sseNotified) return;
-    sseNotified = true;
+    if (sse) return;
+    sse = true;
     tab.publish({ kind: 'fallback' });
   };
 
@@ -271,7 +266,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const onState = (type: string, payload: Record<string, unknown>) => {
     if (type !== 'state') return;
-    publish({ kind: 'state', payload });
+    tab.publish({ kind: 'state', payload });
     applyState(deps.store, payload as StatePayload, now(), killedIds, cursor);
   };
 
@@ -279,7 +274,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (type !== 'kill' && type !== 'restore') return;
     const raw = payload.experienceIds;
     if (!Array.isArray(raw) || raw.length === 0) return;
-    publish({ kind: 'project', type, payload });
+    tab.publish({ kind: 'project', type, payload });
     const ids = raw.map((id) => String(id));
     if (type === 'kill') applyKill(deps.store, ids, killedIds, now());
     else applyRestore(ids, killedIds);
@@ -375,32 +370,28 @@ export function startSession(deps: SessionDeps): SessionHandle {
     mintedAt = now();
     noteHandshake();
     clearKilled();
-    if (res.stream) {
-      if (role === 'follower') {
-        if (leaderSse) {
-          if (!stream) openSse(session);
-          scheduleExpiry(res);
-        } else {
-          closeStream();
-          scheduleExpiry(res);
-        }
-        return;
-      }
-      if (ws) {
-        ws.refresh(res.stream.token);
-        scheduleExpiry(res);
-      } else openWs(res);
-      sseNotified = false;
-      tab.publish({ kind: 'sync', mode: 'ws' });
-    } else {
+    if (!res.stream) {
       closeWs();
       closeStream();
       openSse(session);
-      if (role !== 'follower') {
-        tab.publish({ kind: 'sync', mode: 'sse' });
-        announceFallback();
-      }
+      if (role === 'follower') return;
+      tab.publish({ kind: 'sync', mode: 'sse' });
+      announceFallback();
+      return;
     }
+    if (role === 'follower') {
+      if (sse) {
+        if (!stream) openSse(session);
+      } else closeStream();
+      scheduleExpiry(res);
+      return;
+    }
+    if (ws) {
+      ws.refresh(res.stream.token);
+      scheduleExpiry(res);
+    } else openWs(res);
+    sse = false;
+    tab.publish({ kind: 'sync', mode: 'ws' });
   };
 
   const resync = async () => {
@@ -454,29 +445,24 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   const onRelay = (msg: RelayMessage) => {
     if (stopped || role !== 'follower') return;
-    if (msg.kind === 'state') {
-      onState('state', msg.payload);
-    } else if (msg.kind === 'project') {
-      onProject(msg.type, msg.payload);
-    } else if (msg.kind === 'sync') {
+    if (msg.kind === 'state') return onState('state', msg.payload);
+    if (msg.kind === 'project') return onProject(msg.type, msg.payload);
+    if (msg.kind === 'sync') {
       clearKilled();
       noteHandshake();
-      leaderSse = msg.mode === 'sse';
-      if (msg.mode === 'ws') closeStream();
-      else if (session && !stream) openSse(session);
-    } else if (msg.kind === 'fallback') {
-      leaderSse = true;
-      if (session && !stream) openSse(session);
-    }
+      sse = msg.mode === 'sse';
+      if (!sse) return closeStream();
+    } else sse = true;
+    if (session && !stream) openSse(session);
   };
-  const offMessage = tab.onMessage(onRelay);
-  const offRole = tab.onRole((next) => {
-    if (stopped || next === role) return;
+  tab.onMessage(onRelay);
+  tab.onRole((next) => {
+    if (stopped) return;
     role = next;
     if (next === 'leader' && tabStarted) {
       clearScheduled();
       closeTransports();
-      leaderSse = false;
+      sse = false;
       void resync();
     }
   });
@@ -496,8 +482,6 @@ export function startSession(deps: SessionDeps): SessionHandle {
       clearScheduled();
       closeTransports();
       clearKilled();
-      offMessage();
-      offRole();
       tab.stop();
     },
   };
