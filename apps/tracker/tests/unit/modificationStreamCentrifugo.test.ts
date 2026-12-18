@@ -716,7 +716,8 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.sockets).toHaveLength(6);
     connect(t.sockets[5]!);
     expect(t.streams.every((s) => s.closed)).toBe(true);
-    expect(t.active().some((x) => x.ms <= WS_RETRY_MAX_MS)).toBe(false);
+    // 60 s = the client idle watchdog and 570 s = the session expiry: neither is a retry timer.
+    expect(t.active().some((x) => x.ms < 60_000)).toBe(false);
     h.stop();
   });
 
@@ -773,7 +774,7 @@ describe('startSession with the Centrifugo stream', () => {
   });
 
   it('a retry requested while a shorter timer is armed still continues after that attempt fails', async () => {
-    const nearExpiry = reply({ expiresAt: expiresAt(31_000) });
+    const nearExpiry = reply({ expiresAt: expiresAt(31_700) });
     const farExpiry = reply();
     const f = vi
       .fn()
@@ -796,11 +797,11 @@ describe('startSession with the Centrifugo stream', () => {
     t.sockets[3]!.open();
     t.fire(5_000);
     await flush();
-    // Fallback armed the 1 s expiry timer (< 2.5 s retry delay), so the retry timer was skipped.
-    expect(t.active().some((x) => x.ms === 1_000)).toBe(true);
+    // Fallback armed the 1.7 s expiry timer (< 2.5 s retry delay), so the retry timer was skipped.
+    expect(t.active().some((x) => x.ms === 1_700)).toBe(true);
     expect(t.active().some((x) => x.ms === 2_500)).toBe(false);
     // The shorter timer fires the retry attempt; it fails pre-ack and must still arm the next retry.
-    t.fire(1_000);
+    t.fire(1_700);
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
     t.sockets.at(-1)!.closeWith(1006);
