@@ -399,7 +399,11 @@ interface Candidate {
  * Rebuilds the effective `answers`/`arms` for the current page from raw server assignments,
  * payload targeting, page preview, frequency state and project timezone. Pure CPU + store.
  */
-export function reconcile(store: Store, nowMs: number = Date.now()): void {
+export function reconcile(
+  store: Store,
+  nowMs: number = Date.now(),
+  killedIds?: ReadonlySet<string>,
+): void {
   if (!store.active) return;
   const s = state(store);
   s.lastNow = nowMs;
@@ -411,6 +415,16 @@ export function reconcile(store: Store, nowMs: number = Date.now()): void {
 
   for (const raw of Object.values(rawMap)) {
     const id = String(raw.experienceId);
+    if (killedIds?.has(id)) {
+      s.notApplicable.add(id);
+      candidates.push({
+        id,
+        priority: raw.priority ?? null,
+        answer: { variantKey: null, at: raw.at },
+        variantId: null,
+      });
+      continue;
+    }
     const rawVariantId =
       raw.variantId === null || raw.variantId === undefined
         ? null

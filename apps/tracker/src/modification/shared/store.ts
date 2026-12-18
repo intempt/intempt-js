@@ -93,6 +93,7 @@ export interface StoreKeys {
       valueType?: string;
       variationId?: number;
       variant?: string | null;
+      experienceId?: number;
     }
   >;
   /** Live flag keys and valueTypes from the config file's `flags[]` (C-35.4); no values. */

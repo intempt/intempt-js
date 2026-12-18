@@ -8,6 +8,7 @@ import { isNotApplicable, markRendered } from './targetingRuntime.ts';
 const log = createLogger('Modification');
 
 let exposed = new Set<string>();
+let silenced = new Set<string>();
 
 if (typeof window !== 'undefined') {
   window.addEventListener('locationchange', () => {
@@ -15,9 +16,18 @@ if (typeof window !== 'undefined') {
   });
 }
 
+export function silenceExposure(experienceId: string): void {
+  silenced.add(String(experienceId));
+}
+
+export function unsilenceExposure(experienceId: string): void {
+  silenced.delete(String(experienceId));
+}
+
 /** Tests only. */
 export function resetExposureDedupe(): void {
   exposed = new Set();
+  silenced = new Set();
 }
 
 /**
@@ -31,6 +41,7 @@ export function exposeRendered(
   store: Store = getSharedStore(),
 ): boolean {
   if (isPreviewing(experienceId)) return false;
+  if (silenced.has(experienceId)) return false;
   if (!store.hasRole('tracker')) {
     log.warn(`no tracker on this page; exposure for ${experienceId} not sent`);
     return false;
