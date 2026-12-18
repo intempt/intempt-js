@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CHOOSE_FILE } from '../../src/modification/hideContract.ts';
 
 // INT-8179: the legacy frozen bundle ran a variant's `changes[].js` as an inline <script>
 // (createElement('script') + textContent). The launcher must never execute a payload
@@ -63,7 +62,7 @@ const EXEMPT_FILE = 'src/entries/launcher.ts';
 const EXEMPT_FN = 'loadChooseFile';
 const EXEMPT_SINKS = ['script-element', 'script-src'];
 const EXEMPT_CALL =
-  'loadChooseFile(new URL(`v1/' + CHOOSE_FILE + '`, cdnHost).href)';
+  'loadChooseFile(new URL(`v1/$' + '{CHOOSE_FILE}`, cdnHost).href)';
 
 function functionSpan(
   text: string,
