@@ -46,7 +46,7 @@ function fakeStream(): StreamLike & {
   emitRaw: (type: string, text: string) => void;
   closed: boolean;
 } {
-  const handlers = new Map<string, (e: MessageEvent) => void>();
+  const handlers = new Map<string, Set<(e: MessageEvent) => void>>();
   const s = {
     readyState: 1,
     closed: false,
@@ -55,13 +55,17 @@ function fakeStream(): StreamLike & {
       s.closed = true;
     },
     addEventListener(type: string, cb: (e: MessageEvent) => void) {
-      handlers.set(type, cb);
+      const set = handlers.get(type) ?? new Set();
+      set.add(cb);
+      handlers.set(type, set);
     },
     emit(type: string, data: unknown) {
-      handlers.get(type)?.({ data: JSON.stringify(data) } as MessageEvent);
+      const event = { data: JSON.stringify(data) } as MessageEvent;
+      for (const cb of handlers.get(type) ?? []) cb(event);
     },
     emitRaw(type: string, text: string) {
-      handlers.get(type)?.({ data: text } as MessageEvent);
+      const event = { data: text } as MessageEvent;
+      for (const cb of handlers.get(type) ?? []) cb(event);
     },
   };
   return s;
