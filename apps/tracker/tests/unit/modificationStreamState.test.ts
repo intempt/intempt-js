@@ -17,7 +17,9 @@ import {
   isNotApplicable,
   reconcile,
   resetTargetingRuntime,
+  setRuntimePayload,
 } from '../../src/modification/targetingRuntime.ts';
+import type { DomainPayload } from '../../src/modification/payload.types.ts';
 import {
   EXPOSURE_EVENT,
   listen,
@@ -523,3 +525,108 @@ async function startHarness(store: Store, now: number): Promise<Harness> {
     },
   };
 }
+
+describe('CDN payload guard on live state (plan 400)', () => {
+  const payloadOf = (
+    experiences: DomainPayload['experiences'],
+  ): DomainPayload => ({
+    v: 1,
+    sourceId: 's',
+    orgTimezone: 'UTC',
+    generatedAt: 'g',
+    experiences,
+  });
+  const expOf = (id: string): DomainPayload['experiences'][number] => ({
+    id,
+    type: 'personalization',
+    priority: null,
+    exclusionGroup: null,
+    segmentId: -1,
+    device: 'all',
+    dateRange: null,
+    timeWindow: null,
+    urlConditions: [],
+    display: 'always',
+    variants: [
+      {
+        id: `v-${id}`,
+        key: 'k1',
+        split: 100,
+        segmentId: -1,
+        device: 'all',
+        timeWindow: null,
+        urlConditions: [],
+      },
+    ],
+    control: { split: 0 },
+  });
+
+  it('drops a state assignment for an experience absent from the loaded payload live', () => {
+    const store = newStore();
+    setRuntimePayload(store, payloadOf([expOf('e1')]));
+    const cursor: StateCursor = { lastTs: null };
+
+    applyState(
+      store,
+      { ts: 1, assignments: [a('e1', 'k1', 'v-e1'), a('e2', 'k1', 'v-e2')] },
+      NOW,
+      undefined,
+      cursor,
+    );
+
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('answers')?.e2).toBeUndefined();
+    expect(store.get('assignments')?.e2).toBeUndefined();
+  });
+
+  it('filters state flags not listed in the loaded payload and keeps listed ones', async () => {
+    const store = getSharedStore();
+    store.claimRole('tracker', '1.0.0');
+    store.set('flagDefs', { listed: 'boolean', gone: 'boolean' });
+    setRuntimePayload(
+      store,
+      payloadOf([
+        {
+          id: 'f1',
+          type: 'flag',
+          priority: null,
+          exclusionGroup: null,
+          segmentId: -1,
+          device: 'all',
+          dateRange: null,
+          timeWindow: null,
+          urlConditions: [],
+          display: 'always',
+          variants: [],
+          control: { split: 0 },
+          key: 'listed',
+          valueType: 'boolean',
+        },
+      ]),
+    );
+
+    applyState(
+      store,
+      {
+        ts: 1,
+        flags: {
+          listed: { value: true, valueType: 'boolean', experienceId: 7 },
+          gone: { value: true, valueType: 'boolean', experienceId: 8 },
+        },
+      },
+      NOW,
+    );
+
+    const flags = new TokenFlags(() => true);
+    await flags.ready(0);
+    expect(await flags.detail('listed', undefined, false)).toMatchObject({
+      value: true,
+      reason: 'targeted',
+    });
+    expect(await flags.detail('gone', undefined, false)).toMatchObject({
+      value: false,
+      reason: 'off',
+    });
+    expect({ ...(await flags.all()) }).toEqual({ listed: true });
+  });
+});

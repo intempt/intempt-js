@@ -184,6 +184,39 @@ describe('loadDomainPayload (index, then experience files in parallel)', () => {
       await loadDomainPayload({ token: '', fetchConfig: async () => INDEX }),
     ).toBeNull();
   });
+
+  it('omits an experience dropped from the index or whose file is 404/null', async () => {
+    const droppedFromIndex = await loadDomainPayload({
+      token: TOKEN,
+      fetchConfig: async (url) => {
+        if (url.endsWith('/index.json')) {
+          return { ...INDEX, experiences: [{ id: 'e2' }] };
+        }
+        return E2;
+      },
+    });
+    expect(droppedFromIndex?.experiences).toEqual([E2]);
+
+    const file404 = await loadDomainPayload({
+      token: TOKEN,
+      fetchConfig: async (url) => {
+        if (url.endsWith('/index.json')) return INDEX;
+        if (url.includes('/e1.json')) return null;
+        return E2;
+      },
+    });
+    expect(file404?.experiences).toEqual([E2]);
+
+    const fileThrew = await loadDomainPayload({
+      token: TOKEN,
+      fetchConfig: async (url) => {
+        if (url.endsWith('/index.json')) return INDEX;
+        if (url.includes('/e2.json')) throw new Error('404');
+        return E1;
+      },
+    });
+    expect(fileThrew?.experiences).toEqual([E1]);
+  });
 });
 
 describe('loadDomainPayload one index call (ALL removed, plan item 194)', () => {

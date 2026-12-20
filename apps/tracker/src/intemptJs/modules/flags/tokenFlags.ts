@@ -12,6 +12,7 @@ import {
 } from '../../../modification/shared/store.ts';
 import { dispatchExposure } from '../../../modification/shared/events.ts';
 import { flagTargetingApplies } from '../../../modification/flagTargeting.ts';
+import { hasListedFlag } from '../../../modification/targetingRuntime.ts';
 
 /** A flag read waits this long for this page's first handshake flags map, then answers defaults. */
 export const FLAG_WAIT_MS = 2000;
@@ -76,6 +77,8 @@ export class TokenFlags {
     const declared = store.get('flagDefs')?.[key];
     if (!served && declared === undefined)
       return coded(defaultValue, 'FLAG_NOT_FOUND');
+    if (!hasListedFlag(store, key))
+      return { value: defaultValue, reason: 'off' };
     if (!served) return { value: defaultValue, reason: 'off' };
     if (!flagTargetingApplies(key, served.variationId, store)) {
       return { value: defaultValue, reason: 'not_targeted' };
@@ -111,11 +114,40 @@ export class TokenFlags {
     if (!this.optedIn()) return {};
     await this.ready();
     if (!this.optedIn()) return {};
+    return this.snapshot();
+  }
+
+  /**
+   * Subscribe to live flag changes (handshake or stream push). The listener receives the
+   * current served flag values (`all()` shape) whenever the flags map, definitions or payload
+   * targeting change. Returns an unsubscribe function; a throwing listener is ignored.
+   */
+  onChange(listener: (flags: Record<string, unknown>) => void): () => void {
+    const store = getSharedStore();
+    const notify = (): void => {
+      try {
+        listener(this.optedIn() ? this.snapshot() : {});
+      } catch {
+        // a listener must never break the store update
+      }
+    };
+    const offFlags = store.subscribe('flags', notify);
+    const offDefs = store.subscribe('flagDefs', notify);
+    const offTargets = store.subscribe('flagTargets', notify);
+    return () => {
+      offFlags();
+      offDefs();
+      offTargets();
+    };
+  }
+
+  private snapshot(): Record<string, unknown> {
     const store = getSharedStore();
     const flags = store.get('flags') ?? {};
     const defs = store.get('flagDefs') ?? {};
     const out: Record<string, unknown> = {};
     for (const [key, s] of Object.entries(flags)) {
+      if (!hasListedFlag(store, key)) continue;
       if (!flagTargetingApplies(key, s.variationId, store)) continue;
       const v = coerce(s.value, defs[key] ?? s.valueType);
       if (v !== undefined) out[key] = v;

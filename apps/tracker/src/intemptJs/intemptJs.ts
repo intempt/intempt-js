@@ -166,6 +166,18 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
+   * Subscribe to live flag updates (handshake or stream push). The listener receives the
+   * current served flag values (`allFlags()` shape) whenever flags, definitions or payload
+   * targeting change; a listener that throws is caught. Returns an unsubscribe function.
+   */
+  onFlagsChange(
+    listener: (flags: Record<string, unknown>) => void,
+  ): () => void {
+    if (typeof listener !== 'function') return () => {};
+    return this._flags.onChange(listener);
+  }
+
+  /**
    * Current state of the delivery pipeline: queue depth, flush latency, events
    * dropped by the queue cap, and circuit-breaker state.
    *

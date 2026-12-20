@@ -1,6 +1,6 @@
 import type { Store } from './shared/store.ts';
 import { experienceApplies, variantApplies } from './targeting.ts';
-import { buildContext } from './targetingRuntime.ts';
+import { buildContext, hasListedFlag } from './targetingRuntime.ts';
 
 /**
  * Client-side flag targeting (plan item 194 split targeting): a flag experience in the CDN
@@ -13,6 +13,7 @@ export function flagTargetingApplies(
   variationId: number | string | null | undefined,
   store: Store,
 ): boolean {
+  if (!hasListedFlag(store, key)) return false;
   const target = store.get('flagTargets')?.[key];
   if (!target) return true;
   if (typeof window === 'undefined') return true;

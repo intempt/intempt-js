@@ -10,10 +10,7 @@ import {
 } from './assignments.ts';
 import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
-import {
-  applyFrequencySeeds,
-  reconcile,
-} from './targetingRuntime.ts';
+import { applyFrequencySeeds, reconcile } from './targetingRuntime.ts';
 import type { ProductIdSource } from './productId.ts';
 import {
   BACKOFF_MAX_MS,
@@ -76,6 +73,7 @@ export function attachStream(
   stream: StreamLike,
   store: Store,
   now: () => number = Date.now,
+  onSignal?: () => void,
 ): void {
   stream.addEventListener('segments', (e) => {
     const d = parse<{
@@ -101,10 +99,14 @@ export function attachStream(
       needsReconcile = false;
     }
     if (needsReconcile) reconcile(store, now());
+    onSignal?.();
   });
   stream.addEventListener('flags', (e) => {
     const d = parse<{ flags?: Parameters<typeof applyFlags>[1] }>(e);
-    if (d && d.flags && typeof d.flags === 'object') applyFlags(store, d.flags);
+    if (d && d.flags && typeof d.flags === 'object') {
+      applyFlags(store, d.flags);
+      onSignal?.();
+    }
   });
   stream.addEventListener('assignments', (e) => {
     const d = parse<{
@@ -123,6 +125,7 @@ export function attachStream(
       needsReconcile = false;
     }
     if (needsReconcile) reconcile(store, now());
+    onSignal?.();
   });
 }
 
@@ -146,6 +149,8 @@ export interface SessionDeps extends HandshakeDeps {
   productId?: ProductIdSource;
   random?: () => number;
   tabLeader?: TabLeaderFactory;
+  /** Refetch the CDN payload on a live change signal (plan 402 rule/targeting/body edits). */
+  refreshConfig?: () => void | Promise<void>;
 }
 
 export interface SessionHandle {
@@ -194,6 +199,35 @@ export function startSession(deps: SessionDeps): SessionHandle {
   const publish = tab.publish;
   let role: TabRole = 'standalone';
   let sse = false;
+  let refreshingConfig = false;
+  let refreshConfigQueued = false;
+
+  const requestConfigRefresh = () => {
+    const refresh = deps.refreshConfig;
+    if (!refresh || stopped) return;
+    if (refreshingConfig) {
+      refreshConfigQueued = true;
+      return;
+    }
+    refreshingConfig = true;
+    let result: void | Promise<void>;
+    try {
+      result = refresh();
+    } catch (error) {
+      refreshingConfig = false;
+      log.warn('config refresh failed', error);
+      return;
+    }
+    void Promise.resolve(result)
+      .catch((error) => log.warn('config refresh failed', error))
+      .finally(() => {
+        refreshingConfig = false;
+        if (refreshConfigQueued && !stopped) {
+          refreshConfigQueued = false;
+          requestConfigRefresh();
+        }
+      });
+  };
 
   const announceFallback = () => {
     if (sse) return;
@@ -275,7 +309,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       log.warn('stream unavailable; polling', error);
       return schedule(POLL_MS);
     }
-    attachStream(stream, deps.store, deps.now);
+    attachStream(stream, deps.store, deps.now, requestConfigRefresh);
     const current = stream;
     for (const type of ['segments', 'assignments']) {
       current.addEventListener(type, () => {
@@ -296,6 +330,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (type !== 'state') return;
     publish({ kind: 'state', payload });
     applyState(deps.store, payload as StatePayload, now(), killedIds, cursor);
+    requestConfigRefresh();
   };
 
   const onProject = (type: string, payload: Record<string, unknown>) => {
@@ -306,6 +341,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     const ids = raw.map((id) => String(id));
     if (type === 'kill') applyKill(deps.store, ids, killedIds, now());
     else applyRestore(ids, killedIds);
+    requestConfigRefresh();
   };
 
   const authDelay = (attemptIndex: number) => {
@@ -510,6 +546,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
   return {
     stop() {
       stopped = true;
+      refreshConfigQueued = false;
       offProduct?.();
       clearScheduled();
       closeTransports();

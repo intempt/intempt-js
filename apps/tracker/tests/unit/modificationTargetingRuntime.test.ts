@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { modificationDevice } from '../../src/modification/device.ts';
 import {
   applyHandshake,
+  applyFlags,
   replaceStagedAssignments,
   type Assignment,
 } from '../../src/modification/assignments.ts';
@@ -38,6 +39,7 @@ import type {
   PayloadVariant,
 } from '../../src/modification/payload.types.ts';
 import {
+  applyRefreshedPayload,
   gatePendingFor,
   onHandshakeApplied,
   promotePending,
@@ -1534,5 +1536,103 @@ describe('experiment arm renders only where it applies (EXPURL)', () => {
     expect(exposures).toContainEqual(
       expect.objectContaining({ experienceId: 'e2', variantKey: null }),
     );
+  });
+});
+
+describe('CDN payload guard and live payload refresh (plan 400 / 402)', () => {
+  it('drops a handshake assignment missing from the loaded payload: no answer, arm, release or exposure', () => {
+    const store = newStore();
+    const blockE2 = vi.fn();
+    const controlE2 = vi.fn();
+    variant('e1', 'k1', vi.fn());
+    variant('e2', { control: controlE2, k1: blockE2 });
+    setRuntimePayload(store, payload([exp('e1')]));
+    stopRelease = startRelease(store);
+    handshake(store, [a('e1'), a('e2')]);
+
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('answers')?.e2).toBeUndefined();
+    expect(store.get('arms')?.e2).toBeUndefined();
+    expect(store.get('assignments')?.e2).toBeUndefined();
+    expect(blockE2).not.toHaveBeenCalled();
+    expect(controlE2).not.toHaveBeenCalled();
+    expect(exposures.filter((e) => e.experienceId === 'e2')).toEqual([]);
+  });
+
+  it('does not render a killed experience missing from the loaded payload', () => {
+    const store = newStore();
+    setRuntimePayload(store, payload([exp('e1')]));
+    handshake(store, [a('e1'), a('e2')]);
+
+    reconcile(store, 100, new Set(['e2']));
+
+    expect(store.get('answers')?.e2).toBeUndefined();
+    expect(store.get('arms')?.e2).toBeUndefined();
+  });
+
+  it('keeps legacy handshake answers when no payload was loaded', () => {
+    const store = newStore();
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('assignments')?.e1?.variantKey).toBe('k1');
+  });
+
+  it('a refreshed payload retargets an answer live and prunes entries dropped from the CDN', () => {
+    const store = newStore();
+    window.history.replaceState({}, '', '/a');
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { urlConditions: ['/a'] }), exp('e2')]),
+    );
+    handshake(store, [a('e1'), a('e2')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('answers')?.e2?.variantKey).toBe('k1');
+
+    applyRefreshedPayload(
+      store,
+      payload([exp('e1', { urlConditions: ['/b'] })]),
+    );
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('answers')?.e2).toBeUndefined();
+    expect(store.get('assignments')?.e2).toBeUndefined();
+    expect(store.get('arms')?.e2).toBeUndefined();
+
+    applyRefreshedPayload(
+      store,
+      payload([exp('e1', { urlConditions: ['/a'] })]),
+    );
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+  });
+
+  it('drops stored flags for keys missing from the loaded payload', () => {
+    const store = newStore();
+    setRuntimePayload(
+      store,
+      payload([
+        exp('f1', { type: 'flag', key: 'listed', valueType: 'boolean' }),
+      ]),
+    );
+    applyFlags(store, {
+      listed: { value: true, valueType: 'boolean', experienceId: 7 },
+      gone: { value: true, valueType: 'boolean', experienceId: 8 },
+    });
+    expect(store.get('flags')?.listed).toBeDefined();
+    expect(store.get('flags')?.gone).toBeUndefined();
+  });
+
+  it('rebuilds flagDefs and flagTargets from a refreshed payload', () => {
+    const store = newStore();
+    setRuntimePayload(store, payload([]));
+    applyRefreshedPayload(store, {
+      ...payload([
+        exp('f1', { type: 'flag', key: 'new-nav', valueType: 'boolean' }),
+      ]),
+      flags: [{ kind: 'flag', key: 'declared', valueType: 'string' }],
+    });
+    expect(store.get('flagDefs')).toEqual({
+      'new-nav': 'boolean',
+      declared: 'string',
+    });
+    expect(store.get('flagTargets')?.['new-nav']?.key).toBe('new-nav');
   });
 });

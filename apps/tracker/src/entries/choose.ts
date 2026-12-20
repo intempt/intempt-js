@@ -12,10 +12,7 @@ import {
 } from '../modification/shared/segmentGate.ts';
 import { SDK_VERSION } from '../shared/version.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
-import type {
-  DomainPayload,
-  PayloadExperience,
-} from '../modification/payload.types.ts';
+import type { DomainPayload } from '../modification/payload.types.ts';
 import { startRelease, variant } from '../modification/variant.ts';
 import { startVariantBodyApply } from '../modification/variantBody.ts';
 import {
@@ -27,11 +24,12 @@ import {
 import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { trackProductId } from '../modification/productId.ts';
 import {
+  applyPayloadMetadata,
+  applyRefreshedPayload,
   promotePending,
   reconcile,
   resetTargetingRuntime,
   seedFromStoredAnswers,
-  setRuntimePayload,
 } from '../modification/targetingRuntime.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
@@ -112,11 +110,12 @@ export async function init({
     // Defined before the config fetch: slots already in the page must wait for the first reconcile.
     holdElements();
     defineVariantElement();
+    const resolvedCdnHost = resolveCdnHost(cdnHost, EnvConfig.getCdnLink());
     const body: unknown =
       payload ??
       (await loadDomainPayload({
         token,
-        cdnHost: resolveCdnHost(cdnHost, EnvConfig.getCdnLink()),
+        cdnHost: resolvedCdnHost,
         fetchConfig: fetchJsonConfig,
       }));
     if (!isDomainPayload(body)) {
@@ -130,31 +129,21 @@ export async function init({
     session?.stop();
     stopWiring?.();
     loaded = body;
+    let disposed = false;
     setSegmentGated(payloadIsSegmentGated(body));
     resetTargetingRuntime(store);
-    if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
-    const flagDefs: Record<string, string> = {};
-    if (Array.isArray(body.flags)) {
-      for (const f of body.flags) {
-        if (f?.kind === 'flag' && typeof f.key === 'string') {
-          flagDefs[f.key] = String(f.valueType);
-        }
-      }
-    }
-    const flagTargets: Record<string, PayloadExperience> = {};
-    for (const experience of body.experiences) {
-      if (typeof experience.key === 'string' && experience.key) {
-        flagTargets[experience.key] = experience;
-        if (typeof experience.valueType === 'string' && experience.valueType) {
-          flagDefs[experience.key] = experience.valueType;
-        }
-      }
-    }
-    store.set('flagDefs', flagDefs);
-    store.set('flagTargets', flagTargets);
-    store.set('orgTimezone', body.orgTimezone ?? '');
-    store.remove('timezone');
-    setRuntimePayload(store, body);
+    applyPayloadMetadata(store, body);
+    const refreshConfig = async (): Promise<void> => {
+      const next = await loadDomainPayload({
+        token,
+        cdnHost: resolvedCdnHost,
+        fetchConfig: fetchJsonConfig,
+      });
+      if (disposed || !isDomainPayload(next)) return;
+      loaded = next;
+      setSegmentGated(payloadIsSegmentGated(next));
+      applyRefreshedPayload(store, next);
+    };
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
     // Before the session starts: its first handshake sends the product on this page.
@@ -191,6 +180,7 @@ export async function init({
     // The page view that loaded this bundle already happened.
     views?.onPage();
     stopWiring = () => {
+      disposed = true;
       stopIds();
       productId.stop();
       stopRelease();
@@ -205,6 +195,7 @@ export async function init({
       store,
       productId,
       isOptedIn: () => core()?.isUserOptIn?.() ?? false,
+      refreshConfig,
     });
   } catch (error) {
     log.error('modification failed to start', error);

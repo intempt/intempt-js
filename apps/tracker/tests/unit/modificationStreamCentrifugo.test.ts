@@ -992,6 +992,24 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
+  it('a state push triggers a CDN config refresh', async () => {
+    const refreshConfig = vi.fn(async () => {});
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch, { refreshConfig });
+    const h = startSession(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    connect(sock);
+    sock.emit({
+      push: {
+        channel: 'sdk:1:p',
+        pub: { data: { type: 'state', payload: { ts: NOW, segments: [1] } } },
+      },
+    });
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+
   it('renewal expiry while the socket is down defers to the single resync on reconnect (L4)', async () => {
     const first = reply();
     const second = reply({ stream: { url: URL0, token: 'jwt-2' } });

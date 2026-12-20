@@ -241,7 +241,7 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
     expect(noPayload.get('answerOrder')).toEqual(['1028', '1029']);
   });
 
-  it('stages numeric SSE arms with string keys and applies them after promote', () => {
+  it('applies numeric SSE arms live with string keys', () => {
     const store = newStore();
     setRuntimePayload(
       store,

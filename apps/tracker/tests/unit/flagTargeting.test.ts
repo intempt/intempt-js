@@ -11,7 +11,9 @@ vi.mock('../../src/modification/stream.ts', () => ({
 }));
 
 import { TokenFlags } from '../../src/intemptJs/modules/flags/tokenFlags.ts';
+import { IntemptJs } from '../../src/intemptJs/intemptJs.ts';
 import { applyFlags } from '../../src/modification/assignments.ts';
+import { applyRefreshedPayload } from '../../src/modification/targetingRuntime.ts';
 import {
   getSharedStore,
   resetSharedStore,
@@ -179,7 +181,7 @@ describe('flag targeting from the CDN payload (plan item 194 split targeting)', 
     });
   });
 
-  it('serves a flag with no payload entry as today (older payload)', async () => {
+  it('does not serve a flag whose experience is missing from the loaded payload', async () => {
     await initLauncher([expWithoutKey()]);
     const store = getSharedStore();
     store.set('flagDefs', { seed_flag: 'boolean' });
@@ -187,7 +189,48 @@ describe('flag targeting from the CDN payload (plan item 194 split targeting)', 
     window.history.replaceState({}, '', '/home');
     expect(
       await new TokenFlags(() => true).detail('seed_flag', undefined, false),
-    ).toMatchObject({ value: true, reason: 'targeted' });
+    ).toMatchObject({ value: false, reason: 'off' });
+    expect({ ...(await new TokenFlags(() => true).all()) }).toEqual({});
+    expect(seen).toEqual([]);
+  });
+
+  it('fires onFlagsChange on live updates and variation reads the new value', async () => {
+    await initLauncher([flag()]);
+    const store = getSharedStore();
+    window.history.replaceState({}, '', '/cart');
+    const sdk = new IntemptJs({ token: SHORT, shopify: false, magento: false });
+    const updates: Record<string, unknown>[] = [];
+    const off = sdk.onFlagsChange((values) => updates.push(values));
+
+    applyFlags(store, { seed_flag: served(true, 'boolean') });
+    expect(updates.at(-1)).toEqual({ seed_flag: true });
+    expect(await sdk.boolVariation('seed_flag', false)).toBe(true);
+
+    applyFlags(store, { seed_flag: served(false, 'boolean') });
+    expect(updates.at(-1)).toEqual({ seed_flag: false });
+    expect(await sdk.boolVariation('seed_flag', true)).toBe(false);
+
+    off();
+    applyFlags(store, { seed_flag: served(true, 'boolean') });
+    expect(updates).toHaveLength(2);
+  });
+
+  it('a refreshed payload re-evaluates flag targeting live', async () => {
+    await initLauncher([flag({ urlConditions: ['/cart'] })]);
+    const store = getSharedStore();
+    applyFlags(store, { seed_flag: served(true, 'boolean') });
+    window.history.replaceState({}, '', '/cart');
+    const flags = new TokenFlags(() => true);
+    expect(await flags.detail('seed_flag', undefined, false)).toMatchObject({
+      value: true,
+      reason: 'targeted',
+    });
+
+    applyRefreshedPayload(store, payload([flag({ urlConditions: ['/home'] })]));
+    expect(await flags.detail('seed_flag', undefined, false)).toMatchObject({
+      value: false,
+      reason: 'not_targeted',
+    });
   });
 
   it('evaluates a flag time window in the handshake project timezone', async () => {

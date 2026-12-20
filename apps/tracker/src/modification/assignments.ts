@@ -7,6 +7,8 @@ import {
 } from './shared/store.ts';
 import {
   applyFrequencySeeds,
+  hasListedExperience,
+  hasListedFlag,
   onHandshakeApplied,
   reconcile,
 } from './targetingRuntime.ts';
@@ -178,6 +180,14 @@ function mapAssignments(
   return out;
 }
 
+/** Plan 400 CDN guard: assignments for experiences missing from the loaded payload are dropped. */
+function listedAssignments(
+  store: Store,
+  assignments: Assignment[],
+): Assignment[] {
+  return assignments.filter((a) => hasListedExperience(store, a.experienceId));
+}
+
 /**
  * The first event is the full state. A non-staged handshake replaces raw assignments, project
  * timezone, frequency seeds and flags, then reconciles effective `answers` (which releases
@@ -191,7 +201,10 @@ export function applyHandshake(
 ): void {
   if (options.stage === true) {
     store.set('pendingSegments', { ids: res.segments, at: now });
-    store.set('pendingAssignments', mapAssignments(res.assignments, now));
+    store.set(
+      'pendingAssignments',
+      mapAssignments(listedAssignments(store, res.assignments), now),
+    );
     store.set('pendingAssignmentsFull', true);
     store.set('pendingFrequency', res.frequency ?? []);
     if (typeof res.timezone === 'string' && res.timezone.trim() !== '') {
@@ -210,7 +223,7 @@ export function applyHandshake(
   store.set('segments', { ids: res.segments, at: now });
   store.set(
     'assignments',
-    mapAssignments(res.assignments, now, {
+    mapAssignments(listedAssignments(store, res.assignments), now, {
       existing: store.get('assignments') ?? {},
       preserveSameArmBody: true,
     }),
@@ -227,9 +240,15 @@ export function applyFlags(
   store: Store,
   flags: StoreKeys['flags'] | undefined,
 ): void {
+  const listed: StoreKeys['flags'] = {};
+  if (flags && typeof flags === 'object') {
+    for (const [key, entry] of Object.entries(flags)) {
+      if (hasListedFlag(store, key)) listed[key] = entry;
+    }
+  }
   // Before the write: subscribers on the `flags` event see readiness already set when it publishes.
   markFlagsReady();
-  store.set('flags', flags && typeof flags === 'object' ? flags : {});
+  store.set('flags', listed);
 }
 
 /** Direct merge (tests / non-staged callers): applies immediately and reconciles. */
@@ -239,7 +258,7 @@ export function mergeAssignments(
   now: number = Date.now(),
 ): void {
   const raw = { ...(store.get('assignments') ?? {}) };
-  for (const a of assignments) {
+  for (const a of listedAssignments(store, assignments)) {
     const item = toRaw(a, now);
     raw[item.experienceId] = item;
   }
@@ -254,7 +273,7 @@ export function stageAssignments(
   now: number = Date.now(),
 ): void {
   const pending = { ...(store.get('pendingAssignments') ?? {}) };
-  for (const a of assignments) {
+  for (const a of listedAssignments(store, assignments)) {
     const item = toRaw(a, now);
     pending[item.experienceId] = item;
   }
@@ -277,7 +296,7 @@ export function replaceStagedAssignments(
     store.get('assignments') ?? store.get('pendingAssignments') ?? {};
   store.set(
     'pendingAssignments',
-    mapAssignments(assignments, now, {
+    mapAssignments(listedAssignments(store, assignments), now, {
       preserveProductScoped: true,
       existing,
     }),
@@ -297,7 +316,7 @@ export function applyAssignmentSetLive(
   killedIds?: ReadonlySet<string>,
 ): Record<string, RawAssignment> {
   const existing = store.get('assignments') ?? {};
-  const next = mapAssignments(assignments, now, {
+  const next = mapAssignments(listedAssignments(store, assignments), now, {
     preserveProductScoped: true,
     existing,
   });

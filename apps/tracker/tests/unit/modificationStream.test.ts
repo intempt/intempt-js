@@ -125,6 +125,22 @@ describe('attachStream', () => {
     s.emit('segments', 'not-an-object');
     expect(store.get('segments')).toBeNull();
   });
+
+  it('notifies the live signal hook on segments, assignments and flags events', () => {
+    const store = createStore();
+    const s = fakeStream();
+    const signals: number[] = [];
+    attachStream(
+      s,
+      store,
+      () => 5,
+      () => signals.push(1),
+    );
+    s.emit('segments', { segments: [1] });
+    s.emit('assignments', { assignments: [] });
+    s.emit('flags', { flags: {} });
+    expect(signals).toHaveLength(3);
+  });
 });
 
 describe('attachStream on bad input', () => {
@@ -527,5 +543,31 @@ describe('startSession', () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
     expect(t.streams[0]!.closed).toBe(false);
+  });
+
+  it('refetches the CDN config on SSE events, coalescing overlapping refreshes', async () => {
+    let release: (() => void) | null = null;
+    const refreshConfig = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch, { refreshConfig });
+    startSession(t.deps);
+    await flush();
+    const s = t.streams[0]!;
+
+    s.emit('assignments', { assignments: [a('e1', 'k1', 'v1')] });
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+    s.emit('flags', { flags: {} });
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+
+    release!();
+    await flush();
+    expect(refreshConfig).toHaveBeenCalledTimes(2);
+    release!();
+    await flush();
   });
 });
