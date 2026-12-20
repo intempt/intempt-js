@@ -7,6 +7,7 @@ import type { DomainPayload } from '../modification/payload.types.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { createLogger } from '../shared/logger/logger.ts';
+import { readBooleanParam } from '../shared/readBooleanParam.ts';
 import { init as initTracker } from './tracker.ts';
 import {
   CHOOSE_CONTRACT_VERSION,
@@ -63,6 +64,10 @@ type Holder = {
 /**
  * Token source, in order: an injected `__INTEMPT_TOKEN__`, the last path segment of this script's
  * own URL, then the `token` of the older `__intemptSource` object (its other fields are ignored).
+ *
+ * `shopify` also comes from this script's own URL (`?shopify=true`, staging PR #308): the
+ * shared `readBooleanParam` rules, so a bare `?shopify` opts in and `?shopify=false` does not.
+ * The older object's `extra.shopify` still applies when the URL carries no such parameter.
  */
 export function readLauncherConfig(
   win: Holder = window as unknown as Holder,
@@ -71,19 +76,25 @@ export function readLauncherConfig(
   )?.src ?? null,
 ): LauncherConfig | null {
   const legacy = win.__intemptSource;
-  const fromPath = (() => {
+  const url = (() => {
     try {
-      return new URL(scriptSrc ?? '').pathname.split('/').filter(Boolean).pop();
+      return new URL(scriptSrc ?? '');
     } catch {
-      return undefined;
+      return null;
     }
   })();
+  const fromPath = url?.pathname.split('/').filter(Boolean).pop();
   const token = [win.__INTEMPT_TOKEN__, fromPath, legacy?.token].find(
     (t): t is string => isShortToken(t as string),
   );
   if (!token) return null;
+  const fromUrl =
+    url === null ? undefined : readBooleanParam(url.searchParams, 'shopify');
   const shopify = legacy?.extra?.shopify;
-  return { token, shopify: shopify === true || shopify === 'true' };
+  return {
+    token,
+    shopify: fromUrl ?? (shopify === true || shopify === 'true' ? true : false),
+  };
 }
 
 /**

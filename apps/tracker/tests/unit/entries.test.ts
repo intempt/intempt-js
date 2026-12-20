@@ -376,6 +376,41 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
       ).toBe(SHORT);
     });
 
+    it('reads shopify from its own script URL with the shared boolean rules (staging #308)', () => {
+      const cfg = (qs: string) =>
+        readLauncherConfig({}, `https://cdn.example.com/v1/${SHORT}${qs}`);
+      expect(cfg('?shopify=true')?.shopify).toBe(true);
+      expect(cfg('?shopify')?.shopify).toBe(true);
+      expect(cfg('?shopify=1')?.shopify).toBe(true);
+      expect(cfg('?shopify=yes')?.shopify).toBe(true);
+      expect(cfg('')?.shopify).toBe(false);
+      expect(cfg('?shopify=false&x=1')?.shopify).toBe(false);
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: SHORT }, null)?.shopify,
+      ).toBe(false);
+      expect(
+        readLauncherConfig(
+          { __INTEMPT_TOKEN__: SHORT },
+          'not a url?shopify=true',
+        )?.shopify,
+      ).toBe(false);
+    });
+
+    it('lets the script URL shopify value win over the older object, which still applies without one', () => {
+      const legacy = {
+        __intemptSource: { token: SHORT, extra: { shopify: true } },
+      };
+      expect(
+        readLauncherConfig(
+          legacy,
+          `https://cdn.example.com/v1/${SHORT}?shopify=false`,
+        ),
+      ).toEqual({ token: SHORT, shopify: false });
+      expect(
+        readLauncherConfig(legacy, `https://cdn.example.com/v1/${SHORT}`),
+      ).toEqual({ token: SHORT, shopify: true });
+    });
+
     it('prefers an injected token over the script URL', () => {
       const other = 'a'.repeat(24);
       expect(
