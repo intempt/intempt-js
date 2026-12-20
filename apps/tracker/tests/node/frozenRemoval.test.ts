@@ -2,13 +2,17 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+// Node tier, not the jsdom unit tier: this suite only reads files through
+// node:fs/node:path and never touches the DOM (it failed to load under jsdom
+// with "No such built-in module: node:").
+
 // K5 (FIX-PLAN-1216 row K5, plan.md 221): the dead `apps/tracker/frozen/` copy and
 // its `core` build target are removed. The build must not emit `dist/intempt.min.js`
 // any more, and no build script, vite config, size budget or release gate may still
 // point at the frozen bundle. The live `v1/intempt.min.js` on the CDN is untouched
 // (decision 224) — this pins only what this repo's build produces and checks.
 
-const TRACKER = resolve(__dirname, '../..');
+const TRACKER = resolve(__dirname, '../../..');
 const REPO = resolve(TRACKER, '../..');
 const read = (p: string) => readFileSync(resolve(TRACKER, p), 'utf8');
 

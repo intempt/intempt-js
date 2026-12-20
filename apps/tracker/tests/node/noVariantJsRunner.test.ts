@@ -2,13 +2,17 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+// Node tier, not the jsdom unit tier: this suite only scans source files
+// through node:fs/node:path and never touches the DOM (it failed to load
+// under jsdom with "No such built-in module: node:").
+
 // INT-8179: the legacy frozen bundle ran a variant's `changes[].js` as an inline <script>
 // (createElement('script') + textContent). The launcher must never execute a payload
 // string, and this is a static scan because the legacy sink was reachable only through
 // a markup path no unit test drives. Patterns run over whole-file text so prettier-wrapped
 // calls (`createElement(\n  'script',\n)`) still match.
 
-const TRACKER = resolve(__dirname, '../..');
+const TRACKER = resolve(__dirname, '../../..');
 const SRC = join(TRACKER, 'src');
 
 const SINKS: { name: string; pattern: RegExp }[] = [
