@@ -2,7 +2,6 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { modificationDevice } from './device.ts';
 import type { Store, StoreKeys } from './shared/store.ts';
 import { applyHandshake, type HandshakeResponse } from './assignments.ts';
-import { hasHandshakeApplied } from './targetingRuntime.ts';
 
 const log = createLogger('Handshake');
 
@@ -128,7 +127,8 @@ export async function handshake(
       clientToken: deps.clientToken,
     });
     // An explicit false (a product change applies now) must win over the store's applied flag.
-    const stage = options.stage ?? hasHandshakeApplied(deps.store);
+    // Plan 402: handshakes update the open page live by default; stage:true is only an explicit test/legacy option.
+    const stage = options.stage ?? false;
     applyHandshake(deps.store, response, deps.now?.(), {
       stage,
       killedIds: options.killedIds,

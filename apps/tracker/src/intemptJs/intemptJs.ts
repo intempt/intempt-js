@@ -22,6 +22,14 @@ import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 import { ConsentModel } from './models/consent.model.ts';
 import { variant as registerVariantBlock } from '../modification/variant.ts';
+import {
+  applyVariantNow,
+  readVariantBody,
+  waitForVariantBodies,
+  type ApplyVariantStatus,
+} from '../modification/variantBody.ts';
+import type { VariantBody } from '../modification/variantBodyLimits.ts';
+import { getSharedStore } from '../modification/shared/store.ts';
 import { TokenFlags } from './modules/flags/tokenFlags.ts';
 import { ProductModel } from './models/product.model.ts';
 import {
@@ -563,6 +571,33 @@ export class IntemptJs extends IntemptJsGuard {
     block?: () => void | (() => void),
   ): void {
     registerVariantBlock(experienceId, keyOrBlocks, block);
+  }
+
+  /**
+   * Row 61: the rendered JSON-object variant body for an experience, read by selector name
+   * (like `variation()`) or experience id. Waits at most 2 s for this page's first
+   * handshake/stream bodies map; control, absent and unknown return `fallback`. No request,
+   * no exposure; the read never applies to the page (use `applyVariant` for that).
+   */
+  async experienceBody<T = unknown>(
+    nameOrId: string,
+    fallback: T | null = null,
+  ): Promise<T | VariantBody | null> {
+    if (!this.isUserOptIn()) return fallback;
+    return readVariantBody(getSharedStore(), nameOrId, fallback);
+  }
+
+  /**
+   * Row 61: applies the current effective body for `nameOrId` to the open page (the same body
+   * controller live pushes use) and records exposure once per rendered arm. Returns 'applied'
+   * for a DOM-change body, 'control' for a control/absent body (after tearing down an applied
+   * body), or 'unavailable' for an unknown/read-only/not-yet-loaded body.
+   */
+  async applyVariant(nameOrId: string): Promise<ApplyVariantStatus> {
+    if (!this.isUserOptIn()) return 'unavailable';
+    const store = getSharedStore();
+    await waitForVariantBodies(store);
+    return applyVariantNow(store, nameOrId);
   }
 
   // The typed reads are `variation` with a typed default: a served value of another type answers

@@ -739,8 +739,8 @@ describe('startSession leader tab', () => {
     follower.promote();
     await flush();
     expect(ff).toHaveBeenCalledTimes(2);
-    expect(F.store.get('answers')?.['1']?.variantKey).toBeNull();
-    expect(F.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
+    expect(F.store.get('answers')?.['1']?.variantKey).toBe('k1');
+    expect(F.store.get('pendingAssignments')).toBeNull();
     expect(F.store.get('flags')?.['new-nav']).toBeUndefined();
     expect(F.sockets).toHaveLength(1);
     expect(F.sockets[0]!.url).toBe(URL0);
@@ -831,8 +831,8 @@ describe('startSession leader tab', () => {
     sock2.emit({ id: 1, connect: {} });
     await flush();
     expect(fl).toHaveBeenCalledTimes(2);
-    expect(L.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
-    expect(L.store.get('answers')?.['1']?.variantKey).toBeNull();
+    expect(L.store.get('pendingAssignments')).toBeNull();
+    expect(L.store.get('answers')?.['1']?.variantKey).toBe('k1');
     expect(JSON.parse(sock2.sent.at(-1)!)).toEqual({
       id: 2,
       refresh: { token: 'jwt-2' },

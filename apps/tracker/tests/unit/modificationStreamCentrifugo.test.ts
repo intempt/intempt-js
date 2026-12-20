@@ -404,8 +404,8 @@ describe('startSession with the Centrifugo stream', () => {
       id: 2,
       refresh: { token: 'jwt-2' },
     });
-    expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
-    expect(t.store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('pendingAssignments')).toBeNull();
     expect(t.store.get('flags')?.f?.value).toBe(true);
     sock.emit({ id: 2, refresh: {} });
     expect(sock.closed).toBe(false);
@@ -562,10 +562,10 @@ describe('startSession with the Centrifugo stream', () => {
     sock2.emit({ id: 1, connect: {} });
     await flush();
     await flush();
-    // One resync handshake after ack: staged apply + in-band refresh.
+    // One resync handshake after ack: live apply (plan 402) + in-band refresh.
     expect(f).toHaveBeenCalledTimes(2);
-    expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
-    expect(t.store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('pendingAssignments')).toBeNull();
     expect(JSON.parse(sock2.sent.at(-1)!)).toEqual({
       id: 2,
       refresh: { token: 'jwt-2' },
@@ -609,11 +609,7 @@ describe('startSession with the Centrifugo stream', () => {
     await flush();
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
-    expect(t.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
-    const { promotePending } =
-      await import('../../src/modification/targetingRuntime.ts');
-    promotePending(t.store);
-    reconcile(t.store, NOW);
+    expect(t.store.get('pendingAssignments')).toBeNull();
     expect(t.store.get('answers')?.['1']?.variantKey).toBe('k1');
     expect(exposeRendered('1', 'block', t.store)).toBe(true);
     h.stop();
@@ -845,11 +841,10 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.sockets).toHaveLength(2);
     expect(t.sockets[1]!.url).toBe('wss://api.test/p2');
     expect(t.store.get('pendingAssignments')).toBeNull();
-    expect(t.store.get('answers')?.['1']?.variantKey).toBeNull();
-    expect(isNotApplicable(t.store, '1')).toBe(true);
-    reconcile(t.store, NOW);
     expect(t.store.get('answers')?.['1']?.variantKey).toBe('k2');
     expect(isNotApplicable(t.store, '1')).toBe(false);
+    reconcile(t.store, NOW);
+    expect(t.store.get('answers')?.['1']?.variantKey).toBe('k2');
     t.sockets[1]!.open();
     expect(JSON.parse(t.sockets[1]!.sent[0]!)).toEqual({
       id: 1,

@@ -1,8 +1,9 @@
 import { createLogger } from '../shared/logger/logger.ts';
 import type { Store } from './shared/store.ts';
 import {
+  applyAssignmentSetLive,
   applyFlags,
-  replaceStagedAssignments,
+  applySegments,
   stageFrequency,
   stageSegments,
   type Assignment,
@@ -11,7 +12,10 @@ import {
 } from './assignments.ts';
 import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
-import { hasHandshakeApplied } from './targetingRuntime.ts';
+import {
+  applyFrequencySeeds,
+  reconcile,
+} from './targetingRuntime.ts';
 import type { ProductIdSource } from './productId.ts';
 import {
   BACKOFF_MAX_MS,
@@ -82,9 +86,23 @@ export function attachStream(
       frequency?: FrequencySeed[];
     }>(e);
     if (!d) return;
-    if (Array.isArray(d.segments)) stageSegments(store, d.segments, now());
-    if (Array.isArray(d.arms)) replaceStagedAssignments(store, d.arms, now());
-    if (Array.isArray(d.frequency)) stageFrequency(store, d.frequency);
+    let needsReconcile = false;
+    if (Array.isArray(d.segments)) {
+      applySegments(store, d.segments, now());
+      stageSegments(store, d.segments, now());
+      needsReconcile = true;
+    }
+    if (Array.isArray(d.frequency)) {
+      applyFrequencySeeds(store, d.frequency);
+      stageFrequency(store, d.frequency);
+      needsReconcile = true;
+    }
+    // Plan 402: SSE events are live too; apply full assignment set now (no navigation wait).
+    if (Array.isArray(d.arms)) {
+      applyAssignmentSetLive(store, d.arms, now());
+      needsReconcile = false;
+    }
+    if (needsReconcile) reconcile(store, now());
   });
   stream.addEventListener('flags', (e) => {
     const d = parse<{ flags?: Parameters<typeof applyFlags>[1] }>(e);
@@ -96,10 +114,17 @@ export function attachStream(
       frequency?: FrequencySeed[];
     }>(e);
     if (!d) return;
-    if (Array.isArray(d.assignments)) {
-      replaceStagedAssignments(store, d.assignments, now());
+    let needsReconcile = false;
+    if (Array.isArray(d.frequency)) {
+      applyFrequencySeeds(store, d.frequency);
+      stageFrequency(store, d.frequency);
+      needsReconcile = true;
     }
-    if (Array.isArray(d.frequency)) stageFrequency(store, d.frequency);
+    if (Array.isArray(d.assignments)) {
+      applyAssignmentSetLive(store, d.assignments, now());
+      needsReconcile = false;
+    }
+    if (needsReconcile) reconcile(store, now());
   });
 }
 
@@ -214,9 +239,15 @@ export function startSession(deps: SessionDeps): SessionHandle {
     closeWs();
   };
 
-  const clearKilled = () => {
+  const clearKilled = (reconcileLive = false) => {
+    const hadKilled = killedIds.size > 0;
     for (const id of killedIds) unsilenceExposure(id);
     killedIds.clear();
+    if (reconcileLive && hadKilled) {
+      // Plan 402 live: a fresh handshake/restore clears the kill override and immediately
+      // reconciles the served arm/body on the open page (no navigation/promotion wait).
+      reconcile(deps.store, now());
+    }
   };
 
   const noteHandshake = () => {
@@ -370,7 +401,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     session = { token: res.token, expiresAt: res.expiresAt };
     mintedAt = now();
     noteHandshake();
-    clearKilled();
+    clearKilled(true);
     const follower = role === 'follower';
     if (!res.stream) {
       wsRetryRecovering = false;
@@ -407,7 +438,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
       return schedule(POLL_MS);
     }
     const result = await handshake(deps, ids, {
-      stage: true,
+      // Plan 402: a reconnect/resync handshake updates the open page live (not next navigation).
+      stage: false,
       productId: requestedProductId,
       killedIds,
     });
@@ -419,7 +451,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     afterHandshake(result.response);
   };
 
-  async function cycle(opts: { productChange?: boolean } = {}): Promise<void> {
+  async function cycle(_opts: { productChange?: boolean } = {}): Promise<void> {
     const gen = ++generation;
     requestedProductId = deps.productId?.get() ?? null;
     closeTransports();
@@ -427,11 +459,10 @@ export function startSession(deps: SessionDeps): SessionHandle {
     const ids = await waitForIds(deps.store);
     if (stopped || gen !== generation) return;
     if (!ids) return schedule(POLL_MS);
-    // A product change is a new page, so its answer applies now; a staged one would wait for the next navigation.
-    const stage =
-      !opts.productChange && (handshaken || hasHandshakeApplied(deps.store));
+    // Plan 402: every handshake (including expiry, reconnect and product change) updates the open
+    // page live; no staged-for-next-navigation handshake remains on this path.
     const result = await handshake(deps, ids, {
-      stage,
+      stage: false,
       productId: requestedProductId,
       killedIds,
     });

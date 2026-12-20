@@ -3,7 +3,13 @@ import type {
   PayloadExperience,
   PayloadVariant,
 } from './payload.types.ts';
-import type { FrequencySeed, RawAssignment, Store } from './shared/store.ts';
+import type {
+  EffectiveVariantBody,
+  FrequencySeed,
+  RawAssignment,
+  Store,
+} from './shared/store.ts';
+import { isVariantBodyObject, type VariantBody } from './variantBodyLimits.ts';
 import { modificationDevice } from './device.ts';
 import { readPreview } from './shared/preview.ts';
 import { shouldDisplay, markDisplayed } from './frequency.ts';
@@ -389,6 +395,9 @@ interface Candidate {
   priority: number | null;
   answer: { variantKey: string | null; at: number };
   variantId: string | null;
+  body: VariantBody | null;
+  selectorName: string | null;
+  productScoped: boolean;
 }
 
 /**
@@ -418,6 +427,9 @@ export function reconcile(
         priority: raw.priority ?? null,
         answer: { variantKey: null, at: raw.at },
         variantId: null,
+        body: null,
+        selectorName: raw.selectorName ?? null,
+        productScoped: false,
       });
       continue;
     }
@@ -426,11 +438,18 @@ export function reconcile(
         ? null
         : String(raw.variantId);
     if (!payload) {
+      const body =
+        raw.variantKey !== null && raw.body && isVariantBodyObject(raw.body)
+          ? raw.body
+          : null;
       candidates.push({
         id,
         priority: raw.priority ?? null,
         answer: { variantKey: raw.variantKey, at: raw.at },
         variantId: raw.variantKey !== null ? rawVariantId : null,
+        body,
+        selectorName: raw.selectorName ?? null,
+        productScoped: raw.productScoped === true && body !== null,
       });
       continue;
     }
@@ -454,6 +473,9 @@ export function reconcile(
         priority: raw.priority ?? exp.priority ?? null,
         answer: { variantKey: null, at: raw.at },
         variantId: null,
+        body: null,
+        selectorName: raw.selectorName ?? null,
+        productScoped: false,
       });
       continue;
     }
@@ -483,6 +505,16 @@ export function reconcile(
         }
       }
     }
+    // Body contract (plan 403 + fall-through finding): one rendered body for the served arm;
+    // when the effective key differs from the served arm (client fall-through), no body exists
+    // for that effective key, so the answer resolves to control (no body, no DOM apply).
+    const body =
+      effectiveKey !== null &&
+      effectiveKey === raw.variantKey &&
+      raw.body &&
+      isVariantBodyObject(raw.body)
+        ? raw.body
+        : null;
     candidates.push({
       id,
       priority: raw.priority ?? exp.priority ?? null,
@@ -492,6 +524,9 @@ export function reconcile(
           ? (resolved.variantId ??
             (resolved.variant ? String(resolved.variant.id) : null))
           : null,
+      body,
+      selectorName: raw.selectorName ?? null,
+      productScoped: raw.productScoped === true && body !== null,
     });
   }
 
@@ -500,6 +535,13 @@ export function reconcile(
     const id = String(preview.experienceId);
     const raw = rawMap[id];
     const exp = payload ? findExperience(payload, id) : undefined;
+    const previewBody =
+      raw &&
+      raw.variantKey === preview.variantKey &&
+      raw.body &&
+      isVariantBodyObject(raw.body)
+        ? raw.body
+        : null;
     const forced: Candidate = {
       id,
       priority: raw?.priority ?? exp?.priority ?? null,
@@ -508,6 +550,9 @@ export function reconcile(
         raw?.variantId === null || raw?.variantId === undefined
           ? null
           : String(raw.variantId),
+      body: previewBody,
+      selectorName: raw?.selectorName ?? null,
+      productScoped: raw?.productScoped === true && previewBody !== null,
     };
     const index = candidates.findIndex((c) => c.id === id);
     if (index >= 0) candidates[index] = forced;
@@ -517,15 +562,26 @@ export function reconcile(
   candidates.sort(compareCandidates);
   const answers: Record<string, { variantKey: string | null; at: number }> = {};
   const arms: Record<string, string> = {};
+  const variantBodies: Record<string, EffectiveVariantBody> = {};
   for (const c of candidates) {
     answers[c.id] = c.answer;
     if (c.variantId) arms[c.id] = c.variantId;
+    variantBodies[c.id] = {
+      body: c.body ?? null,
+      variantKey: c.answer.variantKey,
+      variantId: c.variantId,
+      control: c.answer.variantKey === null,
+      selectorName: c.selectorName ?? null,
+      productScoped: Boolean(c.productScoped),
+      at: c.answer.at,
+    };
   }
   store.set('arms', arms);
   store.set(
     'answerOrder',
     candidates.map((c) => c.id),
   );
+  store.set('variantBodies', variantBodies);
   store.set('answers', answers);
 }
 

@@ -226,3 +226,71 @@ describe('token-path flag API', () => {
     ).toEqual([]);
   });
 });
+
+describe('variant body public API (row 61)', () => {
+  const make = () =>
+    new IntemptJs({ token: SHORT, shopify: false, magento: false });
+
+  beforeEach(() => {
+    resetSharedStore();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 200 })),
+    );
+    document.body.innerHTML =
+      '<div id="host" ptr-host="true"></div>';
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+    resetSharedStore();
+  });
+
+  it('experienceBody reads the rendered object by selector name and applyVariant applies it live', async () => {
+    const store = getSharedStore();
+    const body = {
+      changes: [
+        {
+          type: 'insert',
+          parent: { iwePtrId: 'ptr-host' },
+          html: '<b id="applied">body</b>',
+        },
+      ],
+    };
+    store.set('variantBodies', {
+      e1: {
+        body,
+        variantKey: 'k1',
+        variantId: 'v1',
+        control: false,
+        selectorName: 'hero',
+        productScoped: false,
+        at: 1,
+      },
+    });
+    const sdk = make();
+    expect(await sdk.experienceBody('hero', null)).toEqual(body);
+    expect(await sdk.experienceBody('missing', 'fallback')).toBe('fallback');
+    expect(await sdk.applyVariant('hero')).toBe('applied');
+    expect(document.getElementById('applied')?.textContent).toBe('body');
+  });
+
+  it('a non-DOM object body is readable but not a DOM apply', async () => {
+    const store = getSharedStore();
+    store.set('variantBodies', {
+      e1: {
+        body: { name: 'Maya' },
+        variantKey: 'k1',
+        variantId: 'v1',
+        control: false,
+        selectorName: 'hero',
+        productScoped: false,
+        at: 1,
+      },
+    });
+    const sdk = make();
+    expect(await sdk.experienceBody('hero', null)).toEqual({ name: 'Maya' });
+    expect(await sdk.applyVariant('hero')).toBe('unavailable');
+  });
+});

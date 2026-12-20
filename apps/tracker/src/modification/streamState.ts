@@ -1,16 +1,20 @@
 import {
+  applyAssignmentSetLive,
   applyFlags,
+  applySegments,
   controlAssignment,
   dropKilledFlags,
-  replaceStagedAssignments,
   stageFrequency,
   stageSegments,
   type Assignment,
-  type FrequencySeed,
 } from './assignments.ts';
 import { silenceExposure, unsilenceExposure } from './exposure.ts';
 import type { Store, StoreKeys } from './shared/store.ts';
-import { reconcile } from './targetingRuntime.ts';
+import {
+  applyFrequencySeeds,
+  reconcile,
+} from './targetingRuntime.ts';
+import type { FrequencySeed } from './shared/store.ts';
 
 export interface StatePayload {
   ts?: number;
@@ -25,15 +29,23 @@ export interface StateCursor {
 }
 
 function forceControlAssignment(a: Assignment): Assignment {
-  return {
+  const out: Assignment = {
     ...a,
     variantKey: null,
     variantId: null,
     control: true,
     stored: false,
   };
+  delete out.body;
+  delete out.productScoped;
+  return out;
 }
 
+/**
+ * Row 61 / plan.md 402 live push: segments, assignments (with their rendered bodies), frequency
+ * and flags update the open page immediately (reconcile + the variant-body controller). The
+ * legacy pending* snapshot is still mirrored for older readers/tests, but it is not a gate.
+ */
 export function applyState(
   store: Store,
   payload: StatePayload,
@@ -48,8 +60,16 @@ export function applyState(
     cursor.lastTs = ts;
   }
   const killed = killedIds && killedIds.size > 0 ? killedIds : undefined;
+  let reconcileNeeded = false;
   if (Array.isArray(payload.segments)) {
+    applySegments(store, payload.segments, now);
     stageSegments(store, payload.segments, now);
+    reconcileNeeded = true;
+  }
+  if (Array.isArray(payload.frequency)) {
+    applyFrequencySeeds(store, payload.frequency);
+    stageFrequency(store, payload.frequency);
+    reconcileNeeded = true;
   }
   if (Array.isArray(payload.assignments)) {
     const assignments = killed
@@ -57,16 +77,17 @@ export function applyState(
           killed.has(String(a.experienceId)) ? forceControlAssignment(a) : a,
         )
       : payload.assignments;
-    replaceStagedAssignments(store, assignments, now);
-  }
-  if (Array.isArray(payload.frequency)) {
-    stageFrequency(store, payload.frequency);
+    applyAssignmentSetLive(store, assignments, now, killed);
+    reconcileNeeded = false;
   }
   if (payload.flags && typeof payload.flags === 'object') {
     applyFlags(
       store,
       killed ? dropKilledFlags(payload.flags, killed) : payload.flags,
     );
+  }
+  if (reconcileNeeded) {
+    reconcile(store, now, killed);
   }
   return true;
 }

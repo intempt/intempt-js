@@ -17,6 +17,7 @@ import type {
   PayloadExperience,
 } from '../modification/payload.types.ts';
 import { startRelease, variant } from '../modification/variant.ts';
+import { startVariantBodyApply } from '../modification/variantBody.ts';
 import {
   defineVariantElement,
   holdElements,
@@ -171,6 +172,7 @@ export async function init({
     // After the sender: stored answers release their blocks inside startRelease, and an exposure
     // raised before the sender listens is lost (CJS-EXPOSE3).
     const stopRelease = startRelease(store);
+    const stopBodyApply = startVariantBodyApply(store);
     markElementsReady();
     // Shopify pages already send `Product viewed` from the platform integration.
     const views = shopify
@@ -192,6 +194,7 @@ export async function init({
       stopIds();
       productId.stop();
       stopRelease();
+      stopBodyApply();
       stopExposure();
       views?.dispose();
       document.removeEventListener(PAGE_EVENT, onPage);

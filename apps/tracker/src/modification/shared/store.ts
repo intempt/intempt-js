@@ -1,6 +1,7 @@
 import { createLogger } from '../../shared/logger/logger.ts';
 import type { PagePattern } from './productPage.ts';
 import type { PayloadExperience } from '../payload.types.ts';
+import type { VariantBody } from '../variantBodyLimits.ts';
 
 const log = createLogger('Store');
 
@@ -62,6 +63,23 @@ export interface RawAssignment {
   stored: boolean;
   priority?: number | null;
   at: number;
+  /** Row 61: rendered JSON-object body for a served non-control arm; absent for control. */
+  body?: VariantBody | null;
+  /** Row 61: experience selector name for public reads by name (variation-like). */
+  selectorName?: string | null;
+  /** Row 61: body reads product/feed roots; product-free pushes keep the handshake body. */
+  productScoped?: boolean;
+}
+
+/** Row 61: the effective answer + rendered body for one experience on this page. */
+export interface EffectiveVariantBody {
+  body: VariantBody | null;
+  variantKey: string | null;
+  variantId: string | null;
+  control: boolean;
+  selectorName: string | null;
+  productScoped: boolean;
+  at: number;
 }
 
 /**
@@ -100,8 +118,10 @@ export interface StoreKeys {
   flagDefs: Record<string, string>;
   /** Written by modification from the domain payload (C-5.1); the tracker reads it for `Product viewed`. */
   pagePatterns: PagePattern[];
-  /** Raw server assignments (staged separately from the effective `answers` map). */
+  /** Raw server assignments (the effective `answers` map is rebuilt from these). */
   assignments: Record<string, RawAssignment>;
+  /** Row 61: effective body + arm per experience, rebuilt by reconcile for every live change. */
+  variantBodies: Record<string, EffectiveVariantBody>;
   /** Effective answer release order (priority ascending, nulls last, tie id). */
   answerOrder: string[];
   /** Push state stored for the next navigation or load; never swaps what is on screen. */

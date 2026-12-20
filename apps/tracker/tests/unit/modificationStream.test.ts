@@ -76,7 +76,7 @@ const a = (id: string, key: string | null, vid: string | null) => ({
 });
 
 describe('attachStream', () => {
-  it('stages segments with arms and assignments, applied only on promote (next navigation)', () => {
+  it('applies segments, arms and assignments live on the events (plan 402)', () => {
     const store = createStore();
     const s = fakeStream();
     attachStream(s, store, () => 5);
@@ -85,8 +85,8 @@ describe('attachStream', () => {
     s.emit('assignments', {
       assignments: [a('e1', 'k', 'v1'), a('e2', null, null)],
     });
-    expect(store.get('answers')).toBeNull();
-    expect(store.get('segments')).toBeNull();
+    expect(store.get('answers')?.e1?.variantKey).toBe('k');
+    expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
     expect(store.get('pendingSegments')).toEqual({ ids: [1], at: 5 });
     expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual([
       'e1',
@@ -214,7 +214,7 @@ describe('startSession', () => {
     expect(f).toHaveBeenCalledTimes(2);
   });
 
-  it('stages a reconnect handshake instead of swapping the page', async () => {
+  it('applies a reconnect handshake live on the open page (plan 402)', async () => {
     const first = {
       ...ok,
       segments: [1],
@@ -239,8 +239,8 @@ describe('startSession', () => {
     t.timers.at(-1)!.cb();
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
-    expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
-    expect(t.store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('pendingAssignments')).toBeNull();
   });
 
   it('opens no stream and stops for a bot', async () => {

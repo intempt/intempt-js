@@ -10,6 +10,13 @@ import {
   onHandshakeApplied,
   reconcile,
 } from './targetingRuntime.ts';
+import {
+  MAX_TOTAL_VARIANT_BODY_BYTES,
+  isVariantBodyObject,
+  normalizeVariantBody,
+  variantBodyBytes,
+  type VariantBody,
+} from './variantBodyLimits.ts';
 
 /** contracts.md C-5.2 / C-5.3. The SDK stores what the server decided; it never buckets. */
 export interface Assignment {
@@ -19,6 +26,12 @@ export interface Assignment {
   control: boolean;
   stored: boolean;
   priority?: number | null;
+  /** Row 61: rendered JSON-object variant body (absent/null for control). */
+  body?: VariantBody | null;
+  /** Row 61: selector name used for public reads by name. */
+  selectorName?: string | null;
+  /** Row 61: body reads product/feed roots; a product-free push keeps the handshake body. */
+  productScoped?: boolean;
 }
 
 export type { FrequencySeed } from './shared/store.ts';
@@ -45,7 +58,7 @@ export function controlAssignment(
   raw: RawAssignment,
   now: number,
 ): RawAssignment {
-  return {
+  const out: RawAssignment = {
     ...raw,
     variantKey: null,
     variantId: null,
@@ -53,6 +66,9 @@ export function controlAssignment(
     stored: false,
     at: now,
   };
+  delete out.body;
+  delete out.productScoped;
+  return out;
 }
 
 export function dropKilledFlags(
@@ -78,7 +94,7 @@ export function dropKilledFlags(
 }
 
 function toRaw(a: Assignment, now: number): RawAssignment {
-  return {
+  const raw: RawAssignment = {
     experienceId: String(a.experienceId),
     variantId:
       a.variantId === null || a.variantId === undefined
@@ -90,16 +106,56 @@ function toRaw(a: Assignment, now: number): RawAssignment {
     priority: a.priority ?? null,
     at: now,
   };
+  if (a.body !== undefined) {
+    const body = normalizeVariantBody(a.body);
+    if (body) raw.body = body;
+  }
+  if (a.selectorName !== undefined) raw.selectorName = a.selectorName;
+  if (a.productScoped === true) raw.productScoped = true;
+  return raw;
+}
+
+interface MapAssignmentOptions {
+  preserveProductScoped?: boolean;
+  existing?: Record<string, RawAssignment>;
 }
 
 function mapAssignments(
   assignments: Assignment[],
   now: number,
+  options: MapAssignmentOptions = {},
 ): Record<string, RawAssignment> {
   const out: Record<string, RawAssignment> = {};
   for (const a of assignments) {
     const raw = toRaw(a, now);
+    if (options.preserveProductScoped && a.productScoped === true) {
+      const previous = options.existing?.[raw.experienceId];
+      if (
+        previous &&
+        previous.variantId === raw.variantId &&
+        previous.variantKey === raw.variantKey &&
+        previous.body &&
+        isVariantBodyObject(previous.body)
+      ) {
+        raw.body = previous.body;
+      } else {
+        // A product-free push body must not be applied to a product-scoped arm; wait for the
+        // page's own handshake (plan.md 368 / 369.2).
+        delete raw.body;
+      }
+    }
     out[raw.experienceId] = raw;
+  }
+  // Bound the localStorage copy: total bodies across the set stay under the total cap.
+  let used = 0;
+  for (const raw of Object.values(out)) {
+    if (!raw.body) continue;
+    const bytes = variantBodyBytes(raw.body);
+    if (bytes === null || used + bytes > MAX_TOTAL_VARIANT_BODY_BYTES) {
+      delete raw.body;
+      continue;
+    }
+    used += bytes;
   }
   return out;
 }
@@ -193,8 +249,44 @@ export function replaceStagedAssignments(
   assignments: Assignment[],
   now: number = Date.now(),
 ): void {
-  store.set('pendingAssignments', mapAssignments(assignments, now));
+  const existing =
+    store.get('assignments') ?? store.get('pendingAssignments') ?? {};
+  store.set(
+    'pendingAssignments',
+    mapAssignments(assignments, now, {
+      preserveProductScoped: true,
+      existing,
+    }),
+  );
   store.set('pendingAssignmentsFull', true);
+}
+
+/**
+ * Row 61 / plan.md 402 live push: apply a full assignment set immediately (no navigation
+ * promotion needed), preserving the handshake body of a product-scoped push, and reconcile
+ * effective answers/bodies live. `pendingAssignments` is mirrored only as the legacy snapshot.
+ */
+export function applyAssignmentSetLive(
+  store: Store,
+  assignments: Assignment[],
+  now: number = Date.now(),
+  killedIds?: ReadonlySet<string>,
+): Record<string, RawAssignment> {
+  const existing = store.get('assignments') ?? {};
+  const next = mapAssignments(assignments, now, {
+    preserveProductScoped: true,
+    existing,
+  });
+  if (killedIds && killedIds.size > 0) {
+    for (const id of Object.keys(next)) {
+      if (killedIds.has(id)) next[id] = controlAssignment(next[id], now);
+    }
+  }
+  store.set('assignments', next);
+  store.set('pendingAssignments', { ...next });
+  store.set('pendingAssignmentsFull', true);
+  reconcile(store, now, killedIds);
+  return next;
 }
 
 export function stageSegments(

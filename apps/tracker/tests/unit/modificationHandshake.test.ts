@@ -117,7 +117,7 @@ describe('handshake', () => {
     }
   });
 
-  it('stores timezone, frequency and priority, and stages a later handshake on the same page', async () => {
+  it('stores timezone, frequency, priority and body, and applies a later handshake live (plan 402)', async () => {
     const store = createStore({ onWarn: () => {} });
     const first = {
       token: 'sess',
@@ -133,6 +133,9 @@ describe('handshake', () => {
           control: false,
           stored: false,
           priority: 2,
+          selectorName: 'hero',
+          body: { name: 'Maya' },
+          productScoped: true,
         },
       ],
     };
@@ -171,8 +174,50 @@ describe('handshake', () => {
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
 
     await handshake(d, ids);
+    expect(store.get('assignments')?.e1?.body).toEqual({ name: 'Maya' });
+    expect(store.get('assignments')?.e1?.selectorName).toBe('hero');
+    expect(store.get('variantBodies')?.e1?.body).toEqual({ name: 'Maya' });
+    expect(store.get('variantBodies')?.e1?.selectorName).toBe('hero');
+    expect(store.get('variantBodies')?.e1?.productScoped).toBe(true);
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
-    expect(store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
+
+    await handshake(d, ids);
+    // Plan 402: the resync handshake updates the open page live, not a staged pending state.
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('pendingAssignments')).toBeNull();
+  });
+
+  it('defensively drops non-object and over-cap assignment bodies while keeping the arm', async () => {
+    const f = reply(200, {
+      token: 'sess',
+      expiresAt: '2030-01-01T00:00:00Z',
+      segments: [],
+      assignments: [
+        {
+          experienceId: 'e1',
+          variantId: 'v1',
+          variantKey: 'k1',
+          control: false,
+          stored: false,
+          selectorName: 'readonly',
+          body: 'not-an-object',
+        },
+        {
+          experienceId: 'e2',
+          variantId: 'v2',
+          variantKey: 'k2',
+          control: false,
+          stored: false,
+          body: { text: 'x'.repeat(64 * 1024) },
+        },
+      ],
+    });
+    const d = deps(f as unknown as typeof fetch);
+    await handshake(d, ids);
+    expect(d.store.get('assignments')?.e1?.body).toBeUndefined();
+    expect(d.store.get('assignments')?.e2?.body).toBeUndefined();
+    expect(d.store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(d.store.get('variantBodies')?.e1?.body).toBeNull();
   });
 
   it('applies a first successful handshake after a failed attempt (stored answers already rendered)', async () => {

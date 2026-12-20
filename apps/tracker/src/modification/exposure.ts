@@ -10,6 +10,16 @@ const log = createLogger('Modification');
 let exposed = new Set<string>();
 let silenced = new Set<string>();
 
+/** Row 61/402: live arm changes are new renders; dedupe is per (experience, arm) per page view. */
+function exposureKey(store: Store, experienceId: string): string {
+  const assignment = getAssignment(store, experienceId);
+  if (!assignment) return `${experienceId}|control`;
+  if (assignment.variantKey === null && assignment.variantId === null) {
+    return `${experienceId}|control`;
+  }
+  return `${experienceId}|${assignment.variantId ?? ''}|${assignment.variantKey ?? ''}`;
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('locationchange', () => {
     exposed = new Set();
@@ -46,10 +56,11 @@ export function exposeRendered(
     log.warn(`no tracker on this page; exposure for ${experienceId} not sent`);
     return false;
   }
-  if (exposed.has(experienceId)) return false;
+  const dedupeKey = exposureKey(store, experienceId);
+  if (exposed.has(dedupeKey)) return false;
   // Before the dedupe add: a suppressed call must not block a later applicable exposure on this page view.
   if (isNotApplicable(store, experienceId)) return false;
-  exposed.add(experienceId);
+  exposed.add(dedupeKey);
 
   const assignment = getAssignment(store, experienceId);
   if (assignment?.variantKey) {
