@@ -1,7 +1,7 @@
 {
   "name": "intempt-js-monorepo",
   "private": true,
-  "packageManager": "pnpm@12.8.1",
+  "packageManager": "pnpm@12.10.0",
   "engines": {
     "node": ">=18"
   },

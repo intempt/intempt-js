@@ -3,10 +3,12 @@ packages:
   - 'apps/*'
 
 overrides:
+  jsdom@<30.1.3: ^30.1.3
   qs: ^6.16.0
   semver@<6.3.2: ^6.3.2
   semver@>=7.0.0 <7.8.6: ^7.8.6
   terser: ^5.51.3
+  tldts@>=7.0.0 <7.4.24: ^7.4.24
 
 allowBuilds:
   cypress: true
