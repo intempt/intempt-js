@@ -111,13 +111,13 @@ export async function init({
     holdElements();
     defineVariantElement();
     const resolvedCdnHost = resolveCdnHost(cdnHost, EnvConfig.getCdnLink());
-    const body: unknown =
-      payload ??
-      (await loadDomainPayload({
+    const load = () =>
+      loadDomainPayload({
         token,
         cdnHost: resolvedCdnHost,
         fetchConfig: fetchJsonConfig,
-      }));
+      });
+    const body: unknown = payload ?? (await load());
     if (!isDomainPayload(body)) {
       log.warn('config file missing or not v1; modification idle');
       setSegmentGated(false);
@@ -134,11 +134,7 @@ export async function init({
     resetTargetingRuntime(store);
     applyPayloadMetadata(store, body);
     const refreshConfig = async (): Promise<void> => {
-      const next = await loadDomainPayload({
-        token,
-        cdnHost: resolvedCdnHost,
-        fetchConfig: fetchJsonConfig,
-      });
+      const next = await load();
       if (disposed || !isDomainPayload(next)) return;
       loaded = next;
       setSegmentGated(payloadIsSegmentGated(next));

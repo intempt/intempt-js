@@ -131,13 +131,11 @@ export class TokenFlags {
         // a listener must never break the store update
       }
     };
-    const offFlags = store.subscribe('flags', notify);
-    const offDefs = store.subscribe('flagDefs', notify);
-    const offTargets = store.subscribe('flagTargets', notify);
+    const offs = (['flags', 'flagDefs', 'flagTargets'] as const).map((key) =>
+      store.subscribe(key, notify),
+    );
     return () => {
-      offFlags();
-      offDefs();
-      offTargets();
+      for (const off of offs) off();
     };
   }
 

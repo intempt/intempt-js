@@ -210,23 +210,20 @@ export function startSession(deps: SessionDeps): SessionHandle {
       return;
     }
     refreshingConfig = true;
-    let result: void | Promise<void>;
-    try {
-      result = refresh();
-    } catch (error) {
+    const fail = (error: unknown) => log.warn('refresh failed', error);
+    const done = () => {
       refreshingConfig = false;
-      log.warn('config refresh failed', error);
-      return;
+      if (refreshConfigQueued && !stopped) {
+        refreshConfigQueued = false;
+        requestConfigRefresh();
+      }
+    };
+    try {
+      void Promise.resolve(refresh()).catch(fail).finally(done);
+    } catch (error) {
+      done();
+      fail(error);
     }
-    void Promise.resolve(result)
-      .catch((error) => log.warn('config refresh failed', error))
-      .finally(() => {
-        refreshingConfig = false;
-        if (refreshConfigQueued && !stopped) {
-          refreshConfigQueued = false;
-          requestConfigRefresh();
-        }
-      });
   };
 
   const announceFallback = () => {

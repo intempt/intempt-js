@@ -241,9 +241,9 @@ export function applyFlags(
   flags: StoreKeys['flags'] | undefined,
 ): void {
   const listed: StoreKeys['flags'] = {};
-  if (flags && typeof flags === 'object') {
-    for (const [key, entry] of Object.entries(flags)) {
-      if (hasListedFlag(store, key)) listed[key] = entry;
+  if (flags) {
+    for (const key in flags) {
+      if (hasListedFlag(store, key)) listed[key] = flags[key]!;
     }
   }
   // Before the write: subscribers on the `flags` event see readiness already set when it publishes.

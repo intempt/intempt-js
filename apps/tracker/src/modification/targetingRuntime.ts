@@ -113,29 +113,31 @@ export function setRuntimePayload(
   state(store).payload = payload;
 }
 
-/**
- * Plan 400 CDN guard: an experience the loaded CDN config does not list is never rendered,
- * even while a stale handshake/stream answer still names it. With no payload loaded at all
- * (tracker-only pages and legacy callers) the guard is not active.
- */
+function payloadHas(
+  store: Store,
+  match: (experience: PayloadExperience) => boolean,
+): boolean {
+  const experiences = state(store).payload?.experiences;
+  return !experiences || experiences.some(match);
+}
+
 export function hasListedExperience(
   store: Store,
   id: string | number,
 ): boolean {
-  const payload = state(store).payload;
-  if (!payload) return true;
-  return payload.experiences.some((e) => String(e.id) === String(id));
+  return payloadHas(store, (e) => String(e.id) === String(id));
 }
 
-/** Plan 400 flag guard: the flag's resolved experience file (`key`) must be in the payload. */
 export function hasListedFlag(store: Store, key: string): boolean {
-  const payload = state(store).payload;
-  if (!payload) return true;
-  return payload.experiences.some((e) => e.key === key);
+  return payloadHas(store, (e) => e.key === key);
 }
 
 /** Writes the payload's flag defs/targets, timezone, page patterns and runtime payload. */
-export function applyPayloadMetadata(store: Store, body: DomainPayload): void {
+export function applyPayloadMetadata(
+  store: Store,
+  body: DomainPayload,
+  initial = true,
+): void {
   const flagDefs: Record<string, string> = {};
   if (Array.isArray(body.flags)) {
     for (const f of body.flags) {
@@ -145,49 +147,43 @@ export function applyPayloadMetadata(store: Store, body: DomainPayload): void {
     }
   }
   const flagTargets: Record<string, PayloadExperience> = {};
-  for (const experience of body.experiences) {
-    if (typeof experience.key === 'string' && experience.key) {
-      flagTargets[experience.key] = experience;
-      if (typeof experience.valueType === 'string' && experience.valueType) {
-        flagDefs[experience.key] = experience.valueType;
+  for (const e of body.experiences) {
+    const key = e.key;
+    if (typeof key === 'string' && key) {
+      flagTargets[key] = e;
+      if (typeof e.valueType === 'string' && e.valueType) {
+        flagDefs[key] = e.valueType;
       }
     }
   }
   setRuntimePayload(store, body);
   store.set('flagDefs', flagDefs);
   store.set('flagTargets', flagTargets);
-  store.set('orgTimezone', body.orgTimezone ?? '');
-  store.remove('timezone');
+  const timezone = body.orgTimezone?.trim();
+  if (timezone) store.set('orgTimezone', timezone);
+  else if (initial) store.set('orgTimezone', '');
+  if (initial) store.remove('timezone');
   if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
+  else store.remove('pagePatterns');
 }
 
 /** Drops stored raw assignments and flags that the loaded payload no longer lists. */
 export function pruneToPayload(store: Store): void {
-  const payload = state(store).payload;
-  if (!payload) return;
-  const listed = (id: string | number): boolean =>
-    payload.experiences.some((e) => String(e.id) === String(id));
-  const assignments = store.get('assignments');
-  if (assignments) {
+  if (!state(store).payload) return;
+  for (const key of ['assignments', 'pendingAssignments'] as const) {
+    const records = store.get(key);
+    if (!records) continue;
     const kept: Record<string, RawAssignment> = {};
-    for (const [id, raw] of Object.entries(assignments)) {
-      if (listed(id)) kept[id] = raw;
+    for (const id in records) {
+      if (hasListedExperience(store, id)) kept[id] = records[id]!;
     }
-    store.set('assignments', kept);
-  }
-  const pending = store.get('pendingAssignments');
-  if (pending) {
-    const kept: Record<string, RawAssignment> = {};
-    for (const [id, raw] of Object.entries(pending)) {
-      if (listed(id)) kept[id] = raw;
-    }
-    store.set('pendingAssignments', kept);
+    store.set(key, kept);
   }
   const flags = store.get('flags');
   if (flags) {
     const kept: StoreKeys['flags'] = {};
-    for (const [key, entry] of Object.entries(flags)) {
-      if (payload.experiences.some((e) => e.key === key)) kept[key] = entry;
+    for (const key in flags) {
+      if (hasListedFlag(store, key)) kept[key] = flags[key]!;
     }
     store.set('flags', kept);
   }
@@ -195,7 +191,7 @@ export function pruneToPayload(store: Store): void {
 
 /** Live CDN refresh: rebuild metadata, prune dropped entries and reconcile the open page. */
 export function applyRefreshedPayload(store: Store, body: DomainPayload): void {
-  applyPayloadMetadata(store, body);
+  applyPayloadMetadata(store, body, false);
   pruneToPayload(store);
   reconcile(store);
 }

@@ -39,6 +39,7 @@ import type {
   PayloadVariant,
 } from '../../src/modification/payload.types.ts';
 import {
+  applyPayloadMetadata,
   applyRefreshedPayload,
   gatePendingFor,
   onHandshakeApplied,
@@ -1618,6 +1619,35 @@ describe('CDN payload guard and live payload refresh (plan 400 / 402)', () => {
     });
     expect(store.get('flags')?.listed).toBeDefined();
     expect(store.get('flags')?.gone).toBeUndefined();
+  });
+
+  it('keeps the handshake project timezone across a live payload refresh and clears stale page patterns', () => {
+    const store = newStore();
+    applyPayloadMetadata(store, payload([exp('e1')]));
+    onHandshakeApplied(store, 'America/New_York');
+    applyRefreshedPayload(store, {
+      ...payload([exp('e1')]),
+      orgTimezone: '',
+      pagePatterns: [],
+    });
+    expect(store.get('timezone')).toBe('America/New_York');
+    expect(store.get('orgTimezone')).toBe('UTC');
+    expect(store.get('pagePatterns')).toEqual([]);
+
+    applyRefreshedPayload(store, {
+      ...payload([exp('e1')]),
+      orgTimezone: 'Europe/Paris',
+    });
+    expect(store.get('timezone')).toBe('America/New_York');
+    expect(store.get('orgTimezone')).toBe('Europe/Paris');
+    expect(store.get('pagePatterns')).toBeNull();
+
+    applyRefreshedPayload(store, {
+      ...payload([exp('e1')]),
+      orgTimezone: '',
+    });
+    expect(store.get('timezone')).toBe('America/New_York');
+    expect(store.get('orgTimezone')).toBe('Europe/Paris');
   });
 
   it('rebuilds flagDefs and flagTargets from a refreshed payload', () => {
