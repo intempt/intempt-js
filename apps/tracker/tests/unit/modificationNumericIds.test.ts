@@ -258,11 +258,9 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
       arms: [numeric(1028, 1022, 'seedpers01')],
       ts: 7,
     });
-    expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual([
-      '1028',
-    ]);
-    expect(store.get('pendingAssignments')?.['1028']?.variantId).toBe('1022');
-    expect(store.get('answers')).toBeNull();
+    expect(store.get('pendingAssignments')).toBeNull();
+    expect(store.get('answers')?.['1028']?.variantKey).toBe('seedpers01');
+    expect(store.get('arms')?.['1028']).toBe('1022');
     promotePending(store);
     reconcile(store);
     expect(store.get('answers')?.['1028']?.variantKey).toBe('seedpers01');

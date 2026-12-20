@@ -1297,7 +1297,7 @@ describe('personalization fall-through resolves to control (row 61 / MAP-BODY-61
       ]),
     );
     reconcile(store);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
   });
 });
 

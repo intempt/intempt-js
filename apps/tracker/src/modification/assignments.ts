@@ -118,6 +118,7 @@ function toRaw(a: Assignment, now: number): RawAssignment {
 interface MapAssignmentOptions {
   preserveProductScoped?: boolean;
   existing?: Record<string, RawAssignment>;
+  preserveSameArmBody?: boolean;
 }
 
 function mapAssignments(
@@ -128,8 +129,8 @@ function mapAssignments(
   const out: Record<string, RawAssignment> = {};
   for (const a of assignments) {
     const raw = toRaw(a, now);
+    const previous = options.existing?.[raw.experienceId];
     if (options.preserveProductScoped && a.productScoped === true) {
-      const previous = options.existing?.[raw.experienceId];
       if (
         previous &&
         previous.variantId === raw.variantId &&
@@ -142,6 +143,23 @@ function mapAssignments(
         // A product-free push body must not be applied to a product-scoped arm; wait for the
         // page's own handshake (plan.md 368 / 369.2).
         delete raw.body;
+      }
+    }
+    // A live handshake/resync that names the same served arm without a rendered body (and the
+    // same selector name) keeps what that arm already had; a new arm never inherits the old body.
+    if (
+      options.preserveSameArmBody &&
+      previous &&
+      !raw.control &&
+      previous.variantId === raw.variantId &&
+      previous.variantKey === raw.variantKey
+    ) {
+      if (raw.body === undefined && isVariantBodyObject(previous.body)) {
+        raw.body = previous.body;
+        if (previous.productScoped) raw.productScoped = true;
+      }
+      if (raw.selectorName === undefined) {
+        raw.selectorName = previous.selectorName;
       }
     }
     out[raw.experienceId] = raw;
@@ -190,7 +208,13 @@ export function applyHandshake(
   store.remove('pendingFrequency');
   store.remove('pendingTimezone');
   store.set('segments', { ids: res.segments, at: now });
-  store.set('assignments', mapAssignments(res.assignments, now));
+  store.set(
+    'assignments',
+    mapAssignments(res.assignments, now, {
+      existing: store.get('assignments') ?? {},
+      preserveSameArmBody: true,
+    }),
+  );
   applyFrequencySeeds(store, res.frequency);
   // Timezone before applyFlags: a flag read woken by the flags write must see the project timezone.
   onHandshakeApplied(store, res.timezone);

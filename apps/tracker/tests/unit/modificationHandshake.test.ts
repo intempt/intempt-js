@@ -144,6 +144,19 @@ describe('handshake', () => {
       assignments: [
         {
           experienceId: 'e1',
+          variantId: 'v1',
+          variantKey: 'k1',
+          control: false,
+          stored: false,
+          priority: 2,
+        },
+      ],
+    };
+    const third = {
+      ...first,
+      assignments: [
+        {
+          experienceId: 'e1',
           variantId: 'v2',
           variantKey: 'k2',
           control: false,
@@ -159,6 +172,9 @@ describe('handshake', () => {
       )
       .mockResolvedValueOnce(
         new Response(JSON.stringify(second), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(third), { status: 200 }),
       );
     const d = {
       api: 'https://api.test',

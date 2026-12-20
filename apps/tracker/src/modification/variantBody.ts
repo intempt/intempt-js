@@ -298,10 +298,11 @@ function sanitizeNode(node: Node): void {
 
 /** Parses and sanitizes an HTML string into an inert DocumentFragment; never executes code. */
 export function sanitizeVariantHtml(html: string, doc: Document): DocumentFragment {
-  const range = doc.createRange();
-  const fragment = range.createContextualFragment(html);
-  sanitizeChildren(fragment);
-  return fragment;
+  // HTMLTemplateElement parses into an inert content fragment (scripts never run, resources never load).
+  const template = doc.createElement('template');
+  template['innerHTML'] = html;
+  sanitizeChildren(template.content);
+  return template.content;
 }
 
 function insertFragment(
