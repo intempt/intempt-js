@@ -144,10 +144,7 @@ export async function init({
     for (const experience of body.experiences) {
       if (typeof experience.key === 'string' && experience.key) {
         flagTargets[experience.key] = experience;
-        if (
-          typeof experience.valueType === 'string' &&
-          experience.valueType
-        ) {
+        if (typeof experience.valueType === 'string' && experience.valueType) {
           flagDefs[experience.key] = experience.valueType;
         }
       }

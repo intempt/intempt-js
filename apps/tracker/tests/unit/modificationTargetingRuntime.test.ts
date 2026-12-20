@@ -135,7 +135,10 @@ const raw = (
 const handshake = (
   store: Store,
   assignments: Assignment[],
-  over: { timezone?: string; frequency?: { displayableId: string; once?: boolean; perVisit?: boolean }[] } = {},
+  over: {
+    timezone?: string;
+    frequency?: { displayableId: string; once?: boolean; perVisit?: boolean }[];
+  } = {},
 ) =>
   applyHandshake(
     store,
@@ -191,7 +194,10 @@ describe('SDK targeting runtime (plan split targeting)', () => {
   it('evaluates URL targeting on load and common SPA navigation', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/home');
-    setRuntimePayload(store, payload([exp('e1', { urlConditions: ['/cart$'] })]));
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { urlConditions: ['/cart$'] })]),
+    );
     handshake(store, [a('e1')]);
     expect(store.get('answers')?.e1?.variantKey).toBeNull();
     expect(store.get('arms')).toEqual({});
@@ -242,7 +248,10 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     const cleanup = vi.fn();
     const block = vi.fn(() => cleanup);
     window.history.replaceState({}, '', '/cart');
-    setRuntimePayload(store, payload([exp('e1', { urlConditions: ['/cart$'] })]));
+    setRuntimePayload(
+      store,
+      payload([exp('e1', { urlConditions: ['/cart$'] })]),
+    );
     variant('e1', 'k1', block);
     stopRelease = startRelease(store);
     handshake(store, [a('e1')]);
@@ -920,9 +929,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     store.set('orgTimezone', 'UTC');
     setRuntimePayload(
       store,
-      payload([
-        exp('e1', { display: 'once', urlConditions: ['/cart$'] }),
-      ]),
+      payload([exp('e1', { display: 'once', urlConditions: ['/cart$'] })]),
     );
     const control = vi.fn();
     variant('e1', 'control', control);

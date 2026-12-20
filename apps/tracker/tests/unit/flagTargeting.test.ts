@@ -36,9 +36,7 @@ const served = (value: unknown, valueType: string) => ({
   variant: 'on',
 });
 
-const variant = (
-  over: Partial<PayloadVariant> = {},
-): PayloadVariant => ({
+const variant = (over: Partial<PayloadVariant> = {}): PayloadVariant => ({
   id: '7',
   key: 'k1',
   split: 100,
@@ -49,9 +47,7 @@ const variant = (
   ...over,
 });
 
-const flag = (
-  over: Partial<PayloadExperience> = {},
-): PayloadExperience => ({
+const flag = (over: Partial<PayloadExperience> = {}): PayloadExperience => ({
   id: '1027',
   type: 'flag',
   priority: null,
@@ -140,7 +136,10 @@ describe('flag targeting from the CDN payload (plan item 194 split targeting)', 
 
   it('evaluates variant-level targeting for the served variationId', async () => {
     await initLauncher([
-      flag({ urlConditions: [], variants: [variant({ urlConditions: ['/other'] })] }),
+      flag({
+        urlConditions: [],
+        variants: [variant({ urlConditions: ['/other'] })],
+      }),
     ]);
     const store = getSharedStore();
     applyFlags(store, { seed_flag: served(true, 'boolean') });

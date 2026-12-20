@@ -80,7 +80,10 @@ export function dropKilledFlags(
 function toRaw(a: Assignment, now: number): RawAssignment {
   return {
     experienceId: String(a.experienceId),
-    variantId: a.variantId === null || a.variantId === undefined ? null : String(a.variantId),
+    variantId:
+      a.variantId === null || a.variantId === undefined
+        ? null
+        : String(a.variantId),
     variantKey: a.variantKey,
     control: a.control,
     stored: a.stored,
@@ -202,10 +205,7 @@ export function stageSegments(
   store.set('pendingSegments', { ids, at: now });
 }
 
-export function stageFrequency(
-  store: Store,
-  seeds: FrequencySeed[],
-): void {
+export function stageFrequency(store: Store, seeds: FrequencySeed[]): void {
   store.set('pendingFrequency', seeds);
 }
 

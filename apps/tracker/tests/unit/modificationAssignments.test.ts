@@ -222,7 +222,11 @@ describe('full-set staging replaces; partial adopt merges (S3)', () => {
 
   it('two full pushes before one navigation: the second set wins wholesale', () => {
     applyHandshake(store, res(), 100);
-    replaceStagedAssignments(store, [a('e1', 'k1', 'v1'), a('e2', null, null)], 200);
+    replaceStagedAssignments(
+      store,
+      [a('e1', 'k1', 'v1'), a('e2', null, null)],
+      200,
+    );
     replaceStagedAssignments(store, [a('e2', null, null)], 300);
     promotePending(store);
     expect(store.get('assignments')?.e1).toBeUndefined();
@@ -231,12 +235,9 @@ describe('full-set staging replaces; partial adopt merges (S3)', () => {
 
   it('staged handshake and replace-staged write the same pending shape', () => {
     applyHandshake(store, res(), 100);
-    applyHandshake(
-      store,
-      res({ assignments: [a('e9', 'k9', 'v9')] }),
-      200,
-      { stage: true },
-    );
+    applyHandshake(store, res({ assignments: [a('e9', 'k9', 'v9')] }), 200, {
+      stage: true,
+    });
     expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual(['e9']);
 
     replaceStagedAssignments(store, [a('e1', 'k1', 'v1')], 300);

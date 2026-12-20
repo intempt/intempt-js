@@ -30,7 +30,10 @@ import {
   resetTargetingRuntime,
   setRuntimePayload,
 } from '../../src/modification/targetingRuntime.ts';
-import { attachStream, type StreamLike } from '../../src/modification/stream.ts';
+import {
+  attachStream,
+  type StreamLike,
+} from '../../src/modification/stream.ts';
 import { startExposureSender } from '../../src/modification/bridge.ts';
 import { dispatchExposure } from '../../src/modification/shared/events.ts';
 
@@ -121,7 +124,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-03-10T12:00:00Z'));
   localStorage.clear();
   window.history.replaceState({}, '', '/');
-  delete (window as unknown as Record<string, unknown>).__intemptExposurePending;
+  delete (window as unknown as Record<string, unknown>)
+    .__intemptExposurePending;
   clearVariantRegistry();
   resetExposureDedupe();
   resetTargetingRuntime();
@@ -139,7 +143,8 @@ afterEach(() => {
   resetExposureDedupe();
   clearVariantRegistry();
   resetTargetingRuntime();
-  delete (window as unknown as Record<string, unknown>).__intemptExposurePending;
+  delete (window as unknown as Record<string, unknown>)
+    .__intemptExposurePending;
   window.history.replaceState({}, '', '/');
   vi.useRealTimers();
   localStorage.clear();
@@ -268,7 +273,11 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
     vi.useRealTimers();
     const store = createStore({ onWarn: () => {} });
     store.set('ids', { profileId: 'p', sessionId: 's' });
-    store.set('session', { token: 'sess', expiresAt: 'x', clientToken: 'abcdefghjkmnpqrstvwxyz01' });
+    store.set('session', {
+      token: 'sess',
+      expiresAt: 'x',
+      clientToken: 'abcdefghjkmnpqrstvwxyz01',
+    });
     store.set('assignments', {
       '1028': {
         experienceId: '1028',

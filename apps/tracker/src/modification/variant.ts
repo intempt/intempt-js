@@ -133,7 +133,9 @@ export function startRelease(store: Store = getSharedStore()): () => void {
   const release = (experienceId: string): void => {
     const p = readPreview();
     const previewKey =
-      p && p.experienceId === experienceId && p.variantKey ? p.variantKey : null;
+      p && p.experienceId === experienceId && p.variantKey
+        ? p.variantKey
+        : null;
     let key: string | null;
     if (previewKey !== null) {
       key = previewKey;
@@ -182,7 +184,11 @@ export function startRelease(store: Store = getSharedStore()): () => void {
         p && p.experienceId === id && p.variantKey ? p.variantKey : null;
       const answer = current[id];
       const key =
-        previewKey !== null ? previewKey : answer ? answer.variantKey : undefined;
+        previewKey !== null
+          ? previewKey
+          : answer
+            ? answer.variantKey
+            : undefined;
       if (key === undefined || key !== prev.key) {
         prev.cleanup?.();
         s.released.delete(id);
@@ -285,10 +291,7 @@ export async function loadVariant<T = unknown>(
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const hang = new Promise<null>((resolve) => {
-    timer = setTimeout(
-      () => resolve(null),
-      Math.max(0, deadline - Date.now()),
-    );
+    timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
   });
   try {
     const mod = (await Promise.race([loader(), hang])) as T | null;

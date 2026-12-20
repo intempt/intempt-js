@@ -173,11 +173,7 @@ describe('time window parity (project timezone, days string, seconds of day)', (
       inTimeWindow({ days: ' [] ', from: 0, to: 86_400 }, now, 'UTC'),
     ).toBe(false);
     expect(
-      inTimeWindow(
-        { days: ' ["TUESDAY"]', from: 0, to: 86_400 },
-        now,
-        'UTC',
-      ),
+      inTimeWindow({ days: ' ["TUESDAY"]', from: 0, to: 86_400 }, now, 'UTC'),
     ).toBe(false);
     expect(
       inTimeWindow(
