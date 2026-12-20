@@ -19,7 +19,6 @@
     "__tests__/**/*.cy.ts",
     "tests/**/*.ts",
     "vitest.config.ts",
-    "vitest.node.config.ts",
-    "vitest.ssr.config.ts"
+    "vitest.node.config.ts"
   ]
 }

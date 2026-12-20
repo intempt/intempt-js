@@ -19,13 +19,6 @@ export default defineConfig(
     include: ['tests/unit/**/*.test.ts'],
     setupFiles: ['@intempt/test-utils/setup'],
     test: {
-      // Pin the mode: an inherited NODE_ENV=production otherwise survives
-      // (vitest only defaults it when unset) and vite resolves `node:` builtins
-      // to its browser-external shim, which vitest 4.1.12 then mangles to the
-      // specifier `node:` — every suite importing a builtin fails to load with
-      // "No such built-in module: node:" (vitest#11324). Tests always run in
-      // test mode regardless of the caller's environment.
-      mode: 'test',
       // Each file gets a fresh jsdom global, so localStorage/cookie state from one
       // suite cannot leak into another. Storage-heavy suites make this necessary.
       isolate: true,
