@@ -4,6 +4,10 @@ import type {
   Store,
 } from './shared/store.ts';
 import {
+  hasVariantCodeOwner,
+  onVariantOwnerChange,
+} from './variant.ts';
+import {
   bodyHashOf,
   isVariantBodyObject,
   type VariantBody,
@@ -416,9 +420,12 @@ export function applyVariantBodyToDocument(
       const safe = sanitizeCssStyle(rawStyle);
       const hadStyle = target.hasAttribute('style');
       const previous = target.getAttribute('style');
-      if (safe) target.setAttribute('style', safe);
+      const appliedStyle = safe || null;
+      if (appliedStyle) target.setAttribute('style', appliedStyle);
       else target.removeAttribute('style');
       undo.push(() => {
+        // Only reverse our own write: another still-applied handle may own the style now.
+        if (target.getAttribute('style') !== appliedStyle) return;
         if (hadStyle && previous !== null) {
           target.setAttribute('style', previous);
         } else {
@@ -452,9 +459,11 @@ interface AppliedEntry {
 
 interface ControllerState {
   applied: Map<string, AppliedEntry>;
+  order: string[];
   started: boolean;
   offAnswers: (() => void) | null;
   offNav: (() => void) | null;
+  offOwner: (() => void) | null;
 }
 
 const controllers = new WeakMap<Store, ControllerState>();
@@ -464,9 +473,11 @@ function controllerState(store: Store): ControllerState {
   if (!state) {
     state = {
       applied: new Map<string, AppliedEntry>(),
+      order: [],
       started: false,
       offAnswers: null,
       offNav: null,
+      offOwner: null,
     };
     controllers.set(store, state);
   }
@@ -491,6 +502,41 @@ function findEntry(
   return null;
 }
 
+function bodyForEntry(
+  experienceId: string,
+  entry: EffectiveVariantBody,
+): VariantBody | null {
+  if (hasVariantCodeOwner(experienceId)) return null;
+  if (entry.control) return null;
+  return isVariantBodyObject(entry.body) ? entry.body : null;
+}
+
+function removeApplied(state: ControllerState, experienceId: string): void {
+  const previous = state.applied.get(experienceId);
+  if (previous) {
+    try {
+      previous.cleanup();
+    } catch {
+      // ignore a failing cleanup from an earlier body
+    }
+    state.applied.delete(experienceId);
+  }
+  state.order = state.order.filter((id) => id !== experienceId);
+}
+
+function cleanupAll(state: ControllerState): void {
+  for (let i = state.order.length - 1; i >= 0; i--) {
+    const entry = state.applied.get(state.order[i]!);
+    try {
+      entry?.cleanup();
+    } catch {
+      // ignore
+    }
+  }
+  state.applied.clear();
+  state.order = [];
+}
+
 function applyEntry(
   store: Store,
   state: ControllerState,
@@ -498,8 +544,7 @@ function applyEntry(
   entry: EffectiveVariantBody,
 ): boolean {
   const armKey = armKeyOf(entry);
-  const body =
-    !entry.control && isVariantBodyObject(entry.body) ? entry.body : null;
+  const body = bodyForEntry(experienceId, entry);
   const bodyHash = bodyHashOf(body);
   const previous = state.applied.get(experienceId);
   if (
@@ -510,14 +555,7 @@ function applyEntry(
     previous.selectorName = entry.selectorName;
     return false;
   }
-  if (previous) {
-    try {
-      previous.cleanup();
-    } catch {
-      // ignore a failing cleanup from an earlier body
-    }
-    state.applied.delete(experienceId);
-  }
+  if (previous) removeApplied(state, experienceId);
   if (!body) return false;
   if (typeof document === 'undefined') return false;
   const result = applyVariantBodyToDocument(body, document);
@@ -528,6 +566,7 @@ function applyEntry(
     selectorName: entry.selectorName,
     domApplied: result.applied,
   });
+  state.order.push(experienceId);
   if (result.applied) {
     exposeRendered(experienceId, 'block', store);
     return true;
@@ -535,22 +574,82 @@ function applyEntry(
   return false;
 }
 
-function syncAll(store: Store, state: ControllerState): void {
+interface DesiredEntry {
+  id: string;
+  entry: EffectiveVariantBody;
+  armKey: string;
+  bodyHash: string;
+}
+
+/**
+ * Desired DOM-body applications in priority order (`answerOrder`, tie id), excluding control,
+ * invalid bodies and experiences owned by a code block / `<intempt-variant>` (MAP-BODY-61-R1 4.3).
+ */
+function desiredEntries(store: Store): DesiredEntry[] {
   const bodies = store.get('variantBodies');
-  if (!bodies) return;
-  for (const id of Array.from(state.applied.keys())) {
-    if (!(id in bodies)) {
-      const previous = state.applied.get(id);
-      try {
-        previous?.cleanup();
-      } catch {
-        // ignore
-      }
-      state.applied.delete(id);
-    }
+  if (!bodies) return [];
+  const answerOrder = store.get('answerOrder') ?? [];
+  const ids = [
+    ...answerOrder.filter((id) =>
+      Object.prototype.hasOwnProperty.call(bodies, id),
+    ),
+    ...Object.keys(bodies).filter((id) => !answerOrder.includes(id)),
+  ];
+  const desired: DesiredEntry[] = [];
+  for (const id of ids) {
+    const entry = bodies[id];
+    if (!entry) continue;
+    const body = bodyForEntry(id, entry);
+    if (!body) continue;
+    desired.push({
+      id,
+      entry,
+      armKey: armKeyOf(entry),
+      bodyHash: bodyHashOf(body),
+    });
   }
-  for (const [id, entry] of Object.entries(bodies)) {
-    applyEntry(store, state, id, entry);
+  return desired;
+}
+
+/**
+ * Reconciles applied bodies to the desired ordered set. A change tears down and reapplies the
+ * affected suffix in reverse-apply/priority order, so overlapping edits (same node/style) restore
+ * the original DOM and replay in priority order without clobbering another still-applied handle.
+ */
+function syncAll(store: Store, state: ControllerState): void {
+  const desired = desiredEntries(store);
+  let earliest = 0;
+  const max = Math.max(desired.length, state.order.length);
+  while (earliest < max) {
+    const want = desired[earliest];
+    const haveId = state.order[earliest];
+    if (!want || !haveId || want.id !== haveId) break;
+    const have = state.applied.get(haveId);
+    if (
+      !have ||
+      have.armKey !== want.armKey ||
+      have.bodyHash !== want.bodyHash
+    ) {
+      break;
+    }
+    have.selectorName = want.entry.selectorName;
+    earliest++;
+  }
+  if (earliest === max) return;
+  for (let i = state.order.length - 1; i >= earliest; i--) {
+    const id = state.order[i]!;
+    const previous = state.applied.get(id);
+    try {
+      previous?.cleanup();
+    } catch {
+      // ignore
+    }
+    state.applied.delete(id);
+  }
+  state.order = state.order.slice(0, earliest);
+  for (let i = earliest; i < desired.length; i++) {
+    const item = desired[i]!;
+    applyEntry(store, state, item.id, item.entry);
   }
 }
 
@@ -562,15 +661,10 @@ export function startVariantBodyApply(store: Store): () => void {
   const sync = (): void => syncAll(store, state);
   const offAnswers = store.subscribe('answers', sync);
   state.offAnswers = offAnswers;
+  const offOwner = onVariantOwnerChange(sync);
+  state.offOwner = offOwner;
   const onNav = (): void => {
-    for (const entry of state.applied.values()) {
-      try {
-        entry.cleanup();
-      } catch {
-        // ignore
-      }
-    }
-    state.applied.clear();
+    cleanupAll(state);
     sync();
   };
   if (typeof window !== 'undefined') {
@@ -581,16 +675,11 @@ export function startVariantBodyApply(store: Store): () => void {
   return () => {
     state.offAnswers?.();
     state.offAnswers = null;
+    state.offOwner?.();
+    state.offOwner = null;
     state.offNav?.();
     state.offNav = null;
-    for (const entry of state.applied.values()) {
-      try {
-        entry.cleanup();
-      } catch {
-        // ignore
-      }
-    }
-    state.applied.clear();
+    cleanupAll(state);
     state.started = false;
   };
 }
@@ -651,6 +740,10 @@ export function applyVariantNow(
   const found = findEntry(store, nameOrId);
   if (!found) return 'unavailable';
   const state = controllerState(store);
+  if (hasVariantCodeOwner(found.id)) {
+    removeApplied(state, found.id);
+    return 'unavailable';
+  }
   if (found.entry.control) {
     applyEntry(store, state, found.id, found.entry);
     return 'control';

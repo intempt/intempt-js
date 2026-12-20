@@ -980,12 +980,15 @@ describe('startSession with the Centrifugo stream', () => {
       segments: [1],
       flags: { f: { value: true, experienceId: 7 } },
     });
+    expect(t.store.get('segments')?.ids).toEqual([]);
     expect(t.store.get('pendingSegments')).toBeNull();
     expect(t.store.get('flags')?.['f']).toBeUndefined();
     push({ ts: NOW - 30_000, segments: [2] });
-    expect(t.store.get('pendingSegments')).toEqual({ ids: [2], at: NOW });
+    expect(t.store.get('segments')).toEqual({ ids: [2], at: NOW });
+    expect(t.store.get('pendingSegments')).toBeNull();
     push({ ts: NOW, segments: [3] });
-    expect(t.store.get('pendingSegments')).toEqual({ ids: [3], at: NOW });
+    expect(t.store.get('segments')).toEqual({ ids: [3], at: NOW });
+    expect(t.store.get('pendingSegments')).toBeNull();
     h.stop();
   });
 

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyHandshake,
   type Assignment,
@@ -13,6 +13,13 @@ import {
   readVariantBody,
   startVariantBodyApply,
 } from '../../src/modification/variantBody.ts';
+import {
+  clearVariantRegistry,
+  markPresent,
+  registerVariant,
+  startRelease,
+  variant,
+} from '../../src/modification/variant.ts';
 import {
   resetExposureDedupe,
 } from '../../src/modification/exposure.ts';
@@ -78,6 +85,7 @@ beforeEach(() => {
   localStorage.clear();
   delete (window as unknown as Record<string, unknown>).__intemptRoles;
   delete (window as unknown as Record<string, unknown>).__pwned;
+  clearVariantRegistry();
   resetExposureDedupe();
   resetTargetingRuntime();
   document.body.innerHTML = '';
@@ -93,6 +101,7 @@ afterEach(() => {
   stopBody = null;
   stopListen?.();
   stopListen = null;
+  clearVariantRegistry();
   resetExposureDedupe();
   resetTargetingRuntime();
   document.body.innerHTML = '';
@@ -335,7 +344,7 @@ describe('variant body read + live apply', () => {
           device: 'all',
           dateRange: null,
           timeWindow: null,
-          urlConditions: ['/only-here$'],
+          urlConditions: [],
           display: 'always',
           variants: [
             {
@@ -345,8 +354,18 @@ describe('variant body read + live apply', () => {
               segmentId: -1,
               device: 'all',
               timeWindow: null,
-              urlConditions: [],
+              urlConditions: ['/only-here$'],
               priority: 1,
+            },
+            {
+              id: 'v-k2',
+              key: 'k2',
+              split: 100,
+              segmentId: -1,
+              device: 'all',
+              timeWindow: null,
+              urlConditions: [],
+              priority: 2,
             },
           ],
           control: { split: 0 },
@@ -361,9 +380,211 @@ describe('variant body read + live apply', () => {
       }),
     ]);
     stopBody = startVariantBodyApply(store);
-    expect(store.get('variantBodies')?.e1?.control).toBe(true);
-    expect(store.get('variantBodies')?.e1?.body).toBeNull();
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')?.e1).toBeUndefined();
+    expect(store.get('variantBodies')?.e1).toMatchObject({
+      variantKey: null,
+      variantId: null,
+      control: true,
+      body: null,
+    });
     expect(document.getElementById('should-not-apply')).toBeNull();
+    expect(applyVariantNow(store, 'e1')).toBe('control');
+    expect(exposures).toHaveLength(0);
+  });
+
+  it('fall-through resolves to control for code blocks too (no fall-through arm exposure)', () => {
+    const payload: DomainPayload = {
+      v: 1,
+      sourceId: 's',
+      orgTimezone: 'UTC',
+      generatedAt: 'g',
+      experiences: [
+        {
+          id: 'e1',
+          type: 'personalization',
+          priority: null,
+          exclusionGroup: null,
+          segmentId: -1,
+          device: 'all',
+          dateRange: null,
+          timeWindow: null,
+          urlConditions: [],
+          display: 'always',
+          variants: [
+            {
+              id: 'v-k1',
+              key: 'k1',
+              split: 100,
+              segmentId: -1,
+              device: 'all',
+              timeWindow: null,
+              urlConditions: ['/only-here$'],
+              priority: 1,
+            },
+            {
+              id: 'v-k2',
+              key: 'k2',
+              split: 100,
+              segmentId: -1,
+              device: 'all',
+              timeWindow: null,
+              urlConditions: [],
+              priority: 2,
+            },
+          ],
+          control: { split: 0 },
+        } as PayloadExperience,
+      ],
+    };
+    window.history.replaceState({}, '', '/elsewhere');
+    setRuntimePayload(store, payload);
+    const controlBlock = vi.fn();
+    const k2Block = vi.fn();
+    variant('e1', { control: controlBlock, k2: k2Block });
+    stopBody = startRelease(store);
+    handshake([
+      assignment('e1', 'k1', {
+        body: insertionBody('<b id="should-not-apply">x</b>'),
+      }),
+    ]);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(controlBlock).toHaveBeenCalledTimes(1);
+    expect(k2Block).not.toHaveBeenCalled();
+    expect(document.getElementById('should-not-apply')).toBeNull();
+    expect(exposures).toHaveLength(0);
+  });
+
+  it('a registered code block owns the experience: body stays readable, DOM apply is off, and registration tears down an applied body', async () => {
+    pageWithParent();
+    const body = insertionBody('<b id="one">one</b>');
+    handshake([assignment('e1', 'k1', { body, selectorName: 'hero' })]);
+    stopBody = startVariantBodyApply(store);
+    expect(document.getElementById('one')?.textContent).toBe('one');
+    expect(exposures).toHaveLength(1);
+
+    variant('e1', 'k1', vi.fn());
+    expect(document.getElementById('one')).toBeNull();
+    expect(await readVariantBody(store, 'hero', 'fb')).toEqual(body);
+    expect(applyVariantNow(store, 'e1')).toBe('unavailable');
+    expect(exposures).toHaveLength(1);
+
+    const nextBody = insertionBody('<b id="two">two</b>');
+    applyState(
+      store,
+      {
+        ts: 30,
+        assignments: [
+          assignment('e1', 'k1', { body: nextBody, selectorName: 'hero' }),
+        ],
+      },
+      NOW,
+    );
+    expect(document.getElementById('two')).toBeNull();
+    expect(await readVariantBody(store, 'hero', 'fb')).toEqual(nextBody);
+  });
+
+  it('registerVariant and <intempt-variant> presence own rendering until removed', () => {
+    pageWithParent();
+    const body = insertionBody('<b id="one">one</b>');
+    registerVariant('e1', 'k1', async () => ({}));
+    handshake([assignment('e1', 'k1', { body })]);
+    stopBody = startVariantBodyApply(store);
+    expect(document.getElementById('one')).toBeNull();
+    expect(applyVariantNow(store, 'e1')).toBe('unavailable');
+
+    clearVariantRegistry();
+    expect(document.getElementById('one')?.textContent).toBe('one');
+
+    const unmark = markPresent('e1');
+    expect(document.getElementById('one')).toBeNull();
+    unmark();
+    expect(document.getElementById('one')?.textContent).toBe('one');
+  });
+
+  it('applies overlapping bodies in answerOrder and cleans up/reapplies without clobbering', () => {
+    document.body.innerHTML =
+      '<div id="target" ptr-target="true" style="color: black"></div>';
+    const styleBody = (color: string) => ({
+      changes: [
+        {
+          type: 'style',
+          iwePtrId: 'ptr-target',
+          attributes: { style: `color: ${color}` },
+        },
+      ],
+    });
+    const experience = (id: string, priority: number): PayloadExperience =>
+      ({
+        id,
+        type: 'personalization',
+        priority,
+        exclusionGroup: null,
+        segmentId: -1,
+        device: 'all',
+        dateRange: null,
+        timeWindow: null,
+        urlConditions: [],
+        display: 'always',
+        variants: [
+          {
+            id: `v-${id}`,
+            key: `k${id}`,
+            split: 100,
+            segmentId: -1,
+            device: 'all',
+            timeWindow: null,
+            urlConditions: [],
+            priority: 1,
+          },
+        ],
+        control: { split: 0 },
+      }) as PayloadExperience;
+    setRuntimePayload(
+      store,
+      {
+        v: 1,
+        sourceId: 's',
+        orgTimezone: 'UTC',
+        generatedAt: 'g',
+        experiences: [experience('2', 1), experience('1', 2)],
+      },
+    );
+    handshake([
+      assignment('2', 'k2', { body: styleBody('green') }),
+      assignment('1', 'k1', { body: styleBody('blue') }),
+    ]);
+    stopBody = startVariantBodyApply(store);
+    const target = document.getElementById('target')!;
+    expect(store.get('answerOrder')).toEqual(['2', '1']);
+    // Priority order: '2' green then '1' blue (numeric key order would end on green).
+    expect(target.getAttribute('style')).toBe('color: blue');
+
+    applyState(
+      store,
+      {
+        ts: 10,
+        assignments: [
+          assignment('2', 'k2', { body: styleBody('red') }),
+          assignment('1', 'k1', { body: styleBody('blue') }),
+        ],
+      },
+      NOW,
+    );
+    expect(target.getAttribute('style')).toBe('color: blue');
+
+    applyState(
+      store,
+      {
+        ts: 11,
+        assignments: [assignment('2', 'k2', { body: styleBody('red') })],
+      },
+      NOW,
+    );
+    expect(target.getAttribute('style')).toBe('color: red');
+
+    applyState(store, { ts: 12, assignments: [] }, NOW);
+    expect(target.getAttribute('style')).toBe('color: black');
   });
 
   it('a product-free push with productScoped keeps the handshake body for the same arm', () => {

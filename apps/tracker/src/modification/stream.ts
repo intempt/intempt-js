@@ -4,8 +4,6 @@ import {
   applyAssignmentSetLive,
   applyFlags,
   applySegments,
-  stageFrequency,
-  stageSegments,
   type Assignment,
   type FrequencySeed,
   type HandshakeResponse,
@@ -89,12 +87,12 @@ export function attachStream(
     let needsReconcile = false;
     if (Array.isArray(d.segments)) {
       applySegments(store, d.segments, now());
-      stageSegments(store, d.segments, now());
+      store.remove('pendingSegments');
       needsReconcile = true;
     }
     if (Array.isArray(d.frequency)) {
       applyFrequencySeeds(store, d.frequency);
-      stageFrequency(store, d.frequency);
+      store.remove('pendingFrequency');
       needsReconcile = true;
     }
     // Plan 402: SSE events are live too; apply full assignment set now (no navigation wait).
@@ -117,7 +115,7 @@ export function attachStream(
     let needsReconcile = false;
     if (Array.isArray(d.frequency)) {
       applyFrequencySeeds(store, d.frequency);
-      stageFrequency(store, d.frequency);
+      store.remove('pendingFrequency');
       needsReconcile = true;
     }
     if (Array.isArray(d.assignments)) {

@@ -511,18 +511,19 @@ describe('startSession leader tab', () => {
         'new-nav': { value: true, valueType: 'boolean', experienceId: 'e1' },
       },
     });
-    expect(F.store.get('pendingSegments')).toEqual({ ids: [2], at: NOW });
-    expect(F.store.get('pendingAssignments')?.e1?.variantKey).toBe('k1');
-    expect(F.store.get('pendingFrequency')).toEqual([
-      { displayableId: 'ed:e1', once: true },
-    ]);
+    expect(F.store.get('segments')).toEqual({ ids: [2], at: NOW });
+    expect(F.store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(F.store.get('display')?.['ed:e1']).toEqual({ once: true });
+    expect(F.store.get('pendingSegments')).toBeNull();
+    expect(F.store.get('pendingAssignments')).toBeNull();
+    expect(F.store.get('pendingFrequency')).toBeNull();
     expect(F.store.get('flags')?.['new-nav']?.experienceId).toBe('e1');
-    expect(L.store.get('pendingAssignments')?.e1?.variantKey).toBe('k1');
+    expect(L.store.get('answers')?.e1?.variantKey).toBe('k1');
     expect(leader.posted.some((m) => m.kind === 'state')).toBe(true);
 
     pushState(sock, { ts: NOW + 1000, segments: [9] });
-    expect(F.store.get('pendingSegments')).toEqual({ ids: [2], at: NOW });
-    expect(L.store.get('pendingSegments')).toEqual({ ids: [2], at: NOW });
+    expect(F.store.get('segments')).toEqual({ ids: [2], at: NOW });
+    expect(L.store.get('segments')).toEqual({ ids: [2], at: NOW });
 
     const postedCount = leader.posted.length;
     sock.emit({
@@ -540,7 +541,7 @@ describe('startSession leader tab', () => {
       },
     });
     expect(leader.posted.length).toBe(postedCount);
-    expect(F.store.get('pendingSegments')).toEqual({ ids: [2], at: NOW });
+    expect(F.store.get('segments')).toEqual({ ids: [2], at: NOW });
     hL.stop();
     hF.stop();
   });
@@ -587,8 +588,8 @@ describe('startSession leader tab', () => {
       assignments: [a('1', 'k1', 'v1')],
       flags,
     });
-    expect(L.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
-    expect(F.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
+    expect(L.store.get('answers')?.['1']?.variantKey).toBe('k1');
+    expect(F.store.get('answers')?.['1']?.variantKey).toBe('k1');
     expect(L.store.get('flags')?.['new-nav']).toBeDefined();
     expect(F.store.get('flags')?.['new-nav']).toBeDefined();
     hL.stop();
@@ -633,7 +634,7 @@ describe('startSession leader tab', () => {
     expect(ff.mock.calls.length).toBe(callsBefore);
 
     pushState(sock, { ts: NOW, segments: [5] });
-    expect(F.store.get('pendingSegments')).toEqual({
+    expect(F.store.get('segments')).toEqual({
       ids: [5],
       at: NOW + 60_000,
     });
@@ -682,12 +683,12 @@ describe('startSession leader tab', () => {
     connect(sock, 'jwt-1');
 
     pushState(sock, { ts: NOW - 25_000, segments: [9] });
-    expect(L.store.get('pendingSegments')).toEqual({ ids: [9], at: NOW });
-    expect(F.store.get('pendingSegments')).toBeNull();
+    expect(L.store.get('segments')).toEqual({ ids: [9], at: NOW });
+    expect(F.store.get('segments')?.ids).toEqual([]);
 
     pushState(sock, { ts: NOW + 5000, segments: [10] });
-    expect(L.store.get('pendingSegments')).toEqual({ ids: [10], at: NOW });
-    expect(F.store.get('pendingSegments')).toEqual({
+    expect(L.store.get('segments')).toEqual({ ids: [10], at: NOW });
+    expect(F.store.get('segments')).toEqual({
       ids: [10],
       at: NOW + 10_000,
     });
@@ -700,8 +701,8 @@ describe('startSession leader tab', () => {
     const hC = startSession(C.deps as never);
     await flush();
     pushState(sock, { ts: NOW + 1000, segments: [11] });
-    expect(L.store.get('pendingSegments')).toEqual({ ids: [10], at: NOW });
-    expect(C.store.get('pendingSegments')).toEqual({ ids: [11], at: NOW });
+    expect(L.store.get('segments')).toEqual({ ids: [10], at: NOW });
+    expect(C.store.get('segments')).toEqual({ ids: [11], at: NOW });
     hL.stop();
     hF.stop();
     hC.stop();
@@ -846,7 +847,8 @@ describe('startSession leader tab', () => {
       assignments: [a('1', 'k1', 'v1')],
       flags,
     });
-    expect(F.store.get('pendingAssignments')?.['1']?.variantKey).toBe('k1');
+    expect(F.store.get('answers')?.['1']?.variantKey).toBe('k1');
+    expect(F.store.get('pendingAssignments')).toBeNull();
     expect(F.store.get('flags')?.['new-nav']).toBeDefined();
 
     follower.deliver({ kind: 'sync', mode: 'sse' });
@@ -1315,7 +1317,7 @@ describe('TESTER T5b extras (real coordinator, async channel)', () => {
     await wait();
     pushState(L.sockets[0]!, { ts: NOW + 1000, segments: [4] });
     await wait();
-    expect(F.store.get('pendingSegments')?.ids).toEqual([4]);
+    expect(F.store.get('segments')?.ids).toEqual([4]);
     hL.stop();
     hF.stop();
   });

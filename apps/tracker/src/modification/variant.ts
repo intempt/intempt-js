@@ -18,6 +18,40 @@ export const LOAD_TIMEOUT_MS = 1000;
 type Loader<T> = () => Promise<T>;
 const registry = new Map<string, Map<string, Loader<unknown>>>();
 
+const ownerListeners = new Set<() => void>();
+
+function notifyOwnerChange(): void {
+  for (const listener of Array.from(ownerListeners)) {
+    try {
+      listener();
+    } catch {
+      // an owner listener must never break code registration
+    }
+  }
+}
+
+/**
+ * Row 61 / MAP-BODY-61-R1 4.3: one owner per experience. A registered code block
+ * (`variant()`/`registerVariant`) or a mounted `<intempt-variant>` owns rendering; the
+ * JSON-body controller then keeps the body readable but never mutates the DOM.
+ */
+export function hasVariantCodeOwner(experienceId: string): boolean {
+  const s = state();
+  return (
+    registry.has(experienceId) ||
+    s.blocks.has(experienceId) ||
+    (s.present.get(experienceId) ?? 0) > 0
+  );
+}
+
+/** Subscribes to code-block / `<intempt-variant>` ownership changes; returns the unsubscriber. */
+export function onVariantOwnerChange(listener: () => void): () => void {
+  ownerListeners.add(listener);
+  return () => {
+    ownerListeners.delete(listener);
+  };
+}
+
 export function registerVariant<T>(
   experienceId: string,
   variantKey: string,
@@ -29,6 +63,7 @@ export function registerVariant<T>(
     registry.set(experienceId, keys);
   }
   keys.set(variantKey, loader);
+  notifyOwnerChange();
 }
 
 type Block = () => void | (() => void);
@@ -74,6 +109,7 @@ export function clearVariantRegistry(): void {
   s.present.clear();
   s.released.clear();
   s.silenced.clear();
+  notifyOwnerChange();
 }
 
 /**
@@ -101,16 +137,19 @@ export function variant(
     }
   }
   s.release?.(experienceId);
+  notifyOwnerChange();
 }
 
 /** An `<intempt-variant>` for this experience is on the page. Returns the unmark function. */
 export function markPresent(experienceId: string): () => void {
   const s = state();
   s.present.set(experienceId, (s.present.get(experienceId) ?? 0) + 1);
+  notifyOwnerChange();
   return () => {
     const n = (s.present.get(experienceId) ?? 1) - 1;
     if (n <= 0) s.present.delete(experienceId);
     else s.present.set(experienceId, n);
+    notifyOwnerChange();
   };
 }
 

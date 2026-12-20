@@ -15,7 +15,6 @@ import {
 } from '../../src/modification/exposure.ts';
 import {
   isNotApplicable,
-  promotePending,
   reconcile,
   resetTargetingRuntime,
 } from '../../src/modification/targetingRuntime.ts';
@@ -99,7 +98,7 @@ afterEach(() => {
 });
 
 describe('stream state apply', () => {
-  it('state applies segments/assignments/frequency staged and flags immediately with ts monotonic drop', () => {
+  it('state applies segments/assignments/frequency live and flags immediately with ts monotonic drop', () => {
     const store = newStore();
     const cursor: StateCursor = { lastTs: null };
     const applied = applyState(
@@ -123,11 +122,12 @@ describe('stream state apply', () => {
       cursor,
     );
     expect(applied).toBe(true);
-    expect(store.get('pendingSegments')).toEqual({ ids: [1, 2], at: NOW });
-    expect(store.get('pendingAssignments')?.e1?.variantKey).toBe('k1');
-    expect(store.get('pendingFrequency')).toEqual([
-      { displayableId: 'ed:e1', once: true },
-    ]);
+    expect(store.get('segments')).toEqual({ ids: [1, 2], at: NOW });
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
+    expect(store.get('pendingSegments')).toBeNull();
+    expect(store.get('pendingAssignments')).toBeNull();
+    expect(store.get('pendingFrequency')).toBeNull();
     expect(store.get('flags')?.['new-nav']?.experienceId).toBe(7);
 
     const flags = {
@@ -151,7 +151,7 @@ describe('stream state apply', () => {
         cursor,
       ),
     ).toBe(false);
-    expect(store.get('pendingSegments')).toEqual({ ids: [1, 2], at: NOW });
+    expect(store.get('segments')).toEqual({ ids: [1, 2], at: NOW });
     expect(store.get('flags')?.['new-nav']?.value).toBe(true);
 
     expect(
@@ -163,15 +163,15 @@ describe('stream state apply', () => {
         cursor,
       ),
     ).toBe(true);
-    expect(store.get('pendingSegments')).toEqual({ ids: [3], at: NOW });
-    expect(store.get('pendingAssignments')?.e2?.variantKey).toBe('k2');
+    expect(store.get('segments')).toEqual({ ids: [3], at: NOW });
+    expect(store.get('answers')?.e2?.variantKey).toBe('k2');
 
     const before = store.get('flags');
     expect(
       applyState(store, { ts: 102, segments: [5] }, NOW, undefined, cursor),
     ).toBe(true);
     expect(store.get('flags')).toEqual(before);
-    expect(store.get('pendingSegments')).toEqual({ ids: [5], at: NOW });
+    expect(store.get('segments')).toEqual({ ids: [5], at: NOW });
   });
 
   it('state flags replace the full map (absent key disappears)', async () => {
@@ -281,8 +281,9 @@ describe('stream state apply', () => {
       killedIds,
       cursor,
     );
-    expect(store.get('pendingAssignments')?.['7']?.variantKey).toBeNull();
-    expect(store.get('pendingAssignments')?.['7']?.control).toBe(true);
+    expect(store.get('assignments')?.['7']?.variantKey).toBeNull();
+    expect(store.get('assignments')?.['7']?.control).toBe(true);
+    expect(store.get('pendingAssignments')).toBeNull();
     expect(store.get('flags')?.['new-nav']).toBeUndefined();
     expect(store.get('answers')?.['7']?.variantKey).toBeNull();
   });
@@ -311,30 +312,28 @@ describe('stream state apply', () => {
       killedIds,
       cursor,
     );
-    expect(store.get('pendingAssignments')?.e1?.variantKey).toBe('k1');
-    promotePending(store);
-    reconcile(store, NOW);
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
     expect(store.get('arms')?.e1).toBe('v1');
+    expect(store.get('pendingAssignments')).toBeNull();
   });
 
   it('state ts baseline is per session (pinned)', async () => {
     const store = newStore();
     const first = await startHarness(store, 0);
     first.pushState({ ts: 200, segments: [200] });
-    expect(store.get('pendingSegments')).toEqual({ ids: [200], at: 0 });
+    expect(store.get('segments')).toEqual({ ids: [200], at: 0 });
     first.pushState({ ts: 100, segments: [100] });
-    expect(store.get('pendingSegments')).toEqual({ ids: [200], at: 0 });
+    expect(store.get('segments')).toEqual({ ids: [200], at: 0 });
     first.stop();
 
     const second = await startHarness(store, 0);
     second.pushState({ ts: 50, segments: [50] });
-    expect(store.get('pendingSegments')).toEqual({ ids: [50], at: 0 });
+    expect(store.get('segments')).toEqual({ ids: [50], at: 0 });
     second.stop();
 
     const leak = await startHarness(store, 0);
     leak.pushState({ ts: 200, segments: [201] });
-    expect(store.get('pendingSegments')).toEqual({ ids: [201], at: 0 });
+    expect(store.get('segments')).toEqual({ ids: [201], at: 0 });
     leak.stop();
   });
 
@@ -370,8 +369,6 @@ describe('stream state apply', () => {
       NOW,
       killed,
     );
-    promotePending(fresh);
-    reconcile(fresh, NOW);
     expect(exposeRendered('e4', 'block', fresh)).toBe(true);
     expect(exposures).toHaveLength(1);
   });
@@ -416,10 +413,12 @@ describe('stream state apply', () => {
         'new-nav': { value: true, valueType: 'boolean', experienceId: 7 },
       },
     });
+    expect(store.get('segments')?.ids).toEqual([]);
     expect(store.get('pendingSegments')).toBeNull();
     expect(store.get('flags')?.['new-nav']).toBeUndefined();
     h.pushState({ ts: NOW - 30_000, segments: [2] });
-    expect(store.get('pendingSegments')).toEqual({ ids: [2], at: NOW });
+    expect(store.get('segments')).toEqual({ ids: [2], at: NOW });
+    expect(store.get('pendingSegments')).toBeNull();
     h.stop();
   });
 });
@@ -431,7 +430,8 @@ describe('session harness', () => {
     h.pushState({ ts: 10, segments: [10] });
     h.pushState({ ts: 10, segments: [11] });
     h.pushState({ ts: 9, segments: [12] });
-    expect(store.get('pendingSegments')).toEqual({ ids: [10], at: 0 });
+    expect(store.get('segments')).toEqual({ ids: [10], at: 0 });
+    expect(store.get('pendingSegments')).toBeNull();
     h.stop();
   });
 });

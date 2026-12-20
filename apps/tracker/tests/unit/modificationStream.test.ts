@@ -87,20 +87,18 @@ describe('attachStream', () => {
     });
     expect(store.get('answers')?.e1?.variantKey).toBe('k');
     expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
-    expect(store.get('pendingSegments')).toEqual({ ids: [1], at: 5 });
-    expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual([
-      'e1',
-      'e2',
-    ]);
-    expect(promotePending(store)).toBe(true);
+    expect(store.get('pendingSegments')).toBeNull();
+    expect(store.get('pendingAssignments')).toBeNull();
+    expect(promotePending(store)).toBe(false);
     reconcile(store);
     expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
     expect(store.get('arms')).toEqual({ e1: 'v1' });
     expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1', 'e2']);
   });
 
-  it('stages the frequency snapshot on both segments and assignments events', () => {
+  it('applies the frequency snapshot live on both segments and assignments events', () => {
     const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
     const s = fakeStream();
     attachStream(s, store, () => 5);
     s.emit('segments', {
@@ -108,17 +106,16 @@ describe('attachStream', () => {
       arms: [],
       frequency: [{ displayableId: 'ed:e1', once: true }],
     });
-    expect(store.get('pendingFrequency')).toEqual([
-      { displayableId: 'ed:e1', once: true },
-    ]);
+    expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
+    expect(store.get('pendingFrequency')).toBeNull();
     s.emit('assignments', {
       assignments: [a('e2', 'k', 'v2')],
       frequency: [{ displayableId: 'vd:v2', perVisit: true }],
     });
-    expect(store.get('pendingFrequency')).toEqual([
-      { displayableId: 'vd:v2', perVisit: true },
-    ]);
-    expect(store.get('pendingAssignments')?.e2?.priority ?? null).toBeNull();
+    expect(store.get('display')?.['vd:v2']).toEqual({ visit: 's' });
+    expect(store.get('pendingFrequency')).toBeNull();
+    expect(store.get('pendingAssignments')).toBeNull();
+    expect(store.get('answers')?.e2?.variantKey).toBe('k');
   });
 
   it('ignores malformed events', () => {

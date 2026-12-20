@@ -283,42 +283,11 @@ function findVariant(
   return undefined;
 }
 
-/** Only personalizations fall through to another variant; experiments keep their sticky arm. */
-function isPersonalization(exp: PayloadExperience): boolean {
-  return exp.type === 'personalization';
-}
-
 function needsTimezoneGate(
   exp: PayloadExperience,
   variant: PayloadVariant | undefined,
 ): boolean {
-  if (exp.timeWindow || variant?.timeWindow) return true;
-  // A fall-through can reach any windowed variant, so the gate covers all of them.
-  return (
-    isPersonalization(exp) && exp.variants.some((v) => Boolean(v.timeWindow))
-  );
-}
-
-/**
- * Staging parity: the lowest-priority variant that still applies here (segment, device, window,
- * URL). A variant without a priority (old payload file or null) means no fall-through: control.
- */
-function fallThroughVariant(
-  exp: PayloadExperience,
-  ctx: TargetingContext,
-): PayloadVariant | undefined {
-  const ranked: Array<{ variant: PayloadVariant; priority: number }> = [];
-  for (const variant of exp.variants) {
-    if (typeof variant.priority !== 'number') return undefined;
-    if (variant.key === null) continue;
-    ranked.push({ variant, priority: variant.priority });
-  }
-  ranked.sort(
-    (a, b) =>
-      a.priority - b.priority ||
-      a.variant.id.localeCompare(b.variant.id, undefined, { numeric: true }),
-  );
-  return ranked.find(({ variant }) => variantApplies(variant, ctx))?.variant;
+  return Boolean(exp.timeWindow || variant?.timeWindow);
 }
 
 interface ResolvedAnswer {
@@ -328,11 +297,11 @@ interface ResolvedAnswer {
 }
 
 /**
- * The answer this page renders. The server's assigned variant when it applies here; otherwise, for a
- * personalization, the fall-through variant. Key, id and display all come from the variant that renders.
+ * The answer this page renders. The server's assigned variant when it applies here; otherwise
+ * control. Row 61 / MAP-BODY-61-R1 4.7: the server renders one body for the served arm, so a
+ * local personalization fall-through to another variant key has no body and resolves to control.
  */
 function resolveAnswer(
-  exp: PayloadExperience,
   raw: RawAssignment,
   variant: PayloadVariant | undefined,
   ctx: TargetingContext,
@@ -347,11 +316,7 @@ function resolveAnswer(
   ) {
     return { key: raw.variantKey, variant, variantId: rawVariantId };
   }
-  const next = isPersonalization(exp)
-    ? fallThroughVariant(exp, ctx)
-    : undefined;
-  if (!next) return { key: null, variant: undefined, variantId: null };
-  return { key: next.key, variant: next, variantId: String(next.id) };
+  return { key: null, variant: undefined, variantId: null };
 }
 
 function isFrequencyMode(mode: string | undefined): boolean {
@@ -480,11 +445,11 @@ export function reconcile(
       continue;
     }
 
-    const resolved = resolveAnswer(exp, raw, variant, ctx);
+    const resolved = resolveAnswer(raw, variant, ctx);
     const effectiveKey = resolved.key;
     if (effectiveKey === null && raw.variantKey !== null) {
-      // A served arm with no applicable variant here (sticky for experiments, no fall-through left for a
-      // personalization): control, and the visitor was not targeted, so no exposure.
+      // A served arm with no applicable variant here (sticky for experiments, no local fall-through
+      // body for personalizations): control, and the visitor was not targeted, so no exposure.
       s.notApplicable.add(id);
     }
     if (effectiveKey !== null) {
@@ -505,9 +470,8 @@ export function reconcile(
         }
       }
     }
-    // Body contract (plan 403 + fall-through finding): one rendered body for the served arm;
-    // when the effective key differs from the served arm (client fall-through), no body exists
-    // for that effective key, so the answer resolves to control (no body, no DOM apply).
+    // Row 61 / MAP-BODY-61-R1 4.7: one rendered body for the served arm; a served arm that does
+    // not apply here resolves to control above and never carries a body.
     const body =
       effectiveKey !== null &&
       effectiveKey === raw.variantKey &&
@@ -615,7 +579,7 @@ export function gatePendingFor(store: Store, experienceId: string): boolean {
   if (!timezoneWaiting) {
     const ctx = buildContext(store, new Date(s.lastNow));
     if (!experienceApplies(exp, ctx)) return false;
-    const resolved = resolveAnswer(exp, raw, variant, ctx);
+    const resolved = resolveAnswer(raw, variant, ctx);
     gated =
       resolved.key !== null &&
       (isFrequencyMode(exp.display) ||

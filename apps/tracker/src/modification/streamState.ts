@@ -4,8 +4,6 @@ import {
   applySegments,
   controlAssignment,
   dropKilledFlags,
-  stageFrequency,
-  stageSegments,
   type Assignment,
 } from './assignments.ts';
 import { silenceExposure, unsilenceExposure } from './exposure.ts';
@@ -43,8 +41,8 @@ function forceControlAssignment(a: Assignment): Assignment {
 
 /**
  * Row 61 / plan.md 402 live push: segments, assignments (with their rendered bodies), frequency
- * and flags update the open page immediately (reconcile + the variant-body controller). The
- * legacy pending* snapshot is still mirrored for older readers/tests, but it is not a gate.
+ * and flags update the open page immediately (reconcile + the variant-body controller); live
+ * state replaces any stale staged snapshot instead of mirroring it.
  */
 export function applyState(
   store: Store,
@@ -63,12 +61,12 @@ export function applyState(
   let reconcileNeeded = false;
   if (Array.isArray(payload.segments)) {
     applySegments(store, payload.segments, now);
-    stageSegments(store, payload.segments, now);
+    store.remove('pendingSegments');
     reconcileNeeded = true;
   }
   if (Array.isArray(payload.frequency)) {
     applyFrequencySeeds(store, payload.frequency);
-    stageFrequency(store, payload.frequency);
+    store.remove('pendingFrequency');
     reconcileNeeded = true;
   }
   if (Array.isArray(payload.assignments)) {

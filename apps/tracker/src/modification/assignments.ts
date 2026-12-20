@@ -264,7 +264,7 @@ export function replaceStagedAssignments(
 /**
  * Row 61 / plan.md 402 live push: apply a full assignment set immediately (no navigation
  * promotion needed), preserving the handshake body of a product-scoped push, and reconcile
- * effective answers/bodies live. `pendingAssignments` is mirrored only as the legacy snapshot.
+ * effective answers/bodies live. Live state replaces any staged snapshot instead of mirroring it.
  */
 export function applyAssignmentSetLive(
   store: Store,
@@ -283,22 +283,10 @@ export function applyAssignmentSetLive(
     }
   }
   store.set('assignments', next);
-  store.set('pendingAssignments', { ...next });
-  store.set('pendingAssignmentsFull', true);
+  store.remove('pendingAssignments');
+  store.remove('pendingAssignmentsFull');
   reconcile(store, now, killedIds);
   return next;
-}
-
-export function stageSegments(
-  store: Store,
-  ids: number[],
-  now: number = Date.now(),
-): void {
-  store.set('pendingSegments', { ids, at: now });
-}
-
-export function stageFrequency(store: Store, seeds: FrequencySeed[]): void {
-  store.set('pendingFrequency', seeds);
 }
 
 export function applySegments(

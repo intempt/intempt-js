@@ -1012,10 +1012,11 @@ describe('full SSE set replaces assignments (S3)', () => {
   });
 });
 
-describe('personalization fall-through to the staging pick (UC-044)', () => {
+describe('personalization fall-through resolves to control (row 61 / MAP-BODY-61-R1 4.7)', () => {
   const otherDevice = () =>
     modificationDevice() === 'mobile' ? 'desktop' : 'mobile';
-  // V1 (the server's pick) is '/b'-only; V2 is '/a'-only. On /a, V1 fails and V2 must render.
+  // V1 (the server's pick) is '/b'-only; V2 is '/a'-only. On /a, V1 fails and V2 would apply,
+  // but the server rendered only the served arm's body, so the effective answer is control.
   const pair = (
     v1: Partial<PayloadVariant> = {},
     v2: Partial<PayloadVariant> = {},
@@ -1024,13 +1025,13 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
     variantOf('v-e1-2', 'k2', { priority: 2, urlConditions: ['/a'], ...v2 }),
   ];
 
-  it('serves the next variant that applies when the assigned one fails its URL', () => {
+  it('resolves to control when the assigned variant fails its URL', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
     handshake(store, [a('e1')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
-    expect(store.get('arms')).toEqual({ e1: 'v-e1-2' });
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
   it('keeps the assigned variant when it applies', () => {
@@ -1042,7 +1043,7 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
     expect(store.get('arms')).toEqual({ e1: 'v-e1' });
   });
 
-  it('skips a variant on another device and takes the next one that applies', () => {
+  it('resolves to control when the assigned variant is on another device', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     const device = otherDevice();
@@ -1055,10 +1056,11 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       ]),
     );
     handshake(store, [a('e1')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
-  it('skips a windowed variant outside its window and takes the next one that applies', () => {
+  it('resolves to control when the assigned variant is outside its window', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(
@@ -1076,10 +1078,11 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       ]),
     );
     handshake(store, [a('e1')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
-  it('chooses the lowest priority among the variants that apply', () => {
+  it('resolves to control instead of choosing the lowest-priority fallback', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(
@@ -1095,11 +1098,11 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       ]),
     );
     handshake(store, [a('e1')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k4');
-    expect(store.get('arms')).toEqual({ e1: 'v-e1-4' });
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
-  it('breaks equal priorities by variant id, numerically', () => {
+  it('resolves to control instead of breaking equal fallback priorities by id', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(
@@ -1115,7 +1118,8 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       ]),
     );
     handshake(store, [a('e1')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k9');
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
   it('renders control when no variant applies', () => {
@@ -1139,7 +1143,7 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
     expect(store.get('arms')).toEqual({});
   });
 
-  it('skips a segment-ineligible variant', () => {
+  it('resolves to control when the only fallback is segment-ineligible', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(
@@ -1159,10 +1163,11 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       ]),
     );
     handshake(store, [a('e1')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k3');
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
-  it('skips a null-key variant when falling through and takes the next keyed one', () => {
+  it('resolves to control when the fallback candidates are null-key or keyed', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(
@@ -1181,8 +1186,8 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       ]),
     );
     handshake(store, [a('e1')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k4');
-    expect(store.get('arms')).toEqual({ e1: 'v-e1-4' });
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
   it('renders control when any variant lacks a priority (old payload file)', () => {
@@ -1233,21 +1238,16 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
     expect(store.get('arms')).toEqual({});
   });
 
-  it('exposes the variant that rendered after a fall-through (key and id agree)', () => {
+  it('never exposes the fall-through arm; a non-applicable served arm stays control with no exposure', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(store, payload([exp('e1', { variants: pair() })]));
     handshake(store, [a('e1')]);
-    exposeRendered('e1', 'block', store);
-    expect(exposures).toHaveLength(1);
-    expect(exposures[0]).toMatchObject({
-      experienceId: 'e1',
-      variantKey: 'k2',
-      variantId: 'v-e1-2',
-    });
+    expect(exposeRendered('e1', 'block', store)).toBe(false);
+    expect(exposures).toEqual([]);
   });
 
-  it('waits for the timezone before a fall-through reaches a windowed variant', () => {
+  it('a fall-through to a windowed variant resolves to control without waiting for the timezone', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     store.set('assignments', { e1: raw('e1') });
@@ -1263,15 +1263,11 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       ]),
     );
     reconcile(store);
-    expect(store.get('answers')).toEqual({});
-    expect(gatePendingFor(store, 'e1')).toBe(true);
-
-    onHandshakeApplied(store, 'UTC');
-    reconcile(store);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(gatePendingFor(store, 'e1')).toBe(false);
   });
 
-  it('withholds a fall-through to a once variant until frequency state settles', () => {
+  it('a fall-through to a once variant resolves to control without waiting for frequency state', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     store.set('ids', { profileId: 'p', sessionId: 's' });
@@ -1282,8 +1278,8 @@ describe('personalization fall-through to the staging pick (UC-044)', () => {
       payload([exp('e1', { variants: pair({}, { display: 'once' }) })]),
     );
     reconcile(store);
-    expect(store.get('answers')).toEqual({});
-    expect(gatePendingFor(store, 'e1')).toBe(true);
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(gatePendingFor(store, 'e1')).toBe(false);
   });
 
   it('gates on the chosen variant display, not the assigned one', () => {
@@ -1459,7 +1455,7 @@ describe('experiment arm renders only where it applies (EXPURL)', () => {
     ]);
   });
 
-  it('a personalization whose served variant is missing from the payload falls through to the next applying variant', () => {
+  it('a personalization whose served variant is missing from the payload resolves to control', () => {
     const store = newStore();
     window.history.replaceState({}, '', '/a');
     setRuntimePayload(
@@ -1474,8 +1470,8 @@ describe('experiment arm renders only where it applies (EXPURL)', () => {
       ]),
     );
     handshake(store, [a('e1', 'k9', 'v-missing')]);
-    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
-    expect(store.get('arms')).toEqual({ e1: 'v-e1-2' });
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    expect(store.get('arms')).toEqual({});
   });
 
   it('a suppressed exposure does not swallow a later applicable exposure on the same page view', () => {
