@@ -2240,6 +2240,71 @@ describe('RequestBatcher', () => {
     });
   });
 
+  describe('FlushOptions.drain — a segment flush does not auto-drain', () => {
+    const ids = (call: any) =>
+      call.data.map((d: any) => d.payload[0].eventId as string);
+
+    it('a drain:false flush that succeeds does not send a follow-up batch before the flush interval', async () => {
+      vi.useFakeTimers();
+      try {
+        const b = makeBatcher({
+          libConfig: {
+            batchSize: 1,
+            batchFlushIntervalMs: 1000,
+            batchRequestTimeoutMs: 5000,
+            batchAutostart: true,
+          },
+        });
+        await b.enqueue(event('evt-drain-1'));
+        await b.enqueue(event('evt-drain-2'));
+
+        await b.flush({ drain: false });
+
+        expect(sendCalls.flatMap(ids)).toEqual(['evt-drain-1']);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(sendCalls.flatMap(ids)).toEqual(['evt-drain-1']);
+        await vi.advanceTimersByTimeAsync(700);
+        expect(sendCalls.flatMap(ids)).toEqual(['evt-drain-1', 'evt-drain-2']);
+        b.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps a drain:false flush requested mid-flight from auto-draining', async () => {
+      let release: (r: unknown) => void = () => {};
+      let call = 0;
+      const b = makeBatcher({
+        libConfig: {
+          batchSize: 1,
+          batchFlushIntervalMs: 1000,
+          batchRequestTimeoutMs: 5000,
+          batchAutostart: true,
+        },
+        sendRequestFunc: (data: unknown[], options: unknown) => {
+          sendCalls.push({ data, options });
+          call += 1;
+          if (call === 1) return new Promise((r) => (release = r));
+          return Promise.resolve({ httpStatusCode: 200, ok: true });
+        },
+      });
+      await b.enqueue(event('evt-mid-1'));
+      await b.enqueue(event('evt-mid-2'));
+      await b.enqueue(event('evt-mid-3'));
+
+      const first = b.flush({ drain: false });
+      await vi.waitFor(() => expect(sendCalls).toHaveLength(1));
+      void b.flush({ drain: false });
+      release({ httpStatusCode: 200, ok: true });
+      await first;
+      await vi.waitFor(() => expect(sendCalls).toHaveLength(2));
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(sendCalls.flatMap(ids)).toEqual(['evt-mid-1', 'evt-mid-2']);
+      b.stop();
+    });
+  });
+
   describe('reportError', () => {
     it('never lets a throwing errorReporter escape into the SDK', async () => {
       // The customer supplies this hook. If their reporter throws, it must not

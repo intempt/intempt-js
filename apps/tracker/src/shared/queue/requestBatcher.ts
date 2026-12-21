@@ -150,6 +150,11 @@ interface SendContext {
   /** Queue items this request's success dequeues. */
   outcomeItemIds: string[];
   attemptSecondaryFlush: boolean;
+  /**
+   * False for a single-shot send (segment flush): a success must not auto-drain
+   * the rest of the queue inside the caller's gap.
+   */
+  drain: boolean;
   startTime: number;
   timeoutMS: number;
 }
@@ -162,6 +167,11 @@ export interface FlushOptions {
    * unload send bypasses the Retry-After hold. Ignored without `unloading`.
    */
   terminal?: boolean;
+  /**
+   * Whether a successful send may immediately drain the rest of the queue.
+   * Defaults to true; false is for a caller enforcing its own send spacing.
+   */
+  drain?: boolean;
 }
 
 /**
@@ -211,9 +221,9 @@ export class RequestBatcher {
   /**
    * A flush asked for while one was building or in flight. Set instead of
    * dropping the call, so the events it was asked for go out on one more pass
-   * rather than waiting for the next tick.
+   * rather than waiting for the next tick. Carries whether that pass may drain.
    */
-  private flushRequested: boolean = false;
+  private flushRequested: { drain: boolean } | null = null;
   /**
    * Queue item ids whose request is on the wire, from either a regular flush or
    * an unload send. An unload send skips them, and a regular flush neither
@@ -640,24 +650,30 @@ export class RequestBatcher {
     // A regular flush only runs on a live page, so a terminal unload that was
     // started here was called off (a "stay on page" answer to beforeunload).
     this.pageResumed();
+    const drain = options.drain !== false;
     if (this.requestInProgress) {
-      this.flushRequested = true;
+      if (this.flushRequested) {
+        this.flushRequested.drain = this.flushRequested.drain || drain;
+      } else {
+        this.flushRequested = { drain };
+      }
       return;
     }
 
-    await this.flushBatches();
+    await this.flushBatches(drain);
 
     // A stopped batcher or a page on its way out must not send again: flush()
     // would also clear the terminal state that the unload path relies on.
     if (this.flushRequested) {
-      this.flushRequested = false;
+      const pending = this.flushRequested;
+      this.flushRequested = null;
       if (!this.stopped && !this.pageTerminating) {
-        await this.flush();
+        await this.flush({ drain: pending.drain });
       }
     }
   }
 
-  private async flushBatches(): Promise<void> {
+  private async flushBatches(drain: boolean): Promise<void> {
     // Waiting out a 503/429 Retry-After: nothing goes out before it, whoever
     // calls flush(). Events keep queueing. The timer is re-armed for the end of
     // the hold, because the caller may be the only thing that would have armed
@@ -703,6 +719,7 @@ export class RequestBatcher {
         unloading: false,
         outcomeItemIds,
         attemptSecondaryFlush,
+        drain,
         startTime,
         timeoutMS,
       });
@@ -886,6 +903,7 @@ export class RequestBatcher {
           unloading: true,
           outcomeItemIds,
           attemptSecondaryFlush: false,
+          drain: true,
           startTime,
           timeoutMS: this.libConfig.batchRequestTimeoutMs,
         }),
@@ -1196,7 +1214,10 @@ export class RequestBatcher {
       if (succeeded) {
         this.consecutiveRemovalFailures = 0;
 
-        if (this.flushOnlyOnInterval && !ctx.attemptSecondaryFlush) {
+        if (
+          !ctx.drain ||
+          (this.flushOnlyOnInterval && !ctx.attemptSecondaryFlush)
+        ) {
           this.resetFlush();
         } else {
           // Continue flushing if more items in queue
