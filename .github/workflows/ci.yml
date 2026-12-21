@@ -285,14 +285,12 @@ jobs:
         run: pnpm audit --audit-level=high
 
   mutation:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     name: Mutation score
-    # Required on every push and every PR into main/staging — reverted to this
-    # 2026-08-18 after being opt-in since 2026-08-12. It costs ~24m36s on a
-    # GitHub runner (vs ~3.5-4 min locally on 8 cores), the longest job in this
-    # file, and that cost is accepted deliberately in exchange for the score
-    # actually gating every merge instead of only the PRs someone remembers to
-    # label.
+    # Runs only on the staging -> main path: a PR whose base is main, or a push
+    # to main (plan.md 452). PRs into staging and branch pushes skip it: it
+    # costs ~25 min on a GitHub runner (vs ~3.5-4 min locally on 8 cores), and
+    # the staging -> main release PR still gates every merge to main.
     #
     # The gate itself: `break: 85` in stryker.conf.mjs fails this job on a
     # regression below the floor. It is a ratchet, raised only to just under a
