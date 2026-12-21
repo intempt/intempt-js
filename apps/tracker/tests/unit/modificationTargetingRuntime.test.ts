@@ -42,6 +42,8 @@ import {
   applyPayloadMetadata,
   applyRefreshedPayload,
   gatePendingFor,
+  hasListedExperience,
+  hasListedFlag,
   onHandshakeApplied,
   promotePending,
   reconcile,
@@ -1648,6 +1650,17 @@ describe('CDN payload guard and live payload refresh (plan 400 / 402)', () => {
     });
     expect(store.get('timezone')).toBe('America/New_York');
     expect(store.get('orgTimezone')).toBe('Europe/Paris');
+  });
+
+  it('lists a flag declared only in the payload flags list', () => {
+    const store = newStore();
+    applyPayloadMetadata(store, {
+      ...payload([]),
+      flags: [{ kind: 'flag', key: 'declared', valueType: 'string' }],
+    });
+    expect(hasListedFlag(store, 'declared')).toBe(true);
+    expect(hasListedFlag(store, 'missing')).toBe(false);
+    expect(hasListedExperience(store, 'declared')).toBe(false);
   });
 
   it('rebuilds flagDefs and flagTargets from a refreshed payload', () => {

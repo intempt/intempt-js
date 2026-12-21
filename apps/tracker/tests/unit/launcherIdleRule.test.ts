@@ -10,12 +10,14 @@ import type {
 } from '../../src/modification/payload.types.ts';
 
 // K1 (INT-8032 T6.2, shape a'): the modification module stays idle when the
-// loaded config carries neither experiences nor flags, so an empty source
-// costs no handshake/SSE session. Flags are experiences served through the
-// same flow, so a flag-only source still starts choose (the declined
-// experiences-only guard would break it). The tracker always starts and the
-// one index fetch always happens; an experience added after load starts the
-// module on the next reload/init (no session was opened to push through).
+// loaded config carries neither experiences, flags nor page patterns, so an
+// empty source costs no handshake/SSE session. Flags are experiences served
+// through the same flow, so a flag-only source still starts choose; page
+// patterns also start choose (they feed product-view tracking) while choose
+// opens no session for a payload with no experiences or flags. The tracker
+// always starts and the one index fetch always happens; an experience added
+// after load starts the module on the next reload/init (no session was opened
+// to push through).
 
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CFG: LauncherConfig = { token: TOKEN };
@@ -126,6 +128,27 @@ describe('launcher idle rule (K1, INT-8032 T6.2)', () => {
       token: TOKEN,
       shopify: false,
       payload: withExperience,
+    });
+  });
+
+  it('a config with page patterns but no experiences or flags still starts choose', async () => {
+    const pagePatterns = [
+      {
+        pattern: '^/products/[^/]+$',
+        kind: 'product' as const,
+        idFrom: 'path:id',
+      },
+    ];
+    const patternsOnly = payloadWith({ pagePatterns });
+    const { d } = deps({
+      fetchConfig: vi.fn(async () => patternsOnly),
+    });
+    runLauncher(CFG, d);
+    await settle();
+    expect(startChoose).toHaveBeenCalledWith({
+      token: TOKEN,
+      shopify: false,
+      payload: patternsOnly,
     });
   });
 });

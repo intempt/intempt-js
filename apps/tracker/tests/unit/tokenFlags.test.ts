@@ -15,6 +15,7 @@ import {
   applyHandshake,
 } from '../../src/modification/assignments.ts';
 import { attachStream } from '../../src/modification/stream.ts';
+import { applyPayloadMetadata } from '../../src/modification/targetingRuntime.ts';
 import { EnvConfig } from '../../src/shared/envConfig.ts';
 import { init } from '../../src/entries/choose.ts';
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
@@ -170,6 +171,23 @@ describe('token-path flag API', () => {
       variationId: 7,
       valueType: 'boolean',
     });
+  });
+
+  it('returns the server value for a flag declared only in the payload flags list', async () => {
+    const store = getSharedStore();
+    applyPayloadMetadata(store, {
+      v: 1,
+      sourceId: 's',
+      orgTimezone: 'UTC',
+      generatedAt: 'g',
+      experiences: [],
+      flags: [{ kind: 'flag', key: 'new-nav', valueType: 'boolean' }],
+    });
+    applyFlags(store, { 'new-nav': served(true, 'boolean') });
+    const sdk = make();
+    const d = await sdk.variationDetail('new-nav', false);
+    expect(d).toMatchObject({ value: true, reason: 'targeted' });
+    expect({ ...(await sdk.allFlags()) }).toEqual({ 'new-nav': true });
   });
 
   it('a key in the file with no server value yet returns the caller default', async () => {

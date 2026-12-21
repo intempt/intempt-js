@@ -185,14 +185,17 @@ export async function init({
       views?.dispose();
       document.removeEventListener(PAGE_EVENT, onPage);
     };
-    session = startSession({
-      api,
-      clientToken: token,
-      store,
-      productId,
-      isOptedIn: () => core()?.isUserOptIn?.() ?? false,
-      refreshConfig,
-    });
+    session =
+      body.experiences.length > 0 || (body.flags?.length ?? 0) > 0
+        ? startSession({
+            api,
+            clientToken: token,
+            store,
+            productId,
+            isOptedIn: () => core()?.isUserOptIn?.() ?? false,
+            refreshConfig,
+          })
+        : null;
   } catch (error) {
     log.error('modification failed to start', error);
     releaseHeldElements();

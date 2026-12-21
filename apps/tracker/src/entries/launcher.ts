@@ -151,15 +151,19 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
         exit('config file missing or invalid; modification idle', 'warn');
         return;
       }
-      // K1 (INT-8032 T6.2): with neither experiences nor flags there is nothing
-      // for modification to do — stay idle (no handshake/SSE) until the next
-      // reload/init. Flags are experiences through this same flow, so a
-      // flag-only source still starts choose.
+      // K1 (INT-8032 T6.2): with no experiences, flags or page patterns there is
+      // nothing for modification to do — stay idle until the next reload/init.
+      // Page patterns still start choose (product-view tracking); choose skips
+      // the handshake/SSE session itself when there are no experiences or flags.
       if (
         payload.experiences.length === 0 &&
-        (payload.flags?.length ?? 0) === 0
+        (payload.flags?.length ?? 0) === 0 &&
+        (payload.pagePatterns?.length ?? 0) === 0
       ) {
-        exit('config has no experiences or flags; modification idle', 'debug');
+        exit(
+          'config has no experiences, flags or page patterns; modification idle',
+          'debug',
+        );
         return;
       }
       await loaded.init({

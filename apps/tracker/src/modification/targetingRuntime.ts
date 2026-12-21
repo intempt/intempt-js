@@ -129,7 +129,13 @@ export function hasListedExperience(
 }
 
 export function hasListedFlag(store: Store, key: string): boolean {
-  return payloadHas(store, (e) => e.key === key);
+  if (payloadHas(store, (e) => e.key === key)) return true;
+  const payload = state(store).payload;
+  return (
+    payload !== null &&
+    Array.isArray(payload.flags) &&
+    payload.flags.some((f) => f?.kind === 'flag' && f.key === key)
+  );
 }
 
 /** Writes the payload's flag defs/targets, timezone, page patterns and runtime payload. */

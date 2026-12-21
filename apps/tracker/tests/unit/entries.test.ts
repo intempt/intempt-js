@@ -552,6 +552,35 @@ describe('modification init wiring', () => {
     expect(productView).not.toHaveBeenCalled();
   });
 
+  it('applies page patterns and product views on a patterns-only payload with no session', async () => {
+    claimTrackerRole();
+    history.pushState({}, '', '/products/abc');
+    const productView = vi.fn();
+    (window as unknown as Record<string, unknown>).intempt = {
+      isUserOptIn: () => true,
+      productView,
+    };
+    const fetchMock = vi.fn(
+      async (_url: string) => new Response('{}', { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const pagePatterns = [
+      {
+        pattern: '^/products/[^/]+$',
+        kind: 'product' as const,
+        idFrom: 'path:id',
+      },
+    ];
+    await init({ token: TOKEN, payload: { ...PAYLOAD, pagePatterns } });
+    expect(getSharedStore().get('pagePatterns')).toEqual(pagePatterns);
+    expect(productView).toHaveBeenCalledWith('abc');
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        /\/(handshake|stream)$/.test(String(c[0])),
+      ),
+    ).toEqual([]);
+  });
+
   describe('diagnostics and missing core api', () => {
     let records: DiagnosticRecord[];
     beforeEach(() => {
