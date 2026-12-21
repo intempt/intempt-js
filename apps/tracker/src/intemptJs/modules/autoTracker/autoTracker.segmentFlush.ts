@@ -37,17 +37,30 @@ export function isSegmentRelevant(data: {
 export class SegmentFlush {
   private lastFlushAt = Number.NEGATIVE_INFINITY;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private pending = 0;
   private readonly stopListening: () => void;
 
-  constructor(private readonly flushQueue: () => unknown) {
+  constructor(
+    private readonly flushQueue: (options?: { drain?: boolean }) => unknown,
+  ) {
     this.stopListening = onSegmentGateChange((gated) => {
       if (gated) this.request();
     });
   }
 
-  /** Call with the enqueue promise: the flush must see the event in the queue. */
+  /**
+   * Call with the enqueue promise: the flush must see the event in the queue.
+   * A synchronous burst settles its enqueue promises one after another, so
+   * wait for the whole burst before triggering: otherwise the first promise
+   * flushes a memQueue that holds only its own event.
+   */
   relevantQueued(queued: Promise<unknown>): void {
-    void queued.then(() => this.request());
+    this.pending += 1;
+    const settle = (): void => {
+      this.pending -= 1;
+      if (this.pending === 0) this.request();
+    };
+    void queued.then(settle, settle);
   }
 
   dispose(): void {
@@ -71,6 +84,7 @@ export class SegmentFlush {
 
   private fire(): void {
     this.lastFlushAt = Date.now();
-    void this.flushQueue();
+    // Single-shot: a success must not auto-drain the queue inside the 500 ms gap.
+    void this.flushQueue({ drain: false });
   }
 }

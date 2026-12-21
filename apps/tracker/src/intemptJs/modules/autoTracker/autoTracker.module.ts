@@ -258,8 +258,8 @@ export class AutoTrackerModule {
 
     // Initialize batcher
     this._transport.initialize();
-    this._segmentFlush = new SegmentFlush(() =>
-      this._transport.batcher?.flush(),
+    this._segmentFlush = new SegmentFlush((options) =>
+      this._transport.batcher?.flush(options),
     );
 
     document.addEventListener(

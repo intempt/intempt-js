@@ -151,6 +151,39 @@ describe('SegmentFlush', () => {
     segmentFlush.dispose();
   });
 
+  it('coalesces a burst of enqueue promises into one flush after all have landed', async () => {
+    const flush = vi.fn();
+    const segmentFlush = new SegmentFlush(flush);
+    setSegmentGated(true);
+
+    const burst = Array.from({ length: 10 }, () => deferred());
+    for (const queued of burst) segmentFlush.relevantQueued(queued.promise);
+
+    for (let i = 0; i < burst.length - 1; i++) {
+      burst[i]!.land();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(flush).not.toHaveBeenCalled();
+    }
+
+    burst[burst.length - 1]!.land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flush).toHaveBeenCalledTimes(1);
+    segmentFlush.dispose();
+  });
+
+  it('requests a single-shot (non-draining) flush', async () => {
+    const flush = vi.fn();
+    const segmentFlush = new SegmentFlush(flush);
+    setSegmentGated(true);
+
+    segmentFlush.relevantQueued(Promise.resolve());
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(flush).toHaveBeenCalledWith({ drain: false });
+    segmentFlush.dispose();
+  });
+
   it('dispose() clears a pending trailing flush and stops the gate listener', async () => {
     const flush = vi.fn();
     const segmentFlush = new SegmentFlush(flush);
