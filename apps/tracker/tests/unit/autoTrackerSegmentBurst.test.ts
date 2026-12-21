@@ -97,9 +97,9 @@ describe('AutoTrackerModule segment burst on a gated page', () => {
     );
     expect(own.length).toBeGreaterThanOrEqual(1);
     expect(own.length).toBeLessThanOrEqual(2);
-    expect(own.flatMap((r) => r.names.filter((n) => n.startsWith('Burst ')))).toEqual(
-      names,
-    );
+    expect(
+      own.flatMap((r) => r.names.filter((n) => n.startsWith('Burst '))),
+    ).toEqual(names);
     for (let i = 1; i < own.length; i++) {
       expect(own[i]!.at - own[i - 1]!.at).toBeGreaterThanOrEqual(
         SEGMENT_FLUSH_GAP_MS,

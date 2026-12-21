@@ -20,9 +20,7 @@ import {
   startRelease,
   variant,
 } from '../../src/modification/variant.ts';
-import {
-  resetExposureDedupe,
-} from '../../src/modification/exposure.ts';
+import { resetExposureDedupe } from '../../src/modification/exposure.ts';
 import {
   EXPOSURE_EVENT,
   listen,
@@ -139,8 +137,12 @@ describe('variant body read + live apply', () => {
 
     expect(await readVariantBody(store, 'hero', 'fallback')).toEqual(body);
     expect(await readVariantBody(store, 'e1', 'fallback')).toEqual(body);
-    expect(await readVariantBody(store, 'off-hero', 'fallback')).toBe('fallback');
-    expect(await readVariantBody(store, 'missing', 'fallback')).toBe('fallback');
+    expect(await readVariantBody(store, 'off-hero', 'fallback')).toBe(
+      'fallback',
+    );
+    expect(await readVariantBody(store, 'missing', 'fallback')).toBe(
+      'fallback',
+    );
     expect(exposures).toHaveLength(0);
   });
 
@@ -208,7 +210,9 @@ describe('variant body read + live apply', () => {
       {
         ts: 11,
         assignments: [
-          assignment('e1', 'k1', { body: insertionBody('<b id="one">back</b>') }),
+          assignment('e1', 'k1', {
+            body: insertionBody('<b id="one">back</b>'),
+          }),
         ],
       },
       NOW,
@@ -272,19 +276,24 @@ describe('variant body read + live apply', () => {
           parent: { iwePtrId: 'ptr-parent' },
           refNode: { iwePtrId: 'ptr-ref' },
           js: 'window.__pwned = true',
-          html:
-            '<script>window.__pwned = true</script><img id="safe-img" src="https://img.test/x.png" onerror="window.__pwned = true"><a id="bad-link" href="javascript:alert(1)">x</a><b id="safe">ok</b>',
+          html: '<script>window.__pwned = true</script><img id="safe-img" src="https://img.test/x.png" onerror="window.__pwned = true"><a id="bad-link" href="javascript:alert(1)">x</a><b id="safe">ok</b>',
         },
       ],
     };
     handshake([assignment('e1', 'k1', { body })]);
     stopBody = startVariantBodyApply(store);
 
-    expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
+    expect(
+      (window as unknown as Record<string, unknown>).__pwned,
+    ).toBeUndefined();
     expect(document.querySelector('script')).toBeNull();
     expect(document.getElementById('safe-img')).not.toBeNull();
-    expect(document.getElementById('safe-img')!.hasAttribute('onerror')).toBe(false);
-    expect(document.getElementById('bad-link')!.hasAttribute('href')).toBe(false);
+    expect(document.getElementById('safe-img')!.hasAttribute('onerror')).toBe(
+      false,
+    );
+    expect(document.getElementById('bad-link')!.hasAttribute('href')).toBe(
+      false,
+    );
     expect(document.getElementById('safe')?.textContent).toBe('ok');
 
     // Stored/refreshed body during the same page view goes through the same sanitizer.
@@ -298,23 +307,27 @@ describe('variant body read + live apply', () => {
       store,
       {
         ts: 11,
-        assignments: [
-          assignment('e1', 'k1', { body: storedBody as never }),
-        ],
+        assignments: [assignment('e1', 'k1', { body: storedBody as never })],
       },
       NOW,
     );
-    expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
+    expect(
+      (window as unknown as Record<string, unknown>).__pwned,
+    ).toBeUndefined();
     expect(document.querySelector('script')).toBeNull();
     expect(document.getElementById('stored-safe')).not.toBeNull();
-    expect(document.getElementById('stored-safe')!.hasAttribute('onerror')).toBe(false);
+    expect(
+      document.getElementById('stored-safe')!.hasAttribute('onerror'),
+    ).toBe(false);
   });
 
   it('drops non-object and over-cap bodies defensively; arm stays control-like', async () => {
     handshake([
       assignment('e1', 'k1', { body: 'not-an-object' as never }),
       assignment('e2', 'k2', {
-        body: { changes: [{ type: 'insert', html: 'x'.repeat(64 * 1024 + 10) }] },
+        body: {
+          changes: [{ type: 'insert', html: 'x'.repeat(64 * 1024 + 10) }],
+        },
       }),
     ]);
     reconcile(store);
@@ -540,16 +553,13 @@ describe('variant body read + live apply', () => {
         ],
         control: { split: 0 },
       }) as PayloadExperience;
-    setRuntimePayload(
-      store,
-      {
-        v: 1,
-        sourceId: 's',
-        orgTimezone: 'UTC',
-        generatedAt: 'g',
-        experiences: [experience('2', 1), experience('1', 2)],
-      },
-    );
+    setRuntimePayload(store, {
+      v: 1,
+      sourceId: 's',
+      orgTimezone: 'UTC',
+      generatedAt: 'g',
+      experiences: [experience('2', 1), experience('1', 2)],
+    });
     handshake([
       assignment('2', 'k2', { body: styleBody('green') }),
       assignment('1', 'k1', { body: styleBody('blue') }),
@@ -596,7 +606,9 @@ describe('variant body read + live apply', () => {
       }),
     ]);
     stopBody = startVariantBodyApply(store);
-    expect(document.getElementById('product-body')?.textContent).toBe('product');
+    expect(document.getElementById('product-body')?.textContent).toBe(
+      'product',
+    );
     expect(store.get('assignments')?.e1?.body).toEqual(
       insertionBody('<b id="product-body">product</b>'),
     );
@@ -615,7 +627,9 @@ describe('variant body read + live apply', () => {
       NOW,
     );
     // Handshake product body is preserved; the product-free push body is ignored.
-    expect(document.getElementById('product-body')?.textContent).toBe('product');
+    expect(document.getElementById('product-body')?.textContent).toBe(
+      'product',
+    );
     expect(document.getElementById('product-free')).toBeNull();
     expect(store.get('assignments')?.e1?.body).toEqual(
       insertionBody('<b id="product-body">product</b>'),

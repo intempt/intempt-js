@@ -237,8 +237,7 @@ describe('variant body public API (row 61)', () => {
       'fetch',
       vi.fn(async () => new Response('{}', { status: 200 })),
     );
-    document.body.innerHTML =
-      '<div id="host" ptr-host="true"></div>';
+    document.body.innerHTML = '<div id="host" ptr-host="true"></div>';
   });
 
   afterEach(() => {

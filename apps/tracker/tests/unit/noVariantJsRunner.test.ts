@@ -9,7 +9,13 @@ import { describe, expect, it } from 'vitest';
 // calls (`createElement(\n  'script',\n)`) still match.
 
 const TRACKER = resolve(__dirname, '../..');
-const SRC = join(TRACKER, 'src');
+// Stryker instruments its sandbox copy (injecting a new Function header into every
+// file), so scan the real source tree when this test runs inside that sandbox.
+const REPO_TRACKER = TRACKER.replace(
+  /[\\/]\.stryker-tmp[\\/]sandbox-[^\\/]+$/,
+  '',
+);
+const SRC = join(REPO_TRACKER, 'src');
 
 const SINKS: { name: string; pattern: RegExp }[] = [
   { name: 'new-Function', pattern: /(?<![\w$])new\s+Function\s*\(/g },
@@ -118,7 +124,7 @@ describe('INT-8179: no code-execution sink under apps/tracker/src', () => {
   it('no source file contains an execution sink (file:line)', () => {
     const hits = new Map<string, string>();
     for (const file of sourceFiles(SRC)) {
-      const location = relative(TRACKER, file);
+      const location = relative(REPO_TRACKER, file);
       for (const { sink, line } of unexempted(
         readFileSync(file, 'utf8'),
         location,

@@ -8,10 +8,7 @@ import {
 } from './assignments.ts';
 import { silenceExposure, unsilenceExposure } from './exposure.ts';
 import type { Store, StoreKeys } from './shared/store.ts';
-import {
-  applyFrequencySeeds,
-  reconcile,
-} from './targetingRuntime.ts';
+import { applyFrequencySeeds, reconcile } from './targetingRuntime.ts';
 import type { FrequencySeed } from './shared/store.ts';
 
 export interface StatePayload {

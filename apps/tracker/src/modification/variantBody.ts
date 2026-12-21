@@ -1,12 +1,6 @@
 import { exposeRendered } from './exposure.ts';
-import type {
-  EffectiveVariantBody,
-  Store,
-} from './shared/store.ts';
-import {
-  hasVariantCodeOwner,
-  onVariantOwnerChange,
-} from './variant.ts';
+import type { EffectiveVariantBody, Store } from './shared/store.ts';
+import { hasVariantCodeOwner, onVariantOwnerChange } from './variant.ts';
 import {
   bodyHashOf,
   isVariantBodyObject,
@@ -46,7 +40,8 @@ const URL_ATTRIBUTES = new Set([
   'lowsrc',
 ]);
 
-const SCRIPT_URL = /^(?:javascript|vbscript|data:text\/html|data:image\/svg\+xml):/i;
+const SCRIPT_URL =
+  /^(?:javascript|vbscript|data:text\/html|data:image\/svg\+xml):/i;
 // eslint-disable-next-line no-control-regex
 const IGNORED_URL_CHARS = /[\u0000-\u0020]/g;
 
@@ -101,7 +96,8 @@ const SAFE_STYLE_PROPERTIES = new Set([
   'z-index',
 ]);
 
-const UNSAFE_STYLE_VALUE = /(?:url\s*\(|expression\s*\(|javascript:|vbscript:|@import|\\|\/\*)/i;
+const UNSAFE_STYLE_VALUE =
+  /(?:url\s*\(|expression\s*\(|javascript:|vbscript:|@import|\\|\/\*)/i;
 
 type Pointer = {
   _xPathSelector?: string;
@@ -130,11 +126,7 @@ type Modification = {
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    !Array.isArray(value)
-  );
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function safeCssEscape(value: string): string {
@@ -147,10 +139,7 @@ function safeCssEscape(value: string): string {
 function pointerAttribute(pointer?: Pointer | null): string | undefined {
   if (!pointer) return undefined;
   const raw =
-    pointer._iwePtrId ??
-    pointer.iwePtrId ??
-    pointer._iweId ??
-    pointer.iweId;
+    pointer._iwePtrId ?? pointer.iwePtrId ?? pointer._iweId ?? pointer.iweId;
   return typeof raw === 'string' && raw.length > 0 ? raw : undefined;
 }
 
@@ -297,7 +286,10 @@ function sanitizeNode(node: Node): void {
 }
 
 /** Parses and sanitizes an HTML string into an inert DocumentFragment; never executes code. */
-export function sanitizeVariantHtml(html: string, doc: Document): DocumentFragment {
+export function sanitizeVariantHtml(
+  html: string,
+  doc: Document,
+): DocumentFragment {
   // HTMLTemplateElement parses into an inert content fragment (scripts never run, resources never load).
   const template = doc.createElement('template');
   template['innerHTML'] = html;
@@ -758,4 +750,3 @@ export function applyVariantNow(
     ? 'applied'
     : 'unavailable';
 }
-
