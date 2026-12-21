@@ -288,8 +288,8 @@ jobs:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     name: Mutation score
     # Runs only on the staging -> main path: a PR whose base is main, or a push
-    # to main (plan.md 452). PRs into staging and branch pushes skip it: it
-    # costs ~25 min on a GitHub runner (vs ~3.5-4 min locally on 8 cores), and
+    # to main (Beso, 2026-12-21). PRs into staging and branch pushes skip it:
+    # it costs ~25 min on a GitHub runner (vs ~3.5-4 min locally on 8 cores), and
     # the staging -> main release PR still gates every merge to main.
     #
     # The gate itself: `break: 85` in stryker.conf.mjs fails this job on a
