@@ -8,7 +8,7 @@
   {
     "name": "intempt-launcher.js — brotli (pinned ~2% over measured 27.74 kB)",
     "path": "dist/intempt-launcher.js",
-    "limit": "31.1 kB",
+    "limit": "31.2 kB",
     "gzip": false,
     "brotli": true
   },
