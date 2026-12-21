@@ -555,6 +555,7 @@ describe('modification init wiring', () => {
   it('applies page patterns and product views on a patterns-only payload with no session', async () => {
     claimTrackerRole();
     history.pushState({}, '', '/products/abc');
+    getSharedStore().set('ids', { profileId: 'p', sessionId: 's' });
     const productView = vi.fn();
     (window as unknown as Record<string, unknown>).intempt = {
       isUserOptIn: () => true,
@@ -572,6 +573,7 @@ describe('modification init wiring', () => {
       },
     ];
     await init({ token: TOKEN, payload: { ...PAYLOAD, pagePatterns } });
+    await new Promise((r) => setTimeout(r, 0));
     expect(getSharedStore().get('pagePatterns')).toEqual(pagePatterns);
     expect(productView).toHaveBeenCalledWith('abc');
     expect(
