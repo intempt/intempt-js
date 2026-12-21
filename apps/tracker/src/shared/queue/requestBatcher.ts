@@ -154,7 +154,7 @@ interface SendContext {
    * False for a single-shot send (segment flush): a success must not auto-drain
    * the rest of the queue inside the caller's gap.
    */
-  drain: boolean;
+  drain?: boolean;
   startTime: number;
   timeoutMS: number;
 }
@@ -223,7 +223,7 @@ export class RequestBatcher {
    * dropping the call, so the events it was asked for go out on one more pass
    * rather than waiting for the next tick. Carries whether that pass may drain.
    */
-  private flushRequested: { drain: boolean } | null = null;
+  private flushRequested: boolean | undefined;
   /**
    * Queue item ids whose request is on the wire, from either a regular flush or
    * an unload send. An unload send skips them, and a regular flush neither
@@ -652,11 +652,7 @@ export class RequestBatcher {
     this.pageResumed();
     const drain = options.drain !== false;
     if (this.requestInProgress) {
-      if (this.flushRequested) {
-        this.flushRequested.drain = this.flushRequested.drain || drain;
-      } else {
-        this.flushRequested = { drain };
-      }
+      this.flushRequested = this.flushRequested || drain;
       return;
     }
 
@@ -664,11 +660,11 @@ export class RequestBatcher {
 
     // A stopped batcher or a page on its way out must not send again: flush()
     // would also clear the terminal state that the unload path relies on.
-    if (this.flushRequested) {
-      const pending = this.flushRequested;
-      this.flushRequested = null;
+    const pending = this.flushRequested;
+    if (pending !== undefined) {
+      this.flushRequested = undefined;
       if (!this.stopped && !this.pageTerminating) {
-        await this.flush({ drain: pending.drain });
+        await this.flush({ drain: pending });
       }
     }
   }
@@ -903,7 +899,6 @@ export class RequestBatcher {
           unloading: true,
           outcomeItemIds,
           attemptSecondaryFlush: false,
-          drain: true,
           startTime,
           timeoutMS: this.libConfig.batchRequestTimeoutMs,
         }),

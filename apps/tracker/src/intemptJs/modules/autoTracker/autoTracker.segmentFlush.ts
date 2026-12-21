@@ -55,10 +55,9 @@ export class SegmentFlush {
    * flushes a memQueue that holds only its own event.
    */
   relevantQueued(queued: Promise<unknown>): void {
-    this.pending += 1;
+    this.pending++;
     const settle = (): void => {
-      this.pending -= 1;
-      if (this.pending === 0) this.request();
+      if (!--this.pending) this.request();
     };
     void queued.then(settle, settle);
   }
