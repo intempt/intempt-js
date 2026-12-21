@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { TRACKER_ROOT } from '../helpers/repoRoot.ts';
 
 // INT-8179: the legacy frozen bundle ran a variant's `changes[].js` as an inline <script>
 // (createElement('script') + textContent). The launcher must never execute a payload
@@ -8,14 +9,7 @@ import { describe, expect, it } from 'vitest';
 // a markup path no unit test drives. Patterns run over whole-file text so prettier-wrapped
 // calls (`createElement(\n  'script',\n)`) still match.
 
-const TRACKER = resolve(__dirname, '../..');
-// Stryker instruments its sandbox copy (injecting a new Function header into every
-// file), so scan the real source tree when this test runs inside that sandbox.
-const REPO_TRACKER = TRACKER.replace(
-  /[\\/]\.stryker-tmp[\\/]sandbox-[^\\/]+$/,
-  '',
-);
-const SRC = join(REPO_TRACKER, 'src');
+const SRC = join(TRACKER_ROOT, 'src');
 
 const SINKS: { name: string; pattern: RegExp }[] = [
   { name: 'new-Function', pattern: /(?<![\w$])new\s+Function\s*\(/g },
@@ -124,7 +118,7 @@ describe('INT-8179: no code-execution sink under apps/tracker/src', () => {
   it('no source file contains an execution sink (file:line)', () => {
     const hits = new Map<string, string>();
     for (const file of sourceFiles(SRC)) {
-      const location = relative(REPO_TRACKER, file);
+      const location = relative(TRACKER_ROOT, file);
       for (const { sink, line } of unexempted(
         readFileSync(file, 'utf8'),
         location,

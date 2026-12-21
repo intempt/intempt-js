@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { REPO_ROOT, TRACKER_ROOT } from '../helpers/repoRoot.ts';
 
 // K5 (FIX-PLAN-1216 row K5, plan.md 221): the dead `apps/tracker/frozen/` copy and
 // its `core` build target are removed. The build must not emit `dist/intempt.min.js`
@@ -8,8 +9,8 @@ import { describe, expect, it } from 'vitest';
 // point at the frozen bundle. The live `v1/intempt.min.js` on the CDN is untouched
 // (decision 224) — this pins only what this repo's build produces and checks.
 
-const TRACKER = resolve(__dirname, '../..');
-const REPO = resolve(TRACKER, '../..');
+const TRACKER = TRACKER_ROOT;
+const REPO = REPO_ROOT;
 const read = (p: string) => readFileSync(resolve(TRACKER, p), 'utf8');
 
 describe('frozen/ removal (K5)', () => {

@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../helpers/repoRoot.ts';
 
 const workflow = readFileSync(
-  fileURLToPath(
-    new URL('../../../../.github/workflows/launcher.yml', import.meta.url),
-  ),
+  join(REPO_ROOT, '.github/workflows/launcher.yml'),
   'utf8',
 );
 
