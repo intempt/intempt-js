@@ -422,7 +422,18 @@ describe('centrifugoClient', () => {
     thrown.client.close();
     expect(thrown.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
 
-    for (const code of [1006, 3500]) {
+    // Pre-ack auth close reports onAuthError (PLAN-F-B5); non-auth keeps fallback.
+    {
+      const t = setup();
+      t.client.connect(URL, 'jwt-1');
+      const s = t.sockets[0]!;
+      s.open();
+      s.closeWith(3500);
+      expect(t.handlers.onAuthError).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+      expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    }
+    for (const code of [1006]) {
       const t = setup();
       t.client.connect(URL, 'jwt-1');
       const s = t.sockets[0]!;
@@ -538,7 +549,18 @@ describe('centrifugoClient', () => {
         expect(t.handlers[handler]).toHaveBeenCalledTimes(1);
       }
     }
-    for (const code of [3500, 3501, 3503, 3012, 1006, 4001]) {
+    // Pre-ack auth close reports onAuthError (PLAN-F-B5); other codes keep fallback.
+    {
+      const t = setup();
+      t.client.connect(URL, 'jwt-1');
+      const s = t.sockets[0]!;
+      s.open();
+      s.closeWith(3500);
+      expect(t.handlers.onAuthError).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+      expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    }
+    for (const code of [3501, 3503, 3012, 1006, 4001]) {
       const t = setup();
       t.client.connect(URL, 'jwt-1');
       const s = t.sockets[0]!;
