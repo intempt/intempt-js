@@ -152,9 +152,10 @@ describe('SegmentFlush', () => {
   });
 
   it('coalesces a burst of enqueue promises into one flush after all have landed', async () => {
-    const flush = vi.fn();
-    const segmentFlush = new SegmentFlush(flush);
     setSegmentGated(true);
+    const flush = vi.fn();
+    // Gate before construction: flipping it afterwards fires the gate-on flush.
+    const segmentFlush = new SegmentFlush(flush);
 
     const burst = Array.from({ length: 10 }, () => deferred());
     for (const queued of burst) segmentFlush.relevantQueued(queued.promise);
@@ -172,9 +173,9 @@ describe('SegmentFlush', () => {
   });
 
   it('requests a single-shot (non-draining) flush', async () => {
+    setSegmentGated(true);
     const flush = vi.fn();
     const segmentFlush = new SegmentFlush(flush);
-    setSegmentGated(true);
 
     segmentFlush.relevantQueued(Promise.resolve());
     await vi.advanceTimersByTimeAsync(0);
