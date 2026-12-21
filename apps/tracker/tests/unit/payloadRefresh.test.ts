@@ -167,8 +167,8 @@ describe('choose init refreshConfig wiring (live CDN payload refresh, plan 402)'
   });
 
   it('rebuilds flagDefs and flagTargets from the refreshed payload', async () => {
-    currentIndex = index([]);
-    files = {};
+    currentIndex = index(['f0']);
+    files = { f0: experience('f0') };
     const store = getSharedStore();
     store.claimRole('tracker', '1.0.0');
     store.set('ids', { profileId: 'p', sessionId: 's' });
