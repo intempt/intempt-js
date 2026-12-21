@@ -227,9 +227,11 @@ jobs:
 
       # Runs in this job because it needs the built artifact, and building twice
       # would double the slowest step. Limits in .size-limit.json are pinned
-      # ~2% over the measured intempt-launcher.js and intempt-js-choose.js (the
-      # lazy file launcher.yml publishes next to it); ratchet them DOWN as the
-      # bundles shrink. Both are built by apps/tracker's launcher and choose targets.
+      # ~2% over the measured sizes (gzip, brotli and raw) of intempt-launcher.js
+      # and intempt-js-choose.js (the lazy file launcher.yml publishes next to
+      # it), and each entry's name states the measured size; ratchet them DOWN
+      # as the bundles shrink. Both are built by apps/tracker's launcher and
+      # choose targets.
       - name: Size budget
         run: pnpm run size
 

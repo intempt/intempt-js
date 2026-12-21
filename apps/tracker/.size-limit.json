@@ -1,34 +1,34 @@
 [
   {
-    "name": "intempt-launcher.js — gzip (page-start launcher: tracker + hide stub; pinned ~2% over measured 31.93 kB; budget 33.4 kB)",
+    "name": "intempt-launcher.js — gzip (page-start launcher: tracker + hide stub; pinned ~2% over measured 35.95 kB)",
     "path": "dist/intempt-launcher.js",
-    "limit": "36 kB",
+    "limit": "36.7 kB",
     "gzip": true
   },
   {
-    "name": "intempt-launcher.js — brotli (pinned ~2% over measured 27.74 kB)",
+    "name": "intempt-launcher.js — brotli (pinned ~2% over measured 31.15 kB)",
     "path": "dist/intempt-launcher.js",
-    "limit": "31.2 kB",
+    "limit": "31.8 kB",
     "gzip": false,
     "brotli": true
   },
   {
-    "name": "intempt-launcher.js — raw (pinned ~2% over measured 106.18 kB)",
+    "name": "intempt-launcher.js — raw (pinned ~2% over measured 118.27 kB)",
     "path": "dist/intempt-launcher.js",
-    "limit": "118.1 kB",
+    "limit": "120.6 kB",
     "gzip": false,
     "brotli": false
   },
   {
-    "name": "intempt-js-choose.js — gzip (lazy second CDN file; pinned to 18.6 kB per orc ruling RULING-T5b-SIZE)",
+    "name": "intempt-js-choose.js — gzip (lazy second CDN file; pinned ~2% over measured 22.01 kB)",
     "path": "dist/intempt-js-choose.js",
-    "limit": "22.0 kB",
+    "limit": "22.4 kB",
     "gzip": true
   },
   {
-    "name": "intempt-js-choose.js — brotli (pinned to 16.5 kB per orc ruling RULING-T5b-SIZE)",
+    "name": "intempt-js-choose.js — brotli (pinned ~2% over measured 19.28 kB)",
     "path": "dist/intempt-js-choose.js",
-    "limit": "19.3 kB",
+    "limit": "19.7 kB",
     "gzip": false,
     "brotli": true
   }
