@@ -177,7 +177,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
       if (stopped || sock !== s) return;
       if (!connected) {
         const code = typeof e.code === 'number' ? e.code : 0;
-        if (reconnectMode && isAuthErrorCode(code)) {
+        if (isAuthErrorCode(code)) {
           stopWith(handlers.onAuthError);
           return;
         }
@@ -281,11 +281,15 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
   };
 
   const onDisconnectFrame = (d: Record<string, unknown>) => {
+    const code = typeof d.code === 'number' ? d.code : 0;
     if (!connected) {
+      if (isAuthErrorCode(code)) {
+        stopWith(handlers.onAuthError);
+        return;
+      }
       failAttempt();
       return;
     }
-    const code = typeof d.code === 'number' ? d.code : 0;
     const kind = classifyDisconnect(code);
     if (kind === 'auth') {
       stopWith(handlers.onAuthError);

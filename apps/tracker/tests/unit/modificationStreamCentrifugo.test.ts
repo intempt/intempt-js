@@ -1147,6 +1147,164 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
+  it('pre-ack close 3500 on a fresh token backs off (no SSE, WS retry after 0-5 s)', async () => {
+    let n = 0;
+    const f = vi.fn(async () => {
+      n += 1;
+      return new Response(
+        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${n}` } })),
+      );
+    });
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const s0 = t.sockets[0]!;
+    s0.open();
+    s0.closeWith(3500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams).toHaveLength(0);
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(2);
+    expect(t.streams).toHaveLength(0);
+    h.stop();
+  });
+
+  it('pre-ack disconnect frame 3500 on a fresh token backs off the same way', async () => {
+    let n = 0;
+    const f = vi.fn(async () => {
+      n += 1;
+      return new Response(
+        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${n}` } })),
+      );
+    });
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const s0 = t.sockets[0]!;
+    s0.open();
+    s0.emit({ disconnect: { code: 3500 } });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams).toHaveLength(0);
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(2);
+    expect(t.streams).toHaveLength(0);
+    h.stop();
+  });
+
+  it('three pre-ack 3500 failures fall back to SSE and keep retrying WS with backoff up to 5 min', async () => {
+    let n = 0;
+    const f = vi.fn(async () => {
+      n += 1;
+      return new Response(
+        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${n}` } })),
+      );
+    });
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    // Strike 1: 5 s start -> 2.5 s with fixed random 0.5, no SSE.
+    const s0 = t.sockets[0]!;
+    s0.open();
+    s0.closeWith(3500);
+    await flush();
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    // Strike 2: 5 s start doubled -> 10 s cap, 5 s delay.
+    const s1 = t.sockets[1]!;
+    s1.open();
+    s1.closeWith(3500);
+    await flush();
+    expect(t.active().map((x) => x.ms)).toEqual([5_000]);
+    t.fire(5_000);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(3);
+    // Strike 3: legacy SSE fallback + WS retry later with jittered backoff (cap 5 min).
+    const s2 = t.sockets[2]!;
+    s2.open();
+    s2.closeWith(3500);
+    await flush();
+    expect(t.streams).toHaveLength(1);
+    expect(t.streams[0]!.url).toBe('https://api.test/stream');
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(4);
+    expect(t.sockets).toHaveLength(4);
+    // A connect ack resets the strikes for the next fresh-token auth error.
+    const s3 = t.sockets[3]!;
+    connect(s3, 'jwt-4');
+    s3.closeWith(3500);
+    await flush();
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    h.stop();
+  });
+
+  it.each([101, 109, 110])(
+    'pre-ack close %i classifies as an auth error',
+    async (code) => {
+      let n = 0;
+      const f = vi.fn(async () => {
+        n += 1;
+        return new Response(
+          JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${n}` } })),
+        );
+      });
+      const t = base(f as unknown as typeof fetch);
+      const h = startSession(t.deps);
+      await flush();
+      const s0 = t.sockets[0]!;
+      s0.open();
+      s0.closeWith(code);
+      await flush();
+      expect(f).toHaveBeenCalledTimes(1);
+      expect(t.streams).toHaveLength(0);
+      expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+      h.stop();
+    },
+  );
+
+  it('pre-ack non-auth close keeps the existing fail-to-SSE fallback', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const s0 = t.sockets[0]!;
+    s0.open();
+    s0.closeWith(1006);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams).toHaveLength(1);
+    expect(t.streams[0]!.url).toBe('https://api.test/stream');
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(false);
+    h.stop();
+  });
+
+  it('pre-ack non-auth disconnect frame keeps the existing fail-to-SSE fallback', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const s0 = t.sockets[0]!;
+    s0.open();
+    s0.emit({ disconnect: { code: 1006 } });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams).toHaveLength(1);
+    expect(t.streams[0]!.url).toBe('https://api.test/stream');
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(false);
+    h.stop();
+  });
+
   it('logs stream unavailable when the fallback SSE cannot be created', async () => {
     const recs: DiagnosticRecord[] = [];
     configureLogger({ sink: (r) => recs.push(r) });
