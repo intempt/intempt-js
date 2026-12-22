@@ -145,6 +145,25 @@ describe('token-path flag API', () => {
     ]);
   });
 
+  it('changed variationId exposes again, once per variation', async () => {
+    const seen: unknown[] = [];
+    const off = listen<{ contract: number; variationId: number }>(
+      EXPOSURE_EVENT,
+      (d) => seen.push(d.variationId),
+    );
+    const store = getSharedStore();
+    store.set('flagDefs', { 'new-nav': 'boolean' });
+    const sdk = make();
+    for (const variationId of [7, 8, 7]) {
+      applyFlags(store, {
+        'new-nav': { ...served(true, 'boolean'), variationId },
+      });
+      await sdk.boolVariation('new-nav', false);
+    }
+    off();
+    expect(seen).toEqual([7, 8]);
+  });
+
   it('reports nothing for an unserved flag or when exposure is disabled', async () => {
     const seen: unknown[] = [];
     const off = listen(EXPOSURE_EVENT, (d) => seen.push(d));
