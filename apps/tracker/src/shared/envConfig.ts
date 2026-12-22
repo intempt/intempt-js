@@ -39,30 +39,9 @@ class EnvConfigManager {
    * Initialize from Vite's import.meta.env (used in production builds)
    */
   static initFromVite(): void {
-    // Check if import.meta.env is available
-    // We access it directly in try-catch since 'import' is a reserved keyword
-    let viteEnv: ViteEnv | null = null;
-    try {
-      // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-      // @ts-ignore
-      if (import.meta && import.meta.env) {
-        viteEnv = import.meta.env;
-      }
-    } catch {
-      // import.meta not available (e.g., in test environments)
-    }
-
-    if (!viteEnv) {
-      // Stays a raw console.warn: the logger gates itself on
-      // EnvConfig.isProduction(), so importing it here would make the logger and
-      // its own configuration source mutually dependent — and this line fires
-      // *during* that initialisation, when the environment it would consult is
-      // precisely what is missing.
-      // eslint-disable-next-line no-console -- deliberate, see the comment above
-      console.warn('[EnvConfig] import.meta.env not available, using defaults');
-      this.instance = { ...this.DEFAULT_CONFIG };
-      return;
-    }
+    // The build replaces `import.meta.env` with an object literal; only an unbuilt import has none.
+    // No `import.meta &&` guard: in the IIFE bundles it compiles to a script-URL shim.
+    const viteEnv: ViteEnv = import.meta.env ?? {};
     this.instance = {
       VITE_API: viteEnv.VITE_API || this.DEFAULT_CONFIG.VITE_API,
       VITE_CDN_LINK: viteEnv.VITE_CDN_LINK || this.DEFAULT_CONFIG.VITE_CDN_LINK,
@@ -148,15 +127,9 @@ class EnvConfigManager {
   }
 }
 
-// Auto-initialize from Vite if available (for production builds)
-// This runs when the module is first imported
-try {
-  if (import.meta && import.meta.env) {
-    EnvConfigManager.initFromVite();
-  }
-} catch {
-  // Silently fail if initialization fails (will use defaults)
-  // This is expected in test environments where import.meta.env might not be available
+// Auto-initialize when built by Vite; runs when the module is first imported.
+if (import.meta.env) {
+  EnvConfigManager.initFromVite();
 }
 
 export const EnvConfig = EnvConfigManager;
