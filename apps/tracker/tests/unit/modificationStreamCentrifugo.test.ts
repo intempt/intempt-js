@@ -828,10 +828,14 @@ describe('startSession with the Centrifugo stream', () => {
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(reply())))
       .mockResolvedValueOnce(
-        new Response(JSON.stringify(reply({ stream: { url: URL0, token: 'jwt-2' } }))),
+        new Response(
+          JSON.stringify(reply({ stream: { url: URL0, token: 'jwt-2' } })),
+        ),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify(reply({ stream: { url: URL0, token: 'jwt-3' } }))),
+        new Response(
+          JSON.stringify(reply({ stream: { url: URL0, token: 'jwt-3' } })),
+        ),
       );
     const t = base(f as unknown as typeof fetch);
     const h = startSession(t.deps);
@@ -1063,7 +1067,9 @@ describe('startSession with the Centrifugo stream', () => {
     const f = vi.fn(async () => {
       handshakes += 1;
       return new Response(
-        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${handshakes}` } })),
+        JSON.stringify(
+          reply({ stream: { url: URL0, token: `jwt-${handshakes}` } }),
+        ),
       );
     });
     const t = base(f as unknown as typeof fetch);

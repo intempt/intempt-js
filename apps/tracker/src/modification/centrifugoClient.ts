@@ -51,7 +51,11 @@ export const ORIGIN_REFUSED_CODE = 4403;
 
 export function isAuthErrorCode(code: number): boolean {
   return (
-    code === 101 || code === 109 || code === 110 || code === 3500 || code === 4401
+    code === 101 ||
+    code === 109 ||
+    code === 110 ||
+    code === 3500 ||
+    code === 4401
   );
 }
 

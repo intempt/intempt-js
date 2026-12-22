@@ -108,11 +108,19 @@ describe('startSession', () => {
     assignments: [],
     stream: { url: URL0, token: 'jwt-1' },
   };
-  const base = (fetchImpl: typeof fetch, over: Record<string, unknown> = {}) => {
+  const base = (
+    fetchImpl: typeof fetch,
+    over: Record<string, unknown> = {},
+  ) => {
     const store = createStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     const sockets: FakeSocket[] = [];
-    const timers: Array<{ id: number; cb: () => void; ms: number; cleared: boolean }> = [];
+    const timers: Array<{
+      id: number;
+      cb: () => void;
+      ms: number;
+      cleared: boolean;
+    }> = [];
     const clock = { t: Date.now() };
     let nextId = 1;
     const productId = fakeProductId();
@@ -160,7 +168,9 @@ describe('startSession', () => {
     expect(t.sockets).toHaveLength(1);
     expect(t.sockets[0]!.url).toBe(URL0);
     expect(f).toHaveBeenCalledTimes(1);
-    expect((f.mock.calls[0] as unknown as [string])[0]).not.toMatch(/\/stream$/);
+    expect((f.mock.calls[0] as unknown as [string])[0]).not.toMatch(
+      /\/stream$/,
+    );
   });
 
   it('re-handshakes at once when a 4401 arrives on a token older than 30 s', async () => {
