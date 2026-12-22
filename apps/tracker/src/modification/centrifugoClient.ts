@@ -186,7 +186,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
       if (stopped || sock !== s) return;
       const code = typeof e.code === 'number' ? e.code : 0;
       if (!connected) {
-        preAckRefusal(code) || failAttempt();
+        if (!preAckRefusal(code)) failAttempt();
         return;
       }
       applyDisconnect(classifyDisconnect(code, e.reason));
@@ -304,7 +304,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
   const onDisconnectFrame = (d: Record<string, unknown>) => {
     const code = typeof d.code === 'number' ? d.code : 0;
     if (!connected) {
-      preAckRefusal(code) || failAttempt();
+      if (!preAckRefusal(code)) failAttempt();
       return;
     }
     applyDisconnect(classifyDisconnect(code));
