@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handshake } from '../../src/modification/handshake.ts';
-import {
-  applyFlags,
-} from '../../src/modification/assignments.ts';
+import { applyFlags } from '../../src/modification/assignments.ts';
 import {
   createStore,
   flagsPageState,
@@ -53,10 +51,7 @@ const served = (value: unknown, valueType: string) => ({
 });
 const reply = (status: number, body: unknown) =>
   vi.fn(async () => new Response(JSON.stringify(body), { status }));
-const deps = (
-  fetchImpl: typeof fetch,
-  sourceId: string = SOURCE,
-) => ({
+const deps = (fetchImpl: typeof fetch, sourceId: string = SOURCE) => ({
   api: 'https://api.test',
   clientToken: SHORT,
   sourceId,
@@ -153,7 +148,9 @@ describe('flag errors on a refused handshake (INT-7454)', () => {
   ] as const)(
     'classifies a %i refusal as %s without an auth console line',
     async (status, kind) => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
       await refuse(status);
       expect(flagsRequestError()).toEqual({ kind, status });
       markFlagsWaitTimedOut();

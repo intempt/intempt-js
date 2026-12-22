@@ -27,12 +27,7 @@ export const STORE_BUS_EVENT = 'intempt:store';
 export const FLAGS_PAGE_STATE_KEY = '__intemptFlagsPage';
 
 export type FlagRequestErrorKind =
-  | 'auth'
-  | 'bad_request'
-  | 'server'
-  | 'timeout'
-  | 'network'
-  | 'parse';
+  'auth' | 'bad_request' | 'server' | 'timeout' | 'network' | 'parse';
 
 export interface FlagRequestError {
   kind: FlagRequestErrorKind;
