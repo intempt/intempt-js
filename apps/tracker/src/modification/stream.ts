@@ -529,6 +529,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       stage: false,
       productId: requestedProductId,
       killedIds,
+      isCurrent: () => gen === generation,
     });
     if (stopped || gen !== generation || result.status === 'bot') return;
     if (result.status === 'failed') {
@@ -552,6 +553,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       stage: false,
       productId: requestedProductId,
       killedIds,
+      isCurrent: () => gen === generation,
     });
     if (stopped || gen !== generation || result.status === 'bot') return;
     if (result.status === 'failed') return schedule(POLL_MS);
@@ -568,7 +570,6 @@ export function startSession(deps: SessionDeps): SessionHandle {
   // handshake again once the next event publishes new ones.
   let forgotten = false;
   const offIds = deps.store.subscribe('ids', (ids) => {
-    if (stopped) return;
     if (!ids) {
       forgotten = true;
       generation += 1;

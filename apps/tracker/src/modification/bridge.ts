@@ -51,7 +51,11 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
     while (held.length > 0 && send(held[0] as ExposureDetail)) held.shift();
   };
   const stopSession = deps.store.subscribe('session', drain);
-  const stopIds = deps.store.subscribe('ids', drain);
+  const stopIds = deps.store.subscribe('ids', (ids) => {
+    // logOut: what is held belongs to the old visitor.
+    if (!ids) held.length = 0;
+    drain();
+  });
   const sessionWait = setTimeout(() => {
     awaitingSession = false;
     drain();

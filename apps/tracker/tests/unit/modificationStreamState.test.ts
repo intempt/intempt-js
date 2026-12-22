@@ -832,3 +832,57 @@ describe('dropped ids restart the session (P16)', () => {
     handle.stop();
   });
 });
+
+describe('a handshake in flight at logOut (P16)', () => {
+  it('writes nothing of the old visitor when it resolves', async () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'old', sessionId: 's' });
+    let answer!: (response: Response) => void;
+    const handle = startSession({
+      api: 'https://api.test',
+      clientToken: SHORT,
+      store,
+      fetchImpl: (() =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        })) as unknown as typeof fetch,
+      now: () => NOW,
+      makeSocket: () => fakeSocket(),
+      setTimer: () => 1,
+      clearTimer: () => {},
+    });
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    await tick();
+
+    store.remove('ids');
+    answer(
+      new Response(
+        JSON.stringify({
+          token: 'sess',
+          expiresAt: new Date(NOW + 600_000).toISOString(),
+          segments: [],
+          assignments: [a('e1', 'k1', 'v1')],
+        }),
+      ),
+    );
+    await tick();
+
+    expect(store.get('session')).toBeNull();
+    expect(store.get('assignments')).toBeNull();
+    expect(store.get('answers')).toBeNull();
+    handle.stop();
+  });
+});
+
+describe('exposure dedupe across logOut (P16)', () => {
+  it("counts the next visitor's exposure on the same page view", () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'old', sessionId: 's' });
+    handshake(store, [a('e1', 'k1', 'v1')]);
+    expect(exposeRendered('e1', 'block', store)).toBe(true);
+    expect(exposeRendered('e1', 'block', store)).toBe(false);
+
+    store.set('ids', { profileId: 'new', sessionId: 's2' });
+    expect(exposeRendered('e1', 'block', store)).toBe(true);
+  });
+});

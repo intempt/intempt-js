@@ -297,3 +297,30 @@ describe('createProductViewTracker', () => {
     expect(emit).not.toHaveBeenCalled();
   });
 });
+
+describe('startExposureSender after logOut (P16)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("drops the old visitor's held exposures", async () => {
+    localStorage.clear();
+    const store = createStore();
+    store.set('ids', { profileId: 'old', sessionId: 's' });
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    const stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+    });
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+
+    store.remove('ids');
+    store.set('ids', { profileId: 'new', sessionId: 's2' });
+    store.set('session', { token: 't', expiresAt: 'x', clientToken: SHORT });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(f).not.toHaveBeenCalled();
+    stop();
+  });
+});

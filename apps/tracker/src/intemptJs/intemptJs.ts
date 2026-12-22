@@ -21,22 +21,6 @@ import { TrackModel } from './models/track.model.ts';
 import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 
-/** Shared-store entries that belong to the current visitor. `ids` carries the identified user. */
-const VISITOR_KEYS = [
-  'ids',
-  'session',
-  'answers',
-  'answerOrder',
-  'arms',
-  'variantBodies',
-  'assignments',
-  'pendingAssignments',
-  'pendingAssignmentsFull',
-  'pendingFrequency',
-  'segments',
-  'pendingSegments',
-  'flags',
-] as const;
 import { ConsentModel } from './models/consent.model.ts';
 import { variant as registerVariantBlock } from '../modification/variant.ts';
 import {
@@ -61,6 +45,23 @@ import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
 import { authorizationHeader } from '../modification/shared/sourceAuth.ts';
 import { buildRouteUrl } from './modules/autoTracker/autoTracker.url.ts';
+
+/** Shared-store entries that belong to the current visitor. `ids` carries the identified user. */
+const VISITOR_KEYS = [
+  'ids',
+  'session',
+  'answers',
+  'answerOrder',
+  'arms',
+  'variantBodies',
+  'assignments',
+  'pendingAssignments',
+  'pendingAssignmentsFull',
+  'pendingFrequency',
+  'segments',
+  'pendingSegments',
+  'flags',
+] as const;
 
 const log = createLogger('Intempt');
 

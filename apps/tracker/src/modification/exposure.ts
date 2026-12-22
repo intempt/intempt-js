@@ -56,7 +56,9 @@ export function exposeRendered(
     log.warn(`no tracker on this page; exposure for ${experienceId} not sent`);
     return false;
   }
-  const dedupeKey = exposureKey(store, experienceId);
+  // Per visitor: after logOut the next one's exposures are their own.
+  const dedupeKey =
+    store.get('ids')?.profileId + exposureKey(store, experienceId);
   if (exposed.has(dedupeKey)) return false;
   // Before the dedupe add: a suppressed call must not block a later applicable exposure on this page view.
   if (isNotApplicable(store, experienceId)) return false;
