@@ -630,3 +630,134 @@ describe('CDN payload guard on live state (plan 400)', () => {
     expect({ ...(await flags.all()) }).toEqual({ listed: true });
   });
 });
+
+describe('the connect burst does not refetch the config (P4)', () => {
+  const loaded: DomainPayload = {
+    v: 1,
+    sourceId: 's',
+    orgTimezone: 'UTC',
+    generatedAt: 'g',
+    experiences: [
+      {
+        id: 'e1',
+        type: 'personalization',
+        priority: null,
+        exclusionGroup: null,
+        segmentId: -1,
+        device: 'all',
+        dateRange: null,
+        timeWindow: null,
+        urlConditions: [],
+        display: 'always',
+        variants: [],
+        control: { split: 100 },
+      },
+    ],
+  };
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  async function start(transport: 'ws' | 'sse') {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    setRuntimePayload(store, loaded);
+    const refreshConfig = vi.fn();
+    const sock = fakeSocket();
+    const listeners: Record<string, (e: MessageEvent) => void> = {};
+    const handle = startSession({
+      api: 'https://api.test',
+      clientToken: SHORT,
+      store,
+      fetchImpl: (async () =>
+        new Response(
+          JSON.stringify({
+            token: 'sess',
+            expiresAt: new Date(NOW + 600_000).toISOString(),
+            segments: [],
+            assignments: [],
+            ...(transport === 'ws'
+              ? { stream: { url: 'wss://api.test/ws', token: 'jwt' } }
+              : {}),
+          }),
+        )) as unknown as typeof fetch,
+      now: () => NOW,
+      makeSocket: () => sock,
+      makeStream: () => ({
+        readyState: 1,
+        close: () => {},
+        onerror: null,
+        addEventListener: (type, cb) => {
+          const previous = listeners[type];
+          listeners[type] = previous
+            ? (e) => {
+                previous(e);
+                cb(e);
+              }
+            : cb;
+        },
+      }),
+      setTimer: () => 1,
+      clearTimer: () => {},
+      refreshConfig,
+    });
+    await tick();
+    if (transport === 'ws') {
+      sock.open();
+      sock.emit({ id: 1, connect: {} });
+    }
+    let ts = NOW;
+    return {
+      refreshConfig,
+      stop: () => handle.stop(),
+      state: (payload: Record<string, unknown>) =>
+        sock.emit({
+          push: {
+            channel: 'sdk:1:p',
+            pub: {
+              data: { type: 'state', payload: { ts: ++ts, ...payload } },
+            },
+          },
+        }),
+      event: (type: string, data: unknown) =>
+        listeners[type]!({ data: JSON.stringify(data) } as MessageEvent),
+    };
+  }
+
+  it('WS: the first state push does not refetch, the next one does', async () => {
+    const h = await start('ws');
+    h.state({ assignments: [a('e1', null, null)] });
+    await tick();
+    expect(h.refreshConfig).not.toHaveBeenCalled();
+    h.state({ assignments: [a('e1', null, null)] });
+    await tick();
+    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+
+  it('WS: a first push naming an unlisted experience refetches', async () => {
+    const h = await start('ws');
+    h.state({ assignments: [a('e2', 'k1', 'v1')] });
+    await tick();
+    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+
+  it('SSE: one event of each kind does not refetch, a third one does', async () => {
+    const h = await start('sse');
+    h.event('segments', { segments: [1], arms: [a('e1', null, null)] });
+    h.event('flags', { flags: {} });
+    await tick();
+    expect(h.refreshConfig).not.toHaveBeenCalled();
+    h.event('assignments', { assignments: [a('e1', null, null)] });
+    await tick();
+    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+
+  it('SSE: a first push naming an unlisted experience refetches', async () => {
+    const h = await start('sse');
+    h.event('segments', { segments: [], arms: [a('e2', 'k1', 'v1')] });
+    await tick();
+    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+});
