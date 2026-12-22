@@ -50,7 +50,7 @@ export class TokenFlags {
   pause(): void {}
 
   /**
-   * Resolves when this page's first flags map lands (handshake C-5.2 or an SSE update), or after
+   * Resolves when this page's first flags map lands (handshake C-5.2 or a stream state push), or after
    * `timeoutMs` when modification never writes one. Never rejects. A standard wait that hits its
    * cap is remembered for the page; SSR (no window) and an inactive store answer at once.
    */

@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  startSession,
-  type StreamLike,
-} from '../../src/modification/stream.ts';
+import { startSession } from '../../src/modification/stream.ts';
 import {
   createTabLeader,
   type BroadcastChannelLike,
@@ -50,32 +47,6 @@ function fakeProductId(initial: string | null = null) {
       };
     },
   };
-}
-
-function fakeStream(): StreamLike & {
-  emit: (type: string, data: unknown) => void;
-  url?: string;
-  headers?: Record<string, string>;
-  closed: boolean;
-} {
-  const handlers = new Map<string, (e: MessageEvent) => void>();
-  const s = {
-    readyState: 1,
-    closed: false,
-    url: undefined as string | undefined,
-    headers: undefined as Record<string, string> | undefined,
-    onerror: null as ((e: Event) => void) | null,
-    close() {
-      s.closed = true;
-    },
-    addEventListener(type: string, cb: (e: MessageEvent) => void) {
-      handlers.set(type, cb);
-    },
-    emit(type: string, data: unknown) {
-      handlers.get(type)?.({ data: JSON.stringify(data) } as MessageEvent);
-    },
-  };
-  return s;
 }
 
 interface FakeSocket {
@@ -260,7 +231,6 @@ function makeTab(
   const store = createStore({ onWarn: () => {}, storage });
   store.set('ids', { profileId: 'p', sessionId: 's' });
   const sockets: FakeSocket[] = [];
-  const streams: ReturnType<typeof fakeStream>[] = [];
   const timers: Array<{
     id: number;
     cb: () => void;
@@ -292,13 +262,6 @@ function makeTab(
       sockets.push(s);
       return s;
     },
-    makeStream: (url: string, o: { headers: Record<string, string> }) => {
-      const s = fakeStream();
-      s.url = url;
-      s.headers = o?.headers;
-      streams.push(s);
-      return s;
-    },
     setTimer: (cb: () => void, ms: number) => {
       const id = nextId++;
       timers.push({ id, cb, ms, cleared: false });
@@ -318,7 +281,6 @@ function makeTab(
   return {
     store,
     sockets,
-    streams,
     timers,
     active,
     fire,
@@ -336,7 +298,7 @@ function connect(
   sock.open();
   expect(JSON.parse(sock.sent[0]!)).toEqual({
     id: 1,
-    connect: { token },
+    connect: { data: { sourceToken: SHORT, streamToken: token } },
   });
   sock.emit({ id: 1, connect: connectReply });
 }
@@ -461,7 +423,7 @@ function makeCoordinatorEnv() {
 }
 
 describe('startSession leader tab', () => {
-  it('only the leader opens the WebSocket; follower handshakes but opens no socket or SSE', async () => {
+  it('only the leader opens the WebSocket; follower handshakes but opens no socket', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
     const follower = bus.create('follower');
@@ -476,8 +438,6 @@ describe('startSession leader tab', () => {
     expect(ff).toHaveBeenCalledTimes(1);
     expect(L.sockets).toHaveLength(1);
     expect(F.sockets).toHaveLength(0);
-    expect(F.streams).toHaveLength(0);
-    expect(L.streams).toHaveLength(0);
     const session = F.store.get('session') as Record<string, unknown>;
     expect(Object.keys(session).sort()).toEqual([
       'clientToken',
@@ -596,7 +556,7 @@ describe('startSession leader tab', () => {
     hF.stop();
   });
 
-  it('hello reply sync switches mode only: follower keeps killed ids and cursor', async () => {
+  it('hello reply sync keeps follower killed ids and cursor', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
     const follower = bus.create('follower');
@@ -628,7 +588,7 @@ describe('startSession leader tab', () => {
     const callsBefore = ff.mock.calls.length;
 
     F.clock.now = NOW + 60_000;
-    follower.deliver({ kind: 'sync', mode: 'ws', reply: true });
+    follower.deliver({ kind: 'sync', reply: true });
     expect(F.store.get('answers')?.['1']?.variantKey).toBeNull();
     expect(exposeRendered('1', 'block', F.store)).toBe(false);
     expect(ff.mock.calls.length).toBe(callsBefore);
@@ -748,16 +708,14 @@ describe('startSession leader tab', () => {
     F.sockets[0]!.open();
     expect(JSON.parse(F.sockets[0]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
     expect(F.active().some((t) => t.ms === 570_000)).toBe(true);
-    expect(
-      follower.posted.some((m) => m.kind === 'sync' && m.mode === 'ws'),
-    ).toBe(true);
+    expect(follower.posted.some((m) => m.kind === 'sync')).toBe(true);
     hF.stop();
   });
 
-  it('promotion handshake without stream opens SSE and announces fallback', async () => {
+  it('promotion handshake without stream opens no socket and schedules expiry', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
     const follower = bus.create('follower');
@@ -774,13 +732,7 @@ describe('startSession leader tab', () => {
     await flush();
     expect(ff).toHaveBeenCalledTimes(2);
     expect(F.sockets).toHaveLength(0);
-    expect(F.streams).toHaveLength(1);
-    expect(F.streams[0]!.url).toBe('https://api.test/stream');
-    expect(F.streams[0]!.headers).toEqual({
-      Authorization: `Source ${SHORT}`,
-      'X-Intempt-Session': 'sess',
-    });
-    expect(follower.posted.some((m) => m.kind === 'fallback')).toBe(true);
+    expect(F.active().length).toBeGreaterThan(0);
     hF.stop();
   });
 
@@ -822,7 +774,7 @@ describe('startSession leader tab', () => {
     sock2.open();
     expect(JSON.parse(sock2.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-1' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-1' } },
     });
     expect(leader.posted.filter((m) => m.kind === 'sync').length).toBe(
       syncBefore,
@@ -834,10 +786,7 @@ describe('startSession leader tab', () => {
     expect(fl).toHaveBeenCalledTimes(2);
     expect(L.store.get('pendingAssignments')).toBeNull();
     expect(L.store.get('answers')?.['1']?.variantKey).toBe('k1');
-    expect(JSON.parse(sock2.sent.at(-1)!)).toEqual({
-      id: 2,
-      refresh: { token: 'jwt-2' },
-    });
+    expect(sock2.sent).toHaveLength(1);
     expect(leader.posted.filter((m) => m.kind === 'sync').length).toBe(
       syncBefore + 1,
     );
@@ -851,64 +800,12 @@ describe('startSession leader tab', () => {
     expect(F.store.get('pendingAssignments')).toBeNull();
     expect(F.store.get('flags')?.['new-nav']).toBeDefined();
 
-    follower.deliver({ kind: 'sync', mode: 'sse' });
-    expect(F.streams).toHaveLength(1);
-    expect(F.streams[0]!.url).toBe('https://api.test/stream');
+    follower.deliver({ kind: 'sync' });
     hL.stop();
     hF.stop();
   });
 
-  it('leader SSE fallback broadcasts fallback once and followers open own SSE', async () => {
-    const bus = makeBus();
-    const leader = bus.create('leader');
-    const follower = bus.create('follower');
-    const fl = seqFetch({
-      1: { stream: { url: URL0, token: 'jwt-2' } },
-    });
-    const ff = seqFetch();
-    const L = makeTab(leader, { fetchImpl: fl as unknown as typeof fetch });
-    const F = makeTab(follower, { fetchImpl: ff as unknown as typeof fetch });
-    const hL = startSession(L.deps as never);
-    const hF = startSession(F.deps as never);
-    await flush();
-    const sock = L.sockets[0]!;
-    connect(sock, 'jwt-1');
-
-    sock.closeWith(1006);
-    L.fire(15_000);
-    await flush();
-    L.sockets[1]!.closeWith(1006);
-    await flush();
-    L.fire(500);
-    await flush();
-    L.sockets[2]!.closeWith(1006);
-    await flush();
-    L.fire(1_000);
-    await flush();
-    L.sockets[3]!.closeWith(1006);
-    await flush();
-
-    expect(L.sockets).toHaveLength(4);
-    expect(L.streams).toHaveLength(1);
-    expect(L.streams[0]!.url).toBe('https://api.test/stream');
-    expect(leader.posted.filter((m) => m.kind === 'fallback').length).toBe(1);
-    expect(F.streams).toHaveLength(1);
-    expect(F.streams[0]!.url).toBe('https://api.test/stream');
-    expect(F.streams[0]!.headers).toEqual({
-      Authorization: `Source ${SHORT}`,
-      'X-Intempt-Session': 'sess',
-    });
-
-    L.fire(2_500);
-    await flush();
-    expect(fl).toHaveBeenCalledTimes(2);
-    expect(L.sockets).toHaveLength(5);
-    expect(F.streams[0]!.closed).toBe(true);
-    hL.stop();
-    hF.stop();
-  });
-
-  it('terminal close 3503 falls back to SSE once', async () => {
+  it('terminal close 3503 opens no SSE and retries the socket once on backoff', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
     const follower = bus.create('follower');
@@ -923,16 +820,17 @@ describe('startSession leader tab', () => {
     connect(sock, 'jwt-1');
     sock.closeWith(3503);
     await flush();
-    expect(leader.posted.filter((m) => m.kind === 'fallback').length).toBe(1);
-    expect(L.streams).toHaveLength(1);
-    expect(F.streams).toHaveLength(1);
-    expect(F.streams[0]!.closed).toBe(false);
-    expect(L.active().some((t) => t.ms === 2_500)).toBe(false);
+    expect(L.sockets).toHaveLength(1);
+    const retry = L.active().find((t) => t.ms < 60_000);
+    expect(retry).toBeDefined();
+    L.fire(retry!.ms);
+    await flush();
+    expect(L.sockets).toHaveLength(2);
     hL.stop();
     hF.stop();
   });
 
-  it('three fresh-token auth errors fall back to SSE', async () => {
+  it('three fresh-token auth errors end in WS retry, no SSE', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
     const follower = bus.create('follower');
@@ -968,15 +866,12 @@ describe('startSession leader tab', () => {
     s2.open();
     s2.emit({ id: 1, error: { code: 110 } });
     await flush();
-    expect(L.streams).toHaveLength(1);
-    expect(leader.posted.filter((m) => m.kind === 'fallback').length).toBe(1);
-    expect(F.streams).toHaveLength(1);
     expect(L.active().some((t) => t.ms === 2_500)).toBe(true);
     hL.stop();
     hF.stop();
   });
 
-  it('stream absent in handshake on all tabs keeps legacy per-tab SSE', async () => {
+  it('stream absent in handshake on all tabs: no socket on any tab, expiry scheduled', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
     const follower = bus.create('follower');
@@ -989,10 +884,8 @@ describe('startSession leader tab', () => {
     await flush();
     expect(L.sockets).toHaveLength(0);
     expect(F.sockets).toHaveLength(0);
-    expect(L.streams).toHaveLength(1);
-    expect(F.streams).toHaveLength(1);
-    expect(L.streams[0]!.url).toBe('https://api.test/stream');
-    expect(F.streams[0]!.url).toBe('https://api.test/stream');
+    expect(L.active().length).toBeGreaterThan(0);
+    expect(F.active().length).toBeGreaterThan(0);
     hL.stop();
     hF.stop();
   });
@@ -1021,8 +914,6 @@ describe('startSession leader tab', () => {
       await flush();
       expect(A.sockets).toHaveLength(1);
       expect(B.sockets).toHaveLength(1);
-      expect(A.streams).toHaveLength(0);
-      expect(B.streams).toHaveLength(0);
       hA.stop();
       hB.stop();
     } finally {
@@ -1082,10 +973,9 @@ describe('startSession leader tab', () => {
     L.sockets[1]!.open();
     expect(JSON.parse(L.sockets[1]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
     expect(F.sockets).toHaveLength(0);
-    expect(F.streams).toHaveLength(0);
     expect(leader.role).toBe('leader');
     expect(follower.role).toBe('follower');
     expect(leader.stopped).toBe(false);
@@ -1113,7 +1003,6 @@ describe('startSession leader tab', () => {
     sock.closeWith(3503);
     await flush();
     expect(leader.posted.some((m) => m.kind === 'sync')).toBe(true);
-    expect(leader.posted.some((m) => m.kind === 'fallback')).toBe(true);
     expect(leader.posted.some((m) => m.kind === 'state')).toBe(true);
     expect(leader.posted.some((m) => m.kind === 'source')).toBe(true);
     const wire = JSON.stringify(leader.posted);
@@ -1122,44 +1011,6 @@ describe('startSession leader tab', () => {
     expect(wire).not.toContain('wss://');
     expect(wire).not.toContain('Authorization');
     expect(wire).not.toContain('token');
-    hL.stop();
-    hF.stop();
-  });
-
-  it('late-joining follower asks hello and opens SSE when the leader is in fallback (C1)', async () => {
-    const env = makeCoordinatorEnv();
-    const factory: TabLeaderFactory = (deps) =>
-      createTabLeader({
-        clientToken: deps.clientToken,
-        locks: env.locks,
-        channelFactory: env.channelFactory,
-      });
-    const fl = seqFetch();
-    const L = makeTab(null, {
-      fetchImpl: fl as unknown as typeof fetch,
-      tabLeader: factory,
-    });
-    const hL = startSession(L.deps as never);
-    await flush();
-    const sock = L.sockets[0]!;
-    connect(sock, 'jwt-1');
-    sock.closeWith(3503);
-    await flush();
-    expect(L.streams).toHaveLength(1);
-
-    const ff = seqFetch();
-    const F = makeTab(null, {
-      fetchImpl: ff as unknown as typeof fetch,
-      tabLeader: factory,
-    });
-    const hF = startSession(F.deps as never);
-    await flush();
-    await new Promise((r) => setTimeout(r, 20));
-    await flush();
-    expect(ff).toHaveBeenCalledTimes(1);
-    expect(F.sockets).toHaveLength(0);
-    expect(F.streams).toHaveLength(1);
-    expect(F.streams[0]!.url).toBe('https://api.test/stream');
     hL.stop();
     hF.stop();
   });
@@ -1262,13 +1113,12 @@ describe('TESTER T5b extras (real coordinator, async channel)', () => {
     });
   };
 
-  it('3 tabs -> one socket; each follower handshakes once, no SSE', async () => {
+  it('3 tabs -> one socket; each follower handshakes once, no socket', async () => {
     const env = makeCoordinatorEnv();
     const tabs = [mk(env), mk(env), mk(env)];
     const hs = tabs.map((t) => startSession(t.deps as never));
     await wait();
     expect(tabs.map((t) => t.sockets.length).sort()).toEqual([0, 0, 1]);
-    expect(tabs.map((t) => t.streams.length)).toEqual([0, 0, 0]);
     hs.forEach((h) => h.stop());
   });
 
@@ -1282,7 +1132,6 @@ describe('TESTER T5b extras (real coordinator, async channel)', () => {
     await wait();
     expect(L.sockets).toHaveLength(1);
     expect(F.sockets).toHaveLength(0);
-    expect(F.streams).toHaveLength(0);
     hL.stop();
     hF.stop();
   });
@@ -1302,7 +1151,7 @@ describe('TESTER T5b extras (real coordinator, async channel)', () => {
     hs.forEach((h) => h.stop());
   });
 
-  it('late joiner while leader is on WS: no socket/SSE, no extra state, keeps killed ids', async () => {
+  it('late joiner while leader is on WS: no socket, no extra state, keeps killed ids', async () => {
     const env = makeCoordinatorEnv();
     const L = mk(env);
     const hL = startSession(L.deps as never);
@@ -1312,29 +1161,11 @@ describe('TESTER T5b extras (real coordinator, async channel)', () => {
     const hF = startSession(F.deps as never);
     await wait();
     expect(F.sockets).toHaveLength(0);
-    expect(F.streams).toHaveLength(0);
     pushProject(L.sockets[0]!, 'kill', { experienceIds: ['1'] });
     await wait();
     pushState(L.sockets[0]!, { ts: NOW + 1000, segments: [4] });
     await wait();
     expect(F.store.get('segments')?.ids).toEqual([4]);
-    hL.stop();
-    hF.stop();
-  });
-
-  it('late joiner while leader is in SSE fallback (async channel) opens own SSE once', async () => {
-    const env = makeCoordinatorEnv();
-    const L = mk(env);
-    const hL = startSession(L.deps as never);
-    await wait();
-    connect(L.sockets[0]!, 'jwt-1');
-    L.sockets[0]!.closeWith(3503);
-    await wait();
-    const F = mk(env);
-    const hF = startSession(F.deps as never);
-    await wait();
-    expect(F.sockets).toHaveLength(0);
-    expect(F.streams).toHaveLength(1);
     hL.stop();
     hF.stop();
   });

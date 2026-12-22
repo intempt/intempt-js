@@ -30,10 +30,7 @@ import {
   resetTargetingRuntime,
   setRuntimePayload,
 } from '../../src/modification/targetingRuntime.ts';
-import {
-  attachStream,
-  type StreamLike,
-} from '../../src/modification/stream.ts';
+import { startSession } from '../../src/modification/stream.ts';
 import { startExposureSender } from '../../src/modification/bridge.ts';
 import { dispatchExposure } from '../../src/modification/shared/events.ts';
 
@@ -98,21 +95,42 @@ const numeric = (
   stored: false,
 });
 
-function fakeStream(): StreamLike & {
-  emit: (type: string, data: unknown) => void;
-} {
-  const handlers = new Map<string, (e: MessageEvent) => void>();
-  return {
-    readyState: 1,
-    close() {},
+interface FakeSocket {
+  sent: string[];
+  readyState: number;
+  onopen: ((e: Event) => void) | null;
+  onmessage: ((e: MessageEvent) => void) | null;
+  onclose: ((e: CloseEvent) => void) | null;
+  onerror: ((e: Event) => void) | null;
+  send(d: string): void;
+  close(): void;
+  open(): void;
+  emit(data: unknown): void;
+}
+
+function fakeSocket(): FakeSocket {
+  const s: FakeSocket = {
+    sent: [],
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onclose: null,
     onerror: null,
-    addEventListener(type: string, cb: (e: MessageEvent) => void) {
-      handlers.set(type, cb);
+    send(d: string) {
+      s.sent.push(d);
     },
-    emit(type: string, data: unknown) {
-      handlers.get(type)?.({ data: JSON.stringify(data) } as MessageEvent);
+    close() {
+      s.readyState = 3;
+    },
+    open() {
+      s.readyState = 1;
+      s.onopen?.(new Event('open'));
+    },
+    emit(data: unknown) {
+      s.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
     },
   };
+  return s;
 }
 
 let stopRelease: (() => void) | null = null;
@@ -150,7 +168,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('numeric handshake/SSE IDs against string payload IDs (real server shape)', () => {
+describe('numeric handshake/state IDs against string payload IDs (real server shape)', () => {
   it('reconciles numeric handshake IDs into string answers/arms/answerOrder keys', () => {
     const store = newStore();
     setRuntimePayload(
@@ -241,8 +259,10 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
     expect(noPayload.get('answerOrder')).toEqual(['1028', '1029']);
   });
 
-  it('applies numeric SSE arms live with string keys', () => {
+  it('applies numeric state arms live with string keys', async () => {
+    vi.useRealTimers();
     const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
     setRuntimePayload(
       store,
       payload([
@@ -251,20 +271,69 @@ describe('numeric handshake/SSE IDs against string payload IDs (real server shap
         }),
       ]),
     );
-    const s = fakeStream();
-    attachStream(s, store, () => 7);
-    s.emit('segments', {
-      segments: [3],
-      arms: [numeric(1028, 1022, 'seedpers01')],
-      ts: 7,
+    const sockets: FakeSocket[] = [];
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            token: 'sess',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            segments: [],
+            assignments: [],
+            stream: {
+              url: 'wss://api.test/v1/connection/websocket',
+              token: 'jwt-1',
+            },
+          }),
+        ),
+    );
+    const session = startSession({
+      api: 'https://api.test',
+      clientToken: 'abcdefghjkmnpqrstvwxyz01',
+      store,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 100,
+      random: () => 0.5,
+      makeSocket: () => {
+        const s = fakeSocket();
+        sockets.push(s);
+        return s;
+      },
+      setTimer: () => 0,
+      clearTimer: () => {},
     });
-    expect(store.get('pendingAssignments')).toBeNull();
-    expect(store.get('answers')?.['1028']?.variantKey).toBe('seedpers01');
-    expect(store.get('arms')?.['1028']).toBe('1022');
-    promotePending(store);
-    reconcile(store);
-    expect(store.get('answers')?.['1028']?.variantKey).toBe('seedpers01');
-    expect(store.get('arms')?.['1028']).toBe('1022');
+    try {
+      await vi.waitFor(() => {
+        expect(sockets).toHaveLength(1);
+      });
+      const sock = sockets[0]!;
+      sock.open();
+      sock.emit({ id: 1, connect: {} });
+      sock.emit({
+        push: {
+          channel: 'sdk:7:p',
+          pub: {
+            data: {
+              type: 'state',
+              payload: {
+                ts: 7,
+                segments: [3],
+                assignments: [numeric(1028, 1022, 'seedpers01')],
+              },
+            },
+          },
+        },
+      });
+      expect(store.get('pendingAssignments')).toBeNull();
+      expect(store.get('answers')?.['1028']?.variantKey).toBe('seedpers01');
+      expect(store.get('arms')?.['1028']).toBe('1022');
+      promotePending(store);
+      reconcile(store);
+      expect(store.get('answers')?.['1028']?.variantKey).toBe('seedpers01');
+      expect(store.get('arms')?.['1028']).toBe('1022');
+    } finally {
+      session.stop();
+    }
   });
 
   it('stages a numeric adopted arm from the expose response', async () => {
