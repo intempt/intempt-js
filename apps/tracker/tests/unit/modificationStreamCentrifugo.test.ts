@@ -594,7 +594,7 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.store.get('answers')?.['1']?.variantKey).toBe('k1');
     sock.emit({
       push: {
-        channel: 'sdk-p:7',
+        channel: 'sdk-s:7',
         pub: { data: { type: 'kill', payload: { experienceIds: [1] } } },
       },
     });
@@ -825,7 +825,7 @@ describe('startSession with the Centrifugo stream', () => {
     connect(sock);
     sock.emit({
       push: {
-        channel: 'sdk-p:7',
+        channel: 'sdk-s:7',
         pub: { data: { type: 'kill', payload: { experienceIds: ['1'] } } },
       },
     });
@@ -868,7 +868,7 @@ describe('startSession with the Centrifugo stream', () => {
     connect(sock);
     sock.emit({
       push: {
-        channel: 'sdk-p:7',
+        channel: 'sdk-s:7',
         pub: { data: { type: 'kill', payload: { experienceIds: ['1'] } } },
       },
     });

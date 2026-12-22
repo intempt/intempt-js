@@ -356,7 +356,7 @@ const pushProject = (
 ) =>
   sock.emit({
     push: {
-      channel: 'sdk-p:7',
+      channel: 'sdk-s:7',
       pub: { data: { type, payload } },
     },
   });
@@ -580,7 +580,7 @@ describe('startSession leader tab', () => {
 
     pushProject(sock, 'kill', { experienceIds: [] });
     pushProject(sock, 'kill', { experienceIds: ['unknown'] });
-    expect(leader.posted.filter((m) => m.kind === 'project').length).toBe(2);
+    expect(leader.posted.filter((m) => m.kind === 'source').length).toBe(2);
 
     pushProject(sock, 'restore', { experienceIds: ['1'] });
     pushState(sock, {
@@ -1115,7 +1115,7 @@ describe('startSession leader tab', () => {
     expect(leader.posted.some((m) => m.kind === 'sync')).toBe(true);
     expect(leader.posted.some((m) => m.kind === 'fallback')).toBe(true);
     expect(leader.posted.some((m) => m.kind === 'state')).toBe(true);
-    expect(leader.posted.some((m) => m.kind === 'project')).toBe(true);
+    expect(leader.posted.some((m) => m.kind === 'source')).toBe(true);
     const wire = JSON.stringify(leader.posted);
     expect(wire).not.toContain('jwt-');
     expect(wire).not.toContain('sess');

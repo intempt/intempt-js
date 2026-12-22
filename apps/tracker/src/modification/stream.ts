@@ -333,11 +333,11 @@ export function startSession(deps: SessionDeps): SessionHandle {
     requestConfigRefresh();
   };
 
-  const onProject = (type: string, payload: Record<string, unknown>) => {
+  const onSource = (type: string, payload: Record<string, unknown>) => {
     if (type !== 'kill' && type !== 'restore') return;
     const raw = payload.experienceIds;
     if (!Array.isArray(raw) || raw.length === 0) return;
-    publish({ kind: 'project', type, payload });
+    publish({ kind: 'source', type, payload });
     const ids = raw.map((id) => String(id));
     if (type === 'kill') applyKill(deps.store, ids, killedIds, now());
     else applyRestore(ids, killedIds);
@@ -381,7 +381,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     const client = createCentrifugoClient({
       handlers: {
         onState,
-        onProject,
+        onSource,
         onAuthError: () => {
           if (stopped) return;
           closeWs();
@@ -514,7 +514,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
   const onRelay = (msg: RelayMessage) => {
     if (stopped || role !== 'follower') return;
     if (msg.kind === 'state') return onState('state', msg.payload);
-    if (msg.kind === 'project') return onProject(msg.type, msg.payload);
+    if (msg.kind === 'source') return onSource(msg.type, msg.payload);
     if (msg.kind === 'sync') {
       if (!msg.reply) {
         clearKilled();
