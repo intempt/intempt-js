@@ -805,7 +805,7 @@ describe('startSession leader tab', () => {
     hF.stop();
   });
 
-  it('terminal close 3503 opens no SSE and schedules no WS retry', async () => {
+  it('terminal close 3503 opens no SSE and retries the socket once on backoff', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
     const follower = bus.create('follower');
@@ -820,7 +820,12 @@ describe('startSession leader tab', () => {
     connect(sock, 'jwt-1');
     sock.closeWith(3503);
     await flush();
-    expect(L.active().some((t) => t.ms === 2_500)).toBe(false);
+    expect(L.sockets).toHaveLength(1);
+    const retry = L.active().find((t) => t.ms < 60_000);
+    expect(retry).toBeDefined();
+    L.fire(retry!.ms);
+    await flush();
+    expect(L.sockets).toHaveLength(2);
     hL.stop();
     hF.stop();
   });
