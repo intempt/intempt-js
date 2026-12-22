@@ -7,7 +7,6 @@ import {
   WS_RETRY_MAX_MS,
   WS_RETRY_START_MS,
   startSession,
-  type StreamLike,
 } from '../../src/modification/stream.ts';
 import {
   configureLogger,
@@ -53,32 +52,6 @@ function fakeProductId(initial: string | null = null) {
       };
     },
   };
-}
-
-function fakeStream(): StreamLike & {
-  emit: (type: string, data: unknown) => void;
-  url?: string;
-  headers?: Record<string, string>;
-  closed: boolean;
-} {
-  const handlers = new Map<string, (e: MessageEvent) => void>();
-  const s = {
-    readyState: 1,
-    closed: false,
-    url: undefined as string | undefined,
-    headers: undefined as Record<string, string> | undefined,
-    onerror: null as ((e: Event) => void) | null,
-    close() {
-      s.closed = true;
-    },
-    addEventListener(type: string, cb: (e: MessageEvent) => void) {
-      handlers.set(type, cb);
-    },
-    emit(type: string, data: unknown) {
-      handlers.get(type)?.({ data: JSON.stringify(data) } as MessageEvent);
-    },
-  };
-  return s;
 }
 
 interface FakeSocket {
@@ -156,7 +129,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 function base(fetchImpl: typeof fetch, over: Record<string, unknown> = {}) {
   const store = createStore({ onWarn: () => {} });
   store.set('ids', { profileId: 'p', sessionId: 's' });
-  const streams: ReturnType<typeof fakeStream>[] = [];
+  const clock = { t: NOW };
   const sockets: FakeSocket[] = [];
   const timers: Array<{
     id: number;
@@ -180,19 +153,12 @@ function base(fetchImpl: typeof fetch, over: Record<string, unknown> = {}) {
     store,
     productId,
     fetchImpl,
-    now: () => NOW,
+    now: () => clock.t,
     random: () => 0.5,
     makeSocket: (url: string) => {
       const s = fakeSocket();
       s.url = url;
       sockets.push(s);
-      return s;
-    },
-    makeStream: (url: string, opts: { headers: Record<string, string> }) => {
-      const s = fakeStream();
-      s.url = url;
-      s.headers = opts?.headers;
-      streams.push(s);
       return s;
     },
     setTimer: (cb: () => void, ms: number) => {
@@ -206,7 +172,7 @@ function base(fetchImpl: typeof fetch, over: Record<string, unknown> = {}) {
     },
     ...over,
   };
-  return { store, streams, sockets, timers, productId, deps, active, fire };
+  return { store, sockets, timers, productId, deps, active, fire, clock };
 }
 
 function connect(
@@ -217,13 +183,13 @@ function connect(
   sock.open();
   expect(JSON.parse(sock.sent[0]!)).toEqual({
     id: 1,
-    connect: { token },
+    connect: { data: { sourceToken: SHORT, streamToken: token } },
   });
   sock.emit({ id: 1, connect: connectReply });
 }
 
 describe('startSession with the Centrifugo stream', () => {
-  it('opens the WebSocket from the handshake stream field and does not open the legacy SSE stream', async () => {
+  it('opens the WebSocket from the handshake stream field and opens no SSE', async () => {
     const res = reply();
     const f = vi.fn(async () => new Response(JSON.stringify(res)));
     const t = base(f as unknown as typeof fetch);
@@ -231,11 +197,10 @@ describe('startSession with the Centrifugo stream', () => {
     await flush();
     expect(t.sockets).toHaveLength(1);
     expect(t.sockets[0]!.url).toBe(URL0);
-    expect(t.streams).toHaveLength(0);
     t.sockets[0]!.open();
     expect(JSON.parse(t.sockets[0]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-1' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-1' } },
     });
     expect(f).toHaveBeenCalledTimes(1);
     expect(t.store.get('session')).toEqual({
@@ -257,7 +222,7 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
-  it('keeps the legacy /stream path when stream is absent', async () => {
+  it('handshake without stream opens no SSE; expiry still scheduled', async () => {
     const res = reply();
     delete (res as { stream?: unknown }).stream;
     const f = vi.fn(async () => new Response(JSON.stringify(res)));
@@ -265,12 +230,7 @@ describe('startSession with the Centrifugo stream', () => {
     const h = startSession(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(0);
-    expect(t.streams).toHaveLength(1);
-    expect(t.streams[0]!.url).toBe('https://api.test/stream');
-    expect(t.streams[0]!.headers).toEqual({
-      Authorization: `Source ${SHORT}`,
-      'X-Intempt-Session': 'sess',
-    });
+    expect(t.active().some((x) => x.ms === 570_000)).toBe(true);
     h.stop();
   });
 
@@ -282,14 +242,14 @@ describe('startSession with the Centrifugo stream', () => {
     ['https url', { url: 'https://api.test/x', token: 'j' }],
     ['empty url', { url: '', token: 'j' }],
     ['non-string token', { url: 'wss://api.test/x', token: 123 }],
-  ])('treats malformed stream as legacy: %s', async (_name, stream) => {
+  ])('treats malformed stream as absent, no SSE: %s', async (_name, stream) => {
     const res = reply({ stream });
     const f = vi.fn(async () => new Response(JSON.stringify(res)));
     const t = base(f as unknown as typeof fetch);
     const h = startSession(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(0);
-    expect(t.streams).toHaveLength(1);
+    expect(t.active().some((x) => x.ms === 570_000)).toBe(true);
     h.stop();
   });
 
@@ -308,34 +268,31 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.sockets[0]!.url).toBe(
       'ws://localhost:8000/v1/connection/websocket',
     );
-    expect(t.streams).toHaveLength(0);
     h.stop();
   });
 
-  it('falls back to /v1/stream when the socket constructor throws a SecurityError', async () => {
-    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
-    const t = base(f as unknown as typeof fetch, {
-      makeSocket: () => {
+  it('socket constructor throws SecurityError: no SSE, the WebSocket is retried on backoff', async () => {
+    const makeSocket = vi
+      .fn()
+      .mockImplementationOnce(() => {
         throw new DOMException('blocked', 'SecurityError');
-      },
-    });
+      })
+      .mockImplementation(() => fakeSocket());
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch, { makeSocket });
     const h = startSession(t.deps);
     await flush();
-    expect(t.streams).toHaveLength(1);
-    expect(t.streams[0]!.url).toBe('https://api.test/stream');
-    expect(t.streams[0]!.headers).toEqual({
-      Authorization: `Source ${SHORT}`,
-      'X-Intempt-Session': 'sess',
-    });
+    expect(makeSocket).toHaveBeenCalledTimes(1);
+    const retry = t.active().find((x) => x.ms !== 570_000);
+    expect(retry).toBeDefined();
+    t.fire(retry!.ms);
+    await flush();
+    expect(makeSocket).toHaveBeenCalledTimes(2);
     expect(f).toHaveBeenCalledTimes(1);
-    t.streams[0]!.emit('flags', {
-      flags: { a: { value: true, valueType: 'boolean', experienceId: 1 } },
-    });
-    expect(t.store.get('flags')?.a?.value).toBe(true);
     h.stop();
   });
 
-  it('falls back to /v1/stream when connect is not acknowledged within 5 s', async () => {
+  it('connect not acknowledged within 5 s closes the socket and retries the WebSocket, no SSE', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
     const h = startSession(t.deps);
@@ -345,17 +302,13 @@ describe('startSession with the Centrifugo stream', () => {
     t.fire(5_000);
     await flush();
     expect(sock.closed).toBe(true);
-    expect(t.streams).toHaveLength(1);
-    expect(t.streams[0]!.url).toBe('https://api.test/stream');
-    expect(t.streams[0]!.headers).toMatchObject({
-      Authorization: `Source ${SHORT}`,
-      'X-Intempt-Session': 'sess',
-    });
     expect(t.sockets).toHaveLength(1);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.active().some((x) => x.ms !== 570_000)).toBe(true);
     h.stop();
   });
 
-  it('falls back to /v1/stream when the socket errors before the connect reply', async () => {
+  it('socket errors before the connect reply retry the WebSocket, no SSE', async () => {
     for (const mode of ['error', 'close'] as const) {
       const f = vi.fn(async () => new Response(JSON.stringify(reply())));
       const t = base(f as unknown as typeof fetch);
@@ -364,16 +317,16 @@ describe('startSession with the Centrifugo stream', () => {
       const sock = t.sockets[0]!;
       sock.open();
       if (mode === 'error') sock.onerror?.(new Event('error'));
-      else sock.closeWith(1006);
+      sock.closeWith(1006);
       await flush();
-      expect(t.streams).toHaveLength(1);
-      expect(t.streams[0]!.url).toBe('https://api.test/stream');
-      expect(t.active().some((x) => x.ms === 15_000)).toBe(false);
+      expect(t.sockets).toHaveLength(1);
+      expect(f).toHaveBeenCalledTimes(1);
+      expect(t.active().some((x) => x.ms !== 570_000)).toBe(true);
       h.stop();
     }
   });
 
-  it('renewal handshake refreshes in-band without reopening the socket', async () => {
+  it('second handshake on a live socket stores the token and sends no frame', async () => {
     const first = reply({
       assignments: [a('e1', 'k1', 'v1')],
     });
@@ -397,137 +350,102 @@ describe('startSession with the Centrifugo stream', () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.sockets).toHaveLength(1);
-    expect(t.streams).toHaveLength(0);
     expect(sock.closed).toBe(false);
-    const frames = sock.sent.map((x) => JSON.parse(x));
-    expect(frames).toContainEqual({
-      id: 2,
-      refresh: { token: 'jwt-2' },
-    });
+    expect(sock.sent).toHaveLength(1);
     expect(t.store.get('answers')?.e1?.variantKey).toBe('k2');
     expect(t.store.get('pendingAssignments')).toBeNull();
     expect(t.store.get('flags')?.f?.value).toBe(true);
-    sock.emit({ id: 2, refresh: {} });
-    expect(sock.closed).toBe(false);
     expect(t.active().some((x) => x.ms === 870_000)).toBe(true);
     h.stop();
   });
 
-  it('refresh failure follows documented codes', async () => {
-    const auth = base(
-      vi
-        .fn()
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify(reply({ assignments: [a('e1', 'k1', 'v1')] })),
-          ),
-        )
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify(
-              reply({
-                assignments: [a('e1', 'k3', 'v3')],
-                stream: { url: URL0, token: 'jwt-auth' },
-              }),
-            ),
-          ),
-        )
-        .mockResolvedValueOnce(
-          new Response(
-            JSON.stringify(
-              reply({
-                assignments: [a('e1', 'k3', 'v3')],
-                stream: { url: URL0, token: 'jwt-auth' },
-              }),
-            ),
-          ),
-        ) as unknown as typeof fetch,
-    );
-    const ha = startSession(auth.deps);
-    await flush();
-    const sa = auth.sockets[0]!;
-    connect(sa);
-    auth.fire(570_000);
-    await flush();
-    sa.emit({ id: 2, error: { code: 109 } });
-    await flush();
-    expect(sa.closed).toBe(true);
-    // M2: auth error on a fresh token backs off instead of re-handshaking now.
-    expect(auth.sockets).toHaveLength(1);
-    expect(auth.streams).toHaveLength(0);
-    expect(auth.active().map((x) => x.ms)).toEqual([2_500]);
-    auth.fire(2_500);
-    await flush();
-    expect(auth.sockets).toHaveLength(2);
-    auth.sockets[1]!.open();
-    expect(JSON.parse(auth.sockets[1]!.sent[0]!)).toEqual({
-      id: 1,
-      connect: { token: 'jwt-auth' },
-    });
-    expect(auth.streams).toHaveLength(0);
-    ha.stop();
-
-    const fallback = base(
-      vi
-        .fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify(reply())))
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify(reply())),
-        ) as unknown as typeof fetch,
-    );
-    const hb = startSession(fallback.deps);
-    await flush();
-    const sb = fallback.sockets[0]!;
-    connect(sb);
-    fallback.fire(570_000);
-    await flush();
-    sb.emit({ id: 2, error: { code: 103 } });
-    await flush();
-    expect(sb.closed).toBe(true);
-    expect(fallback.streams).toHaveLength(1);
-    expect(fallback.streams[0]!.url).toBe('https://api.test/stream');
-    hb.stop();
-
-    const resyncFetch = vi
+  it('4401 refusal on a stale token re-handshakes and opens a socket with the new token', async () => {
+    const f = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(reply())))
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify(reply({ stream: { url: URL0, token: 'jwt-2' } })),
         ),
-      ) as unknown as typeof fetch;
-    const resync = base(resyncFetch);
-    const hc = startSession(resync.deps);
+      );
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
     await flush();
-    const sc = resync.sockets[0]!;
-    connect(sc);
-    sc.emit({ disconnect: { code: 3014 } });
-    expect(sc.closed).toBe(true);
-    expect(resync.active().some((x) => x.ms === 15_000)).toBe(true);
-    resync.fire(15_000);
+    const s1 = t.sockets[0]!;
+    connect(s1);
+    t.clock.t = NOW + AUTH_FRESH_MS + 1;
+    s1.closeWith(4401);
     await flush();
-    // M1: the retry reuses the held stream token; no handshake yet.
-    expect(resyncFetch).toHaveBeenCalledTimes(1);
-    expect(resync.sockets).toHaveLength(2);
-    const sr = resync.sockets[1]!;
-    expect(sr.sent).toEqual([]);
-    sr.open();
-    expect(JSON.parse(sr.sent[0]!)).toEqual({
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(2);
+    t.sockets[1]!.open();
+    expect(JSON.parse(t.sockets[1]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-1' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
-    sr.emit({ id: 1, connect: {} });
+    h.stop();
+  });
+
+  it('repeated 4401 on fresh tokens: 3 strikes -> WS retry with a growing delay, no SSE', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
     await flush();
+    const waits: number[] = [];
+    for (let strike = 1; strike <= 3; strike++) {
+      const sock = t.sockets.at(-1)!;
+      if (strike === 1) connect(sock);
+      else sock.open();
+      sock.closeWith(4401);
+      await flush();
+      const wait = t.active().find((x) => x.ms !== 570_000);
+      expect(wait).toBeDefined();
+      waits.push(wait!.ms);
+      t.fire(wait!.ms);
+      await flush();
+    }
+    expect(waits[1]).toBeGreaterThan(waits[0]!);
+    expect(waits[2]).toBeGreaterThan(waits[1]!);
+    expect(t.sockets).toHaveLength(4);
+    h.stop();
+  });
+
+  it('4501 refusal: next handshake opens no socket; session expiry still scheduled', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
     await flush();
-    // One resync handshake after ack refreshes the token in-band.
-    expect(resyncFetch).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(sr.sent.at(-1)!)).toEqual({
-      id: 2,
-      refresh: { token: 'jwt-2' },
-    });
-    expect(resync.sockets).toHaveLength(2);
-    expect(resync.streams).toHaveLength(0);
-    hc.stop();
+    const s1 = t.sockets[0]!;
+    connect(s1);
+    s1.emit({ disconnect: { code: 4501, reason: 'refused' } });
+    expect(s1.closed).toBe(true);
+    expect(t.active().some((x) => x.ms === 570_000)).toBe(true);
+    t.fire(570_000);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(1);
+    expect(t.active().some((x) => x.ms === 570_000)).toBe(true);
+    h.stop();
+  });
+
+  it('4403 on first connect: advance the timer, assert a second handshake and a second socket; the next refusal waits longer', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    t.sockets[0]!.closeWith(4403);
+    await flush();
+    const first = t.active().find((x) => x.ms !== 570_000)!;
+    t.fire(first.ms);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(2);
+    t.sockets[1]!.closeWith(4403);
+    await flush();
+    const second = t.active().find((x) => x.ms !== 570_000)!;
+    expect(second.ms).toBeGreaterThan(first.ms);
+    h.stop();
   });
 
   it('socket close after connect reconnects with the held token after 0-30 s jitter, then one resync refreshes in-band (M1/M3)', async () => {
@@ -571,7 +489,6 @@ describe('startSession with the Centrifugo stream', () => {
       refresh: { token: 'jwt-2' },
     });
     expect(t.sockets).toHaveLength(2);
-    expect(t.streams).toHaveLength(0);
     sock2.closeWith(1006);
     expect(t.active().some((x) => x.ms === 15_000)).toBe(true);
     h.stop();
@@ -904,7 +821,6 @@ describe('startSession with the Centrifugo stream', () => {
     expect(reset!.id).toBeGreaterThan(before);
     t.fire(55_000);
     expect(sock.closed).toBe(true);
-    expect(t.streams).toHaveLength(0);
     expect(t.active().some((x) => x.ms === 15_000)).toBe(true);
     t.fire(15_000);
     await flush();
@@ -917,7 +833,6 @@ describe('startSession with the Centrifugo stream', () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.sockets).toHaveLength(2);
-    expect(t.streams).toHaveLength(0);
     h.stop();
 
     const fallback = base(
@@ -1070,7 +985,6 @@ describe('startSession with the Centrifugo stream', () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
     expect(t.sockets).toHaveLength(1);
-    expect(t.streams).toHaveLength(0);
     expect(t.active().map((x) => x.ms)).toContain(2_500);
     t.fire(2_500);
     await flush();
@@ -1163,13 +1077,11 @@ describe('startSession with the Centrifugo stream', () => {
     s0.closeWith(3500);
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
-    expect(t.streams).toHaveLength(0);
     expect(t.active().map((x) => x.ms)).toEqual([2_500]);
     t.fire(2_500);
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.sockets).toHaveLength(2);
-    expect(t.streams).toHaveLength(0);
     h.stop();
   });
 
@@ -1189,13 +1101,11 @@ describe('startSession with the Centrifugo stream', () => {
     s0.emit({ disconnect: { code: 3500 } });
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
-    expect(t.streams).toHaveLength(0);
     expect(t.active().map((x) => x.ms)).toEqual([2_500]);
     t.fire(2_500);
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.sockets).toHaveLength(2);
-    expect(t.streams).toHaveLength(0);
     h.stop();
   });
 
@@ -1267,7 +1177,6 @@ describe('startSession with the Centrifugo stream', () => {
       s0.closeWith(code);
       await flush();
       expect(f).toHaveBeenCalledTimes(1);
-      expect(t.streams).toHaveLength(0);
       expect(t.active().map((x) => x.ms)).toEqual([2_500]);
       h.stop();
     },
