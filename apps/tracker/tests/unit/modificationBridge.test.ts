@@ -141,6 +141,48 @@ describe('startExposureSender', () => {
     expect(body.exposures[0].experienceId).toBe('e1');
   });
 
+  // Written by another store instance, as a previous view would have left it.
+  const leftByPreviousView = () => {
+    createStore().set('session', {
+      token: 'T0',
+      expiresAt: 'x',
+      clientToken: SHORT,
+    });
+    const f = setup({ handshake: false });
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+    return f;
+  };
+  const tokenOf = (f: ReturnType<typeof setup>) =>
+    (f.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<
+      string,
+      string
+    >;
+
+  it("exposure waits for this load's token", async () => {
+    localStorage.clear();
+    const f = leftByPreviousView();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f).not.toHaveBeenCalled();
+    createStore().set('session', {
+      token: 'T1',
+      expiresAt: 'x',
+      clientToken: SHORT,
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(tokenOf(f)['X-Intempt-Session']).toBe('T1');
+  });
+
+  it('timeout falls back to the stored session', async () => {
+    localStorage.clear();
+    const f = leftByPreviousView();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(f).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(tokenOf(f)['X-Intempt-Session']).toBe('T0');
+  });
+
   it('sends nothing after opt-out, even once the session exists', async () => {
     const f = setup({ optedIn: false });
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });

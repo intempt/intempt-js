@@ -34,10 +34,15 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   // dropping it (CJS-EXPOSE2). Bounded so a visit that never handshakes cannot grow it.
   const held: ExposureDetail[] = [];
   const HELD_MAX = 50;
+  // A session the previous view left behind would report against an old handshake, so wait for
+  // one written by this load (own handshake, or the leader tab's). A reused or follower session
+  // may never be rewritten: after the wait the stored one is used.
+  let awaitingSession = true;
   const send = (detail: ExposureDetail): boolean => {
     const ids = deps.store.get('ids');
     const session = deps.store.get('session');
     if (!ids || !session) return false;
+    if (awaitingSession && !deps.store.writtenThisLoad('session')) return false;
     batcher.add(detail, session.clientToken, session.token, ids);
     return true;
   };
@@ -47,6 +52,10 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   };
   const stopSession = deps.store.subscribe('session', drain);
   const stopIds = deps.store.subscribe('ids', drain);
+  const sessionWait = setTimeout(() => {
+    awaitingSession = false;
+    drain();
+  }, SESSION_WAIT_MS);
   const onExposure = (detail: ExposureDetail): void => {
     if (!deps.isOptedIn()) return;
     if (send(detail)) return;
@@ -59,6 +68,7 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, onExposure);
   claimPendingExposures().forEach(onExposure);
   return () => {
+    clearTimeout(sessionWait);
     releasePendingClaim();
     stopListening();
     stopSession();
@@ -104,6 +114,7 @@ function adoptStoredArms(
   if (adopted.length > 0) stageAssignments(store, adopted);
 }
 
+const SESSION_WAIT_MS = 5000;
 const EXPOSE_BATCH_MAX = 100;
 const EXPOSE_FLUSH_MS = 50;
 
