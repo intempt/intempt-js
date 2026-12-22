@@ -5,6 +5,8 @@ import {
   startIdsSync,
 } from '../../src/modification/shared/coreIds.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
+import { IdentifyModel } from '../../src/intemptJs/models/identify.model.ts';
+import { GroupModel } from '../../src/intemptJs/models/group.model.ts';
 
 function setCookies(profileId: string | null, sessionId: string | null) {
   document.cookie = 'profileId=; Max-Age=0; path=/';
@@ -25,6 +27,20 @@ function stubCore(ids: { profileId?: string; sessionId?: string }) {
     getIds: () => ids,
   };
 }
+
+const identify = (userId?: string) =>
+  document.dispatchEvent(
+    new CustomEvent('intempt:event', {
+      detail: {
+        event: new IdentifyModel({
+          userId: userId!,
+          profileId: 'p1',
+          sessionId: 's1',
+          pageId: 'pg1',
+        }),
+      },
+    }),
+  );
 
 describe('readCoreIds', () => {
   it('reads profile and session ids from the core cookies', () => {
@@ -112,14 +128,67 @@ describe('startIdsSync', () => {
     setCookies('p1', 's2');
     document.dispatchEvent(new CustomEvent('intempt:page'));
     expect(store.get('ids')?.sessionId).toBe('s2');
-    document.dispatchEvent(
-      new CustomEvent('intempt:event', { detail: { event: { userId: 'u9' } } }),
-    );
+    identify('u9');
     expect(store.get('ids')?.userId).toBe('u9');
     stop();
     setCookies('p1', 's3');
     document.dispatchEvent(new CustomEvent('intempt:page'));
     expect(store.get('ids')?.sessionId).toBe('s2');
+  });
+
+  it('keeps the identified user across other events and replaces it on the next identify', () => {
+    setCookies('p1', 's1');
+    const store = createStore();
+    const stop = startIdsSync(store);
+    identify('u1');
+    identify();
+    document.dispatchEvent(new CustomEvent('intempt:page'));
+    expect(store.get('ids')?.userId).toBe('u1');
+    identify('u2');
+    expect(store.get('ids')?.userId).toBe('u2');
+    stop();
+  });
+
+  it('a group event leaves the identified user alone', () => {
+    setCookies('p1', 's1');
+    const store = createStore();
+    const stop = startIdsSync(store);
+    identify('u1');
+    document.dispatchEvent(
+      new CustomEvent('intempt:event', {
+        detail: {
+          event: new GroupModel({
+            accountId: 'a1',
+            profileId: 'p1',
+            sessionId: 's1',
+            pageId: 'pg1',
+          }),
+        },
+      }),
+    );
+    expect(store.get('ids')?.userId).toBe('u1');
+    stop();
+  });
+
+  it('drops the identified user when the profile changes', () => {
+    setCookies('p1', 's1');
+    const store = createStore();
+    const stop = startIdsSync(store);
+    identify('u1');
+    setCookies('p2', 's1');
+    document.dispatchEvent(new CustomEvent('intempt:page'));
+    expect(store.get('ids')).toEqual({ profileId: 'p2', sessionId: 's1' });
+    stop();
+  });
+
+  it('drops the identified user on logOut', () => {
+    setCookies('p1', 's1');
+    const store = createStore();
+    const stop = startIdsSync(store);
+    identify('u1');
+    document.dispatchEvent(new CustomEvent('intempt:logOut'));
+    expect(store.get('ids')).toEqual({ profileId: 'p1', sessionId: 's1' });
+    stop();
   });
 
   it('publishes nothing while the cookies are missing', () => {

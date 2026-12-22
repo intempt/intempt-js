@@ -37,7 +37,9 @@ export function publishIds(
 ): void {
   if (!ids.profileId || !ids.sessionId) return;
   const prev = store.get('ids');
-  const nextUser = userId ?? prev?.userId;
+  // The identified user belongs to one profile: never carry it over to another.
+  const nextUser =
+    userId ?? (prev?.profileId === ids.profileId ? prev?.userId : undefined);
   if (
     prev &&
     prev.profileId === ids.profileId &&
@@ -55,27 +57,43 @@ export function publishIds(
 
 const SYNC_EVENTS = ['intempt:page', 'intempt:identify', 'intempt:event'];
 
+/** The userId the event identifies the visitor with; only `identify` carries one. */
+function identifiedUser(event: unknown): string | undefined {
+  const model = event as
+    { type?: unknown; payload?: Array<{ userId?: unknown }> } | undefined;
+  if (model?.type !== 'identify') return undefined;
+  const userId = model.payload?.[0]?.userId;
+  return typeof userId === 'string' && userId ? userId : undefined;
+}
+
 /**
  * Publishes the ids now and again on every core event that can change them. `intempt:event`
- * carries the identified user on `identify`. Install it BEFORE core starts so the first page
- * event is seen. Returns the unsubscribe function.
+ * carries the identified user on `identify`; `logOut` forgets it. Install it BEFORE core starts
+ * so the first page event is seen. Returns the unsubscribe function.
  */
 export function startIdsSync(store: Store): () => void {
   if (typeof document === 'undefined') return () => {};
   const sync = (e?: Event): void => {
     const ids = readCoreIds();
     if (!ids) return;
-    const event = (
-      e as CustomEvent<{ event?: { userId?: unknown } }> | undefined
-    )?.detail?.event;
-    publishIds(
-      store,
-      ids,
-      typeof event?.userId === 'string' ? event.userId : undefined,
-    );
+    const detail = (e as CustomEvent<{ event?: unknown }> | undefined)?.detail;
+    publishIds(store, ids, identifiedUser(detail?.event));
+  };
+  const logOut = (): void => {
+    const prev = store.get('ids');
+    if (prev?.userId) {
+      store.set('ids', {
+        profileId: prev.profileId,
+        sessionId: prev.sessionId,
+      });
+    }
+    sync();
   };
   sync();
   SYNC_EVENTS.forEach((name) => document.addEventListener(name, sync));
-  return () =>
+  document.addEventListener('intempt:logOut', logOut);
+  return () => {
     SYNC_EVENTS.forEach((name) => document.removeEventListener(name, sync));
+    document.removeEventListener('intempt:logOut', logOut);
+  };
 }
