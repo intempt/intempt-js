@@ -214,7 +214,7 @@ describe('tabLeader', () => {
     });
     expect(await noChannel.start()).toBe('standalone');
     expect(locks.requests).toEqual([]);
-    noChannel.publish({ kind: 'fallback' });
+    noChannel.publish({ kind: 'sync' });
     noChannel.stop();
 
     const throwing = createTabLeader({
@@ -274,8 +274,7 @@ describe('tabLeader', () => {
       type: 'kill',
       payload: { experienceIds: ['e1'] },
     });
-    a.publish({ kind: 'sync', mode: 'ws' });
-    a.publish({ kind: 'fallback' });
+    a.publish({ kind: 'sync' });
     const wire = JSON.stringify(netA.created.flatMap((c) => c.posted));
     expect(wire).not.toContain('jwt-');
     expect(wire).not.toContain('sess');
@@ -360,7 +359,7 @@ describe('tabLeader', () => {
     const aChannel = net.created.at(0)!;
     const bChannel = net.created.at(1)!;
     const bCount = bChannel.posted.length;
-    b.publish({ kind: 'sync', mode: 'ws' });
+    b.publish({ kind: 'sync' });
     expect(bChannel.posted.length).toBe(bCount);
 
     a.publish({ kind: 'state', payload: { ts: 5 } });
@@ -471,8 +470,8 @@ describe('tabLeader', () => {
 
     const cMsgs: RelayMessage[] = [];
     c.onMessage((m) => cMsgs.push(m));
-    b.publish({ kind: 'sync', mode: 'ws' });
-    expect(cMsgs).toEqual([{ kind: 'sync', mode: 'ws' }]);
+    b.publish({ kind: 'sync' });
+    expect(cMsgs).toEqual([{ kind: 'sync' }]);
     b.stop();
     c.stop();
   });
@@ -532,7 +531,7 @@ describe('tabLeader', () => {
     const c = mk();
     await a.start();
     await b.start();
-    a.publish({ kind: 'sync', mode: 'ws' });
+    a.publish({ kind: 'sync' });
     const bMsgs: RelayMessage[] = [];
     const cMsgs: RelayMessage[] = [];
     b.onMessage((m) => bMsgs.push(m));
@@ -542,11 +541,10 @@ describe('tabLeader', () => {
     expect(aChannel.posted.at(-1)).toEqual({
       v: 1,
       k: 'sync',
-      md: 'ws',
       r: 1,
     });
-    expect(bMsgs).toEqual([{ kind: 'sync', mode: 'ws', reply: true }]);
-    expect(cMsgs).toEqual([{ kind: 'sync', mode: 'ws', reply: true }]);
+    expect(bMsgs).toEqual([{ kind: 'sync', reply: true }]);
+    expect(cMsgs).toEqual([{ kind: 'sync', reply: true }]);
     a.stop();
     b.stop();
     c.stop();
@@ -688,7 +686,7 @@ describe('tabLeader', () => {
     expect(aChannel.closed).toBe(true);
     expect(locks.busy).toBe(false);
     const aPosted = aChannel.posted.length;
-    a.publish({ kind: 'sync', mode: 'ws' });
+    a.publish({ kind: 'sync' });
     expect(aChannel.posted.length).toBe(aPosted);
     const roleCount = aRoles.length;
     const bPosted = bChannel.posted.length;
