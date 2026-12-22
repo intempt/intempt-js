@@ -414,6 +414,32 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
+  it('6 refusals in a row: the 4th to 6th go straight to the WS retry with a growing delay', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    const waits: number[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const sock = t.sockets.at(-1)!;
+      sock.open();
+      sock.closeWith(4401);
+      await flush();
+      const active = t.active().map((x) => x.ms);
+      expect(active).toHaveLength(1);
+      waits.push(active[0]!);
+      t.fire(active[0]!);
+      await flush();
+    }
+    // random 0.5. Strikes 1-2: authDelay(0) 2 500, authDelay(1) 5 000. Strike 3 hands over to
+    // the WS retry at attempt 0 (2 500). Strikes 4-6 stay past the limit: no reset, so the
+    // WS retry attempts 1-3 wait 5 000, 10 000, 20 000 (caps 10 s, 20 s, 40 s).
+    expect(waits).toEqual([2_500, 5_000, 2_500, 5_000, 10_000, 20_000]);
+    expect(f).toHaveBeenCalledTimes(7);
+    expect(t.sockets).toHaveLength(7);
+    h.stop();
+  });
+
   it('4501 refusal: next handshake opens no socket; session expiry still scheduled', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
@@ -632,7 +658,7 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
-  it('retry backoff doubles with full jitter up to the 300 s cap and resets after connect', async () => {
+  it('retry backoff doubles with full jitter up to the 300 s cap and resets once a socket stayed up 60 s', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
     const h = startSession(t.deps);
@@ -663,10 +689,12 @@ describe('startSession with the Centrifugo stream', () => {
       await flush();
     }
     expect(t.active().some((x) => x.ms === 150_000)).toBe(true);
-    // A successful attach resets the backoff: the next retry starts again at the first step.
+    // A socket that stayed up WS_RETRY_STABLE_MS (60 s) resets the backoff: the next retry starts
+    // again at the first step. A bare ack does not (see the 3503 test below).
     t.fire(150_000);
     await flush();
     connect(t.sockets.at(-1)!);
+    t.clock.t += 60_000;
     t.sockets.at(-1)!.closeWith(1006);
     t.fire(15_000);
     await flush();
@@ -680,6 +708,32 @@ describe('startSession with the Centrifugo stream', () => {
     t.fire(5_000);
     await flush();
     expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    h.stop();
+  });
+
+  it('ack then terminal close 3503 repeated: the WS retry delay grows; a socket up 60 s starts again at the first step', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
+    const h = startSession(t.deps);
+    await flush();
+    // Each ack is immediately followed by 3503: a bare ack must not reset the WS retry step.
+    for (const delay of [2_500, 5_000, 10_000]) {
+      const sock = t.sockets.at(-1)!;
+      connect(sock);
+      sock.closeWith(3503);
+      await flush();
+      expect(t.active().map((x) => x.ms)).toEqual([delay]);
+      t.fire(delay);
+      await flush();
+    }
+    expect(t.sockets).toHaveLength(4);
+    const stable = t.sockets.at(-1)!;
+    connect(stable);
+    t.clock.t += 60_000;
+    stable.closeWith(3503);
+    await flush();
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    expect(t.sockets).toHaveLength(4);
     h.stop();
   });
 
@@ -1000,16 +1054,9 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
-  it('4401 on a stale token re-handshakes at once; a connect ack resets the strikes (M2)', async () => {
-    let nowMs = NOW;
-    let n = 0;
-    const f = vi.fn(async () => {
-      n += 1;
-      return new Response(
-        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${n}` } })),
-      );
-    });
-    const t = base(f as unknown as typeof fetch, { now: () => nowMs });
+  it('a connect ack does not reset the strikes: the second fresh 4401 still waits 5 s (M2)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    const t = base(f as unknown as typeof fetch);
     const h = startSession(t.deps);
     await flush();
     expect(AUTH_FRESH_MS).toBe(30_000);
@@ -1020,7 +1067,6 @@ describe('startSession with the Centrifugo stream', () => {
     expect(WS_RETRY_MAX_MS).toBe(300_000);
     const s0 = t.sockets[0]!;
     connect(s0);
-    // Fresh 4401 -> backoff, not immediate.
     s0.closeWith(4401);
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
@@ -1030,20 +1076,10 @@ describe('startSession with the Centrifugo stream', () => {
     expect(f).toHaveBeenCalledTimes(2);
     const s1 = t.sockets[1]!;
     connect(s1, 'jwt-2');
-    // Token is now exactly 30 s old: no longer fresh -> immediate re-handshake.
-    nowMs = NOW + AUTH_FRESH_MS;
     s1.closeWith(4401);
     await flush();
-    await flush();
-    expect(f).toHaveBeenCalledTimes(3);
-    expect(t.sockets).toHaveLength(3);
-    expect(t.active().some((x) => x.ms === 2_500)).toBe(false);
-    const s2 = t.sockets[2]!;
-    connect(s2, 'jwt-3');
-    // s2's ack reset the strike counter, so the next fresh 4401 uses the 5 s start.
-    s2.closeWith(4401);
-    await flush();
-    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.active().map((x) => x.ms)).toEqual([5_000]);
     h.stop();
   });
 
@@ -1135,12 +1171,13 @@ describe('startSession with the Centrifugo stream', () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(4);
     expect(t.sockets).toHaveLength(4);
-    // A connect ack resets the strikes for the next failure.
+    // A connect ack does not reset the strikes: the 4th refusal is past the limit and goes to
+    // the WS retry at its second step (attempt 1 = 5 000), not at the auth step.
     const s3 = t.sockets[3]!;
     connect(s3, 'jwt-4');
     s3.closeWith(3500);
     await flush();
-    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    expect(t.active().map((x) => x.ms)).toEqual([5_000]);
     h.stop();
   });
 

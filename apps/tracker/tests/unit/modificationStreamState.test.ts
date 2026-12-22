@@ -198,6 +198,30 @@ describe('stream state apply', () => {
     expect(detail).toMatchObject({ value: false, reason: 'off' });
   });
 
+  it('a state push whose list fields are missing or not arrays leaves those fields unchanged', () => {
+    const store = newStore();
+    applyState(store, { ts: 1, segments: [3], assignments: [] }, NOW);
+    const before = {
+      segments: store.get('segments'),
+      assignments: store.get('assignments'),
+      pendingSegments: store.get('pendingSegments'),
+    };
+    applyState(store, { ts: 2 }, NOW);
+    applyState(
+      store,
+      {
+        ts: 3,
+        segments: 'x',
+        assignments: {},
+        frequency: null,
+      } as unknown as Parameters<typeof applyState>[1],
+      NOW,
+    );
+    expect(store.get('segments')).toEqual(before.segments);
+    expect(store.get('assignments')).toEqual(before.assignments);
+    expect(store.get('pendingSegments')).toEqual(before.pendingSegments);
+  });
+
   it('kill turns a served assignment into control at once and reconciles', () => {
     const store = newStore();
     handshake(store, [a(1, 'k1', 'v1')]);
