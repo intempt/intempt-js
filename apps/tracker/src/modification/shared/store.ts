@@ -51,7 +51,7 @@ export function flagsPageState(): FlagsPageState | null {
   return (holder[FLAGS_PAGE_STATE_KEY] ??= { ready: false, timedOut: false });
 }
 
-/** modification wrote this page's flags map (handshake, or an SSE flags update). */
+/** modification wrote this page's flags map (handshake, or a stream state push). */
 export function markFlagsReady(): void {
   const state = flagsPageState();
   if (state) state.ready = true;
@@ -146,8 +146,8 @@ export interface StoreKeys {
   /** Push state stored for the next navigation or load; never swaps what is on screen. */
   pendingAssignments: Record<string, RawAssignment>;
   /**
-   * True when `pendingAssignments` holds a FULL server set (SSE push or staged
-   * handshake): promotion replaces raw wholesale. Absent/false (incl. legacy
+   * True when `pendingAssignments` holds a FULL server set (state push
+   * or staged handshake): promotion replaces raw wholesale. Absent/false (incl. legacy
    * persisted pending) means a partial delta (bridge adopt): promotion merges.
    */
   pendingAssignmentsFull: boolean;
