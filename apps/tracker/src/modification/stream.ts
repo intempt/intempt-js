@@ -209,6 +209,9 @@ export function startSession(deps: SessionDeps): SessionHandle {
   let wsRetryRecovering = false;
   // Each cycle takes a generation; a cycle superseded by a product change drops its answer.
   let generation = 0;
+  // The identity the last handshake was sent for, set on send rather than on accept: an ids write
+  // that keeps it (a sessionId change, the logOut write without userId) needs no new answer.
+  let sent: { profileId: string; userId?: string } | null = null;
   let requestedProductId: string | null = null;
   const killedIds = new Set<string>();
   const cursor: StateCursor = { lastTs: null };
@@ -517,6 +520,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       closeWs();
       return schedule(POLL_MS);
     }
+    sent = ids;
     const result = await handshake(deps, ids, {
       // Plan 402: a reconnect/resync handshake updates the open page live (not next navigation).
       stage: false,
@@ -542,6 +546,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (!ids) return schedule(POLL_MS);
     // Plan 402: every handshake (including expiry, reconnect and product change) updates the open
     // page live; no staged-for-next-navigation handshake remains on this path.
+    sent = ids;
     const result = await handshake(deps, ids, {
       stage: false,
       productId: requestedProductId,
@@ -567,10 +572,20 @@ export function startSession(deps: SessionDeps): SessionHandle {
       forgotten = true;
       generation += 1;
       session = null;
+      sent = null;
       clearScheduled();
       closeTransports();
     } else if (forgotten) {
       forgotten = false;
+      void cycle();
+    } else if (
+      sent &&
+      (ids.profileId !== sent.profileId ||
+        (ids.userId && ids.userId !== sent.userId))
+    ) {
+      // A new profile reopens the socket (cycle closes it); an identified user needs an answer for them.
+      clearScheduled();
+      session = null;
       void cycle();
     }
   });

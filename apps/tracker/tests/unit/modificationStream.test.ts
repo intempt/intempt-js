@@ -553,6 +553,141 @@ describe('startSession', () => {
     expect(t.streams[0]!.closed).toBe(false);
   });
 
+  // The identity the answer was made for is what re-handshakes, not the ids write itself.
+  const heldAnswer = () => {
+    let release!: (r: Response) => void;
+    const response = new Promise<Response>((r) => {
+      release = r;
+    });
+    return { response, release };
+  };
+  const bodyAt = (f: unknown, call: number) =>
+    JSON.parse(
+      (f as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[
+        call
+      ]![1].body as string,
+    );
+
+  it('identify with a new userId handshakes again with the userId (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(bodyAt(f, 1).identification.userId).toBe('u1');
+  });
+
+  it('an answer still in flight when the identity changes is dropped (C2-IDENTIFY)', async () => {
+    const held1 = heldAnswer();
+    const f = vi
+      .fn()
+      .mockReturnValueOnce(held1.response)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ...ok,
+            token: 'sess2',
+            assignments: [a('e1', 'k2', 'v2')],
+          }),
+        ),
+      );
+    const t = base(f as unknown as typeof fetch);
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    held1.release(
+      new Response(
+        JSON.stringify({
+          ...ok,
+          token: 'sess1',
+          assignments: [a('e1', 'k1', 'v1')],
+        }),
+      ),
+    );
+    await flush();
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('session')?.token).toBe('sess2');
+  });
+
+  it('a profileId change with no logOut re-handshakes (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p2', sessionId: 's' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(bodyAt(f, 1).identification.profileId).toBe('p2');
+  });
+
+  it('identify repeating the same identity, or a sessionId-only write, sends no handshake (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    await flush();
+    t.store.set('ids', { profileId: 'p', sessionId: 's2', userId: 'u1' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('the logOut ids write (same profile, no userId) and its removal send no handshake (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.remove('ids');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sessionId-only write while an identified handshake is held sends no second request (C2-IDENTIFY)', async () => {
+    const held1 = heldAnswer();
+    const f = vi.fn().mockReturnValueOnce(held1.response);
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's2', userId: 'u1' });
+    await flush();
+    held1.release(new Response(JSON.stringify(ok)));
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('logOut then a new visitor handshakes once for the new profile (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.remove('ids');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p2', sessionId: 's3' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(bodyAt(f, 1).identification.profileId).toBe('p2');
+    expect(bodyAt(f, 1).identification.userId).toBeUndefined();
+  });
+
   it('refetches the CDN config on SSE events, coalescing overlapping refreshes', async () => {
     let release: (() => void) | null = null;
     const refreshConfig = vi.fn(
