@@ -142,8 +142,6 @@ export function createCrawlerBotBlockGuard(): (
   // Specific bot/crawler names (no generic terms)
   const BLOCKED_CRAWLER_UA_STRS = [
     // Search Engine Crawlers
-    'ahrefsbot',
-    'ahrefssiteaudit',
     'amazonbot',
     'baiduspider',
     'bingbot',
@@ -153,12 +151,10 @@ export function createCrawlerBotBlockGuard(): (
     'sogou',
     // Bare `yandex` — the spelling mixpanel-js uses — catches YandexBot,
     // YandexImages, YandexMobileBot and every other Yandex crawler in one entry.
-    // The two specific spellings stay so a reader grepping for them still finds them.
     'yandex',
-    'yandexbot',
-    'yandeximages',
+    // Matching is by substring: yandex also covers yandexbot and yandeximages, yahoo! slurp covers
+    // yahoo! slurp china, and ahrefs (below) covers ahrefsbot and ahrefssiteaudit.
     'yahoo! slurp',
-    'yahoo! slurp china',
     'yahooseeker',
 
     // Google-specific crawlers
