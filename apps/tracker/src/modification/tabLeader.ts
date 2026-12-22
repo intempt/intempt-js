@@ -7,8 +7,7 @@ export type RelayMessage =
       type: 'kill' | 'restore';
       payload: Record<string, unknown>;
     }
-  | { kind: 'sync'; mode: 'ws' | 'sse'; reply?: true }
-  | { kind: 'fallback' };
+  | { kind: 'sync'; reply?: true };
 
 export interface BroadcastChannelLike {
   postMessage(data: unknown): void;
@@ -42,7 +41,9 @@ export interface TabLeaderFactory {
 }
 
 export const createTabLeader: TabLeaderFactory = (deps) => {
-  const name = `intempt:stream:${deps.clientToken}`;
+  // v2: a tab running the old protocol must not share a lock or channel with
+  // this one; mixed tabs run independent sockets until the old ones close.
+  const name = `intempt:stream:v2:${deps.clientToken}`;
   const win = deps.win ?? (window as unknown as WindowLike);
   let role: TabRole | null = null;
   let stopped = false;
@@ -50,7 +51,7 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
   let ch: BroadcastChannelLike | null = null;
   let release: (() => void) | null = null;
   let abort: AbortController | null = null;
-  let mode: Record<string, unknown> | null = null;
+  let lastSync: Record<string, unknown> | null = null;
   let roleCb: ((r: TabRole) => void) | null = null;
   let msgCb: ((m: RelayMessage) => void) | null = null;
 
@@ -67,7 +68,9 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
     const d = e.data;
     if (!obj(d) || d.v !== 1) return;
     if (d.k === 'hello') {
-      if (ch && role === 'leader' && mode) ch.postMessage({ ...mode, r: 1 });
+      if (ch && role === 'leader' && lastSync) {
+        ch.postMessage({ ...lastSync, r: 1 });
+      }
       return;
     }
     if (role !== 'follower') return;
@@ -80,15 +83,12 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
               type: d.t,
               payload: d.p,
             }
-          : d.k === 'sync' && (d.md === 'ws' || d.md === 'sse')
+          : d.k === 'sync' && (d.r === undefined || d.r === 1)
             ? {
                 kind: 'sync',
-                mode: d.md,
                 ...(d.r === 1 ? { reply: true } : {}),
               }
-            : d.k === 'fallback'
-              ? { kind: 'fallback' }
-              : null;
+            : null;
     if (m) msgCb?.(m);
   };
 
@@ -128,9 +128,8 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
     if (role !== 'leader' || !ch) return;
     const o: Record<string, unknown> = { v: 1, k: m.kind };
     if ('payload' in m) o.p = m.payload;
-    else mode = o;
+    else lastSync = o;
     if ('type' in m) o.t = m.type;
-    if ('mode' in m) o.md = m.mode;
     ch.postMessage(o);
   };
 
