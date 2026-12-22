@@ -218,12 +218,15 @@ describe('flag errors on a refused handshake (INT-7454)', () => {
     const okD = deps(reply(200, ok) as unknown as typeof fetch);
     expect((await handshake(okD, ids)).status).toBe('ok');
     expect(flagsRequestError()).toBeNull();
+    getSharedStore().set('flagDefs', { k: 'boolean' });
     markFlagsWaitTimedOut();
-    const sdk = make();
+    const errors: FlagError[] = [];
+    const sdk = make({ onFlagError: (e: FlagError) => errors.push(e) });
     await expect(sdk.variationDetail('k', 1)).resolves.toEqual({
       value: 1,
       reason: 'off',
     });
+    expect(errors).toEqual([]);
 
     resetSharedStore();
     vi.spyOn(console, 'error').mockImplementation(() => {});
