@@ -300,12 +300,6 @@ export function promotePending(store: Store): boolean {
     store.remove('pendingAssignmentsFull');
     changed = true;
   }
-  const segments = store.get('pendingSegments');
-  if (segments) {
-    store.set('segments', segments);
-    store.remove('pendingSegments');
-    changed = true;
-  }
   const s = state(store);
   const frequency = store.get('pendingFrequency');
   if (frequency) {
@@ -346,7 +340,6 @@ export function buildContext(
     device: modificationDevice(),
     now,
     timezone,
-    segmentIds: store.get('segments')?.ids ?? [],
   };
 }
 

@@ -395,11 +395,21 @@ describe('handshake request and failure logging', () => {
     expect(consoleSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('applies an answer without a segments field', async () => {
+    const d = deps(
+      reply(200, {
+        token: 't',
+        expiresAt: 'x',
+        assignments: [],
+      }) as unknown as typeof fetch,
+    );
+    expect((await handshake(d, ids)).status).toBe('ok');
+  });
+
   it.each([
     ['a null body', null],
     ['a numeric token', { ...okBody, token: 5 }],
     ['a missing token', { segments: [], assignments: [] }],
-    ['segments that are not a list', { ...okBody, segments: 'x' }],
     ['assignments that are not a list', { ...okBody, assignments: {} }],
   ])('rejects %s as failed without logging or storing', async (_n, body) => {
     captureLogs();
