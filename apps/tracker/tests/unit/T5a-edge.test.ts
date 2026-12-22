@@ -346,7 +346,6 @@ describe('T5a tester edge: client lifecycle', () => {
     expect(reconnectDelays[1]).toBeLessThanOrEqual(1_000);
     expect(reconnectDelays[2]).toBeLessThanOrEqual(2_000);
     expect(handlers.onConnectFailed).toHaveBeenCalledTimes(1);
-    expect(handlers.onConnectFailed).toHaveBeenCalledTimes(1);
     expect(handlers.onReconnect).not.toHaveBeenCalled();
     expect(sockets).toHaveLength(4);
   });

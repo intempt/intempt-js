@@ -296,7 +296,7 @@ describe('T5a-R1 tester: auth error within 30 s of a fresh token', () => {
     h.stop();
   });
 
-  it('an ack between auth failures resets the strikes (auth, ack, auth, auth -> no WS retry)', async () => {
+  it('a bare ack does not reset the strikes: auth, ack, auth, auth -> the 3rd strike goes to the WS retry at 3 s', async () => {
     const k = kit();
     const h = await up(k);
     k.sockets[0]!.closeWith(3500);
@@ -310,7 +310,40 @@ describe('T5a-R1 tester: auth error within 30 s of a fresh token', () => {
     k.sockets[2]!.open();
     k.sockets[2]!.emit({ id: 1, error: { code: 109 } });
     await flush();
-    expect(k.active().map((t) => t.ms)).not.toContain(3_000);
+    expect(k.f).toHaveBeenCalledTimes(3);
+    expect(k.sockets).toHaveLength(3);
+    // Under the old reset-on-ack rule the socket-1 close is strike 1 and this one is strike 2 = 6 s.
+    // Here it is strike 3 -> WS retry at attempt 0 = floor(0.6 x 5 000) = 3 s.
+    expect(k.active().map((t) => t.ms)).toEqual([3_000]);
+    k.fireNext();
+    await flush();
+    expect(k.f).toHaveBeenCalledTimes(4);
+    expect(k.sockets).toHaveLength(4);
+    h.stop();
+  });
+
+  it('a socket up 60 s before the close resets the strikes: the next auth failure is strike 1 (3 s), not strike 2 (6 s)', async () => {
+    const k = kit();
+    const h = await up(k);
+    k.sockets[0]!.closeWith(3500);
+    k.fireNext();
+    await flush();
+    k.sockets[1]!.open();
+    k.sockets[1]!.emit({ id: 1, connect: {} });
+    k.advance(60_000);
+    // The 600 s token less the 30 s expiry skew. The 60 s idle timer is also live, so pick by value.
+    const expiry = k.active().find((t) => t.ms === 570_000);
+    expect(expiry).toBeDefined();
+    expiry!.cleared = true;
+    expiry!.cb();
+    await flush();
+    expect(k.f).toHaveBeenCalledTimes(3);
+    expect(k.sockets).toHaveLength(2);
+    k.sockets[1]!.closeWith(3500);
+    await flush();
+    expect(k.f).toHaveBeenCalledTimes(3);
+    expect(k.sockets).toHaveLength(2);
+    expect(k.active().map((t) => t.ms)).toEqual([3_000]);
     h.stop();
   });
 

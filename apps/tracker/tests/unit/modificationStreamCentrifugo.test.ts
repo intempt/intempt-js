@@ -1058,7 +1058,14 @@ describe('startSession with the Centrifugo stream', () => {
   });
 
   it('a connect ack does not reset the strikes: the second fresh 4401 still waits 5 s (M2)', async () => {
-    const f = vi.fn(async () => new Response(JSON.stringify(reply())));
+    // Each handshake mints its own stream token, so the socket that follows handshake n carries jwt-n.
+    let handshakes = 0;
+    const f = vi.fn(async () => {
+      handshakes += 1;
+      return new Response(
+        JSON.stringify(reply({ stream: { url: URL0, token: `jwt-${handshakes}` } })),
+      );
+    });
     const t = base(f as unknown as typeof fetch);
     const h = startSession(t.deps);
     await flush();
