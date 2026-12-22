@@ -12,7 +12,6 @@ export interface TargetingContext {
   now: Date;
   /** Project timezone (handshake value; payload orgTimezone is only a fallback). */
   timezone: string;
-  segmentIds: number[];
 }
 
 export const ALL_SEGMENTS = -1;
@@ -142,9 +141,6 @@ export function matchesTargeting(
   t: TargetingFields,
   ctx: TargetingContext,
 ): boolean {
-  if (t.segmentId !== ALL_SEGMENTS && !ctx.segmentIds.includes(t.segmentId)) {
-    return false;
-  }
   if (t.device && t.device !== 'all' && t.device !== ctx.device) return false;
   if (!matchesUrl(t.urlConditions, ctx.url)) return false;
   if (t.timeWindow && !inTimeWindow(t.timeWindow, ctx.now, ctx.timezone)) {

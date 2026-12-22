@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   applyHandshake,
-  applySegments,
   getAssignment,
   mergeAssignments,
   replaceStagedAssignments,
@@ -44,9 +43,8 @@ beforeEach(() => {
 });
 
 describe('applyHandshake', () => {
-  it('stores exactly the handshake assignments and segments', () => {
+  it('stores exactly the handshake assignments', () => {
     applyHandshake(store, res(), 100);
-    expect(store.get('segments')).toEqual({ ids: [1, 2], at: 100 });
     expect(store.get('answers')).toEqual({
       e1: { variantKey: 'k1', at: 100 },
       e2: { variantKey: null, at: 100 },
@@ -119,7 +117,6 @@ describe('applyHandshake', () => {
       store,
       res({
         assignments: [a('e9', 'k9', 'v9')],
-        segments: [4],
         timezone: 'Asia/Tbilisi',
         frequency: [{ displayableId: 'ed:e9', once: true }],
       }),
@@ -131,7 +128,6 @@ describe('applyHandshake', () => {
       e2: { variantKey: null, at: 100 },
     });
     expect(Object.keys(store.get('pendingAssignments') ?? {})).toEqual(['e9']);
-    expect(store.get('pendingSegments')).toEqual({ ids: [4], at: 200 });
     expect(store.get('pendingFrequency')).toEqual([
       { displayableId: 'ed:e9', once: true },
     ]);
@@ -142,7 +138,6 @@ describe('applyHandshake', () => {
     // replaces raw wholesale, so ids it omits (e1, e2 here) are dropped (S3).
     // Before S3 this promoted as a merge and kept e1/e2.
     expect(Object.keys(store.get('answers') ?? {})).toEqual(['e9']);
-    expect(store.get('segments')).toEqual({ ids: [4], at: 200 });
     expect(store.get('timezone')).toBe('Asia/Tbilisi');
     expect(store.get('pendingAssignments')).toBeNull();
   });
@@ -185,12 +180,7 @@ describe('mergeAssignments (SSE)', () => {
   });
 });
 
-describe('applySegments and getAssignment', () => {
-  it('writes the segment set with a timestamp', () => {
-    applySegments(store, [4], 9);
-    expect(store.get('segments')).toEqual({ ids: [4], at: 9 });
-  });
-
+describe('getAssignment', () => {
   it('returns null for an experience with no assignment', () => {
     expect(getAssignment(store, 'nope')).toBeNull();
   });

@@ -3,7 +3,6 @@ import type { Store } from './shared/store.ts';
 import {
   applyAssignmentSetLive,
   applyFlags,
-  applySegments,
   type Assignment,
   type FrequencySeed,
   type HandshakeResponse,
@@ -77,17 +76,11 @@ export function attachStream(
 ): void {
   stream.addEventListener('segments', (e) => {
     const d = parse<{
-      segments?: number[];
       arms?: Assignment[];
       frequency?: FrequencySeed[];
     }>(e);
     if (!d) return;
     let needsReconcile = false;
-    if (Array.isArray(d.segments)) {
-      applySegments(store, d.segments, now());
-      store.remove('pendingSegments');
-      needsReconcile = true;
-    }
     if (Array.isArray(d.frequency)) {
       applyFrequencySeeds(store, d.frequency);
       store.remove('pendingFrequency');
