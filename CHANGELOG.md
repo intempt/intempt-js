@@ -1,14 +1,14 @@
 # Changelog
 
-## 7.1.0 — 2026-12-22
+## 8.0.0 — 2026-12-22
 
 ### Changed (behaviour)
 
-- **Experiences and flags come from `/optimization/handshake`**, not choose-web: the SDK no
+- **BREAKING: experiences and flags come from `/optimization/handshake`**, not choose-web: the SDK no
   longer calls `choose-web`. It evaluates targeting, priority and frequency in the browser,
   sends the `clientTargeting` capability on handshake, and re-handshakes when the source's
   product (`pagePatterns`) changes. The project index fetch is removed (ALL source scope removed).
-- **Live updates over the Centrifugo WebSocket stream**, with leader-tab coordination; kills
+- **BREAKING: live updates over the Centrifugo WebSocket stream**, with leader-tab coordination; kills
   come from the per-source `sdk-s` channel.
 - Rendered variant bodies apply live through a safe sanitizer; payloads refresh live behind a
   CDN payload guard.

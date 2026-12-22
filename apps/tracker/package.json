@@ -1,6 +1,6 @@
 {
   "name": "intemptjs",
-  "version": "7.1.0",
+  "version": "8.0.0",
   "description": "Intempt JS SDK \u2014 event tracking, identity, and DOM-level experience delivery for the browser.",
   "keywords": [
     "intempt",
