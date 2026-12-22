@@ -1,24 +1,34 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handshake, waitForIds } from '../../src/modification/handshake.ts';
 import {
   configureLogger,
   resetLogger,
   type DiagnosticRecord,
 } from '../../src/shared/logger/logger.ts';
-import { createStore } from '../../src/modification/shared/store.ts';
+import {
+  createStore,
+  flagsRequestError,
+  resetSharedStore,
+} from '../../src/modification/shared/store.ts';
 
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
+const SOURCE = '1936997015825154048';
 const records: DiagnosticRecord[] = [];
 const captureLogs = () => {
   records.length = 0;
   configureLogger({ sink: (r) => records.push(r) });
 };
-afterEach(() => resetLogger());
+beforeEach(() => resetSharedStore());
+afterEach(() => {
+  resetLogger();
+  resetSharedStore();
+});
 
 const ids = { profileId: 'p1', sessionId: 's1' };
-const deps = (fetchImpl: typeof fetch) => ({
+const deps = (fetchImpl: typeof fetch, sourceId: string = SOURCE) => ({
   api: 'https://api.test',
   clientToken: SHORT,
+  sourceId,
   store: createStore(),
   fetchImpl,
   now: () => 1000,
@@ -294,15 +304,63 @@ describe('handshake request and failure logging', () => {
     expect(JSON.parse(init.body as string).clientTargeting).toBe(true);
   });
 
-  it('logs the status of a refused handshake', async () => {
+  it('logs and records an auth refusal once per page naming the source, never the token', async () => {
     captureLogs();
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const d = deps(reply(401, okBody) as unknown as typeof fetch);
     expect(await handshake(d, ids)).toEqual({ status: 'failed' });
     expect(d.store.get('session')).toBeNull();
-    expect(records.map((r) => r.message)).toEqual(['handshake answered 401']);
+    expect(flagsRequestError()).toEqual({ kind: 'auth', status: 401 });
+    expect(records).toEqual([]);
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
+    const line = String(consoleSpy.mock.calls[0][0]);
+    expect(line).toContain(SOURCE);
+    expect(line).toContain('401');
+    expect(line).not.toContain(SHORT);
+
+    expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('logs a network failure with its error', async () => {
+  it('redacts the token when the source id is absent or empty', async () => {
+    for (const sourceId of ['', '   ']) {
+      resetSharedStore();
+      const consoleSpy = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const d = deps(reply(403, okBody) as unknown as typeof fetch, sourceId);
+      expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+      expect(flagsRequestError()).toEqual({ kind: 'auth', status: 403 });
+      const line = String(consoleSpy.mock.calls[0]?.[0]);
+      expect(line).toContain(`****${SHORT.slice(-4)}`);
+      expect(line).not.toContain(SHORT);
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    [400, 'bad_request'],
+    [404, 'bad_request'],
+    [500, 'server'],
+    [503, 'server'],
+  ] as const)(
+    'records a %i refusal as %s without the auth log',
+    async (status, kind) => {
+      captureLogs();
+      const consoleSpy = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const d = deps(reply(status, okBody) as unknown as typeof fetch);
+      expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+      expect(flagsRequestError()).toEqual({ kind, status });
+      expect(consoleSpy).not.toHaveBeenCalled();
+      expect(records.map((r) => r.message)).toEqual([
+        `handshake answered ${status}`,
+      ]);
+    },
+  );
+
+  it('logs a network failure with its error and records the network kind', async () => {
     captureLogs();
     const boom = new Error('offline');
     const d = deps(
@@ -311,11 +369,30 @@ describe('handshake request and failure logging', () => {
       }) as unknown as typeof fetch,
     );
     expect(await handshake(d, ids)).toEqual({ status: 'failed' });
+    expect(flagsRequestError()).toEqual({ kind: 'network' });
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
       message: 'handshake failed',
       detail: boom,
     });
+  });
+
+  it('clears the failure state on a successful handshake and on a bot answer', async () => {
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refused = deps(reply(401, okBody) as unknown as typeof fetch);
+    await handshake(refused, ids);
+    expect(flagsRequestError()).toEqual({ kind: 'auth', status: 401 });
+
+    const ok = deps(reply(200, okBody) as unknown as typeof fetch);
+    expect((await handshake(ok, ids)).status).toBe('ok');
+    expect(flagsRequestError()).toBeNull();
+
+    await handshake(refused, ids);
+    expect(flagsRequestError()).toEqual({ kind: 'auth', status: 401 });
+    const bot = deps(reply(200, { token: null }) as unknown as typeof fetch);
+    expect(await handshake(bot, ids)).toEqual({ status: 'bot' });
+    expect(flagsRequestError()).toBeNull();
+    expect(consoleSpy).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -329,6 +406,7 @@ describe('handshake request and failure logging', () => {
     const d = deps(reply(200, body) as unknown as typeof fetch);
     expect(await handshake(d, ids)).toEqual({ status: 'failed' });
     expect(d.store.get('session')).toBeNull();
+    expect(flagsRequestError()).toEqual({ kind: 'parse' });
     expect(records).toEqual([]);
   });
 });

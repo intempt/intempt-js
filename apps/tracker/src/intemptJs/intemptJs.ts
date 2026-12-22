@@ -142,7 +142,18 @@ export class IntemptJs extends IntemptJsGuard {
 
     // Experiences and flags reach the page through the handshake and the stream (CJS-6), so
     // there is no per-load request here.
-    this._flags = new TokenFlags(() => this.isUserOptIn());
+    this._flags = new TokenFlags(
+      () => this.isUserOptIn(),
+      (error) => this._reportFlagError(error),
+    );
+  }
+
+  private _reportFlagError(error: FlagError): void {
+    try {
+      this._config.onFlagError?.(error);
+    } catch (hookError) {
+      log.error('onFlagError listener threw', hookError);
+    }
   }
 
   /**
