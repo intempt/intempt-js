@@ -289,7 +289,10 @@ describe('startSession', () => {
     const h = startSession(t.deps);
     await flush();
     h.stop();
-    expect(cleared).toEqual([t.timers.at(-1)!.id]);
+    // The socket's 5 s connect timer and the pending expiry timer are both live at stop.
+    const connectTimer = t.timers.find((x) => x.ms === 5_000)!;
+    const expiry = t.timers.find((x) => x.ms !== 5_000)!;
+    expect(new Set(cleared)).toEqual(new Set([connectTimer.id, expiry.id]));
 
     const bot = vi.fn(
       async () =>
@@ -312,7 +315,7 @@ describe('startSession', () => {
     expect(none).toEqual([]);
   });
 
-  it('cancels the pending expiry timer when a 4401 refusal schedules a re-handshake', async () => {
+  it('a 4401 refusal clears the socket connect timer and cancels the pending expiry timer', async () => {
     const cleared: unknown[] = [];
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch, {
@@ -320,9 +323,10 @@ describe('startSession', () => {
     });
     startSession(t.deps);
     await flush();
-    const expiry = t.timers.at(-1)!;
+    const connectTimer = t.timers.find((x) => x.ms === 5_000)!;
+    const expiry = t.timers.find((x) => x.ms !== 5_000)!;
     t.sockets[0]!.closeWith(4401);
-    expect(cleared).toEqual([expiry.id]);
+    expect(new Set(cleared)).toEqual(new Set([connectTimer.id, expiry.id]));
   });
 
   it('sends no handshake until the visitor is opted in, then handshakes on the next poll', async () => {

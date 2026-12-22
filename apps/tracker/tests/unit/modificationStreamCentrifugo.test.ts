@@ -401,9 +401,16 @@ describe('startSession with the Centrifugo stream', () => {
       t.fire(wait!.ms);
       await flush();
     }
-    expect(waits[1]).toBeGreaterThan(waits[0]!);
-    expect(waits[2]).toBeGreaterThan(waits[1]!);
+    // random 0.5: strike 1 authDelay(0) = 2 500; strike 2 authDelay(1) = 5 000; strike 3 hits
+    // AUTH_STRIKE_LIMIT and hands over to scheduleWsRetry at attempt 0 = 2 500 (not 5 000).
+    expect(waits).toEqual([2_500, 5_000, 2_500]);
     expect(t.sockets).toHaveLength(4);
+    // The WS retry raised its step to 5 000: a pre-ack 3503 on the retry socket waits 5 000.
+    const retry = t.sockets[3]!;
+    retry.open();
+    retry.closeWith(3503);
+    await flush();
+    expect(t.active().map((x) => x.ms)).toEqual([5_000]);
     h.stop();
   });
 
@@ -1040,7 +1047,7 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
-  it('pre-ack close 3500 is not an auth error: WS retry after 0-5 s, no SSE', async () => {
+  it('pre-ack close 3500 is an auth strike: the handshake repeats after 2.5 s, no SSE', async () => {
     let n = 0;
     const f = vi.fn(async () => {
       n += 1;
@@ -1064,7 +1071,7 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
-  it('pre-ack disconnect frame 3500 is not an auth error: WS retry, no SSE', async () => {
+  it('pre-ack disconnect frame 3500 is an auth strike: the handshake repeats after 2.5 s, no SSE', async () => {
     let n = 0;
     const f = vi.fn(async () => {
       n += 1;
@@ -1088,7 +1095,7 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
-  it('three pre-ack 3500 failures keep retrying the WebSocket with doubling backoff, no SSE', async () => {
+  it('three pre-ack 3500 auth strikes: 2.5 s, 5 s, then the strike limit retries the WebSocket at 2.5 s, no SSE', async () => {
     let n = 0;
     const f = vi.fn(async () => {
       n += 1;
@@ -1117,17 +1124,18 @@ describe('startSession with the Centrifugo stream', () => {
     t.fire(5_000);
     await flush();
     expect(f).toHaveBeenCalledTimes(3);
-    // Failure 3: doubled again -> 10 s delay; no stream is opened.
+    // Failure 3 is the third strike: AUTH_STRIKE_LIMIT hands over to the WS retry at its
+    // first step (2 500 at random 0.5), not at the strike step (10 000 is never reached).
     const s2 = t.sockets[2]!;
     s2.open();
     s2.closeWith(3500);
     await flush();
-    expect(t.active().map((x) => x.ms)).toEqual([10_000]);
-    t.fire(10_000);
+    expect(t.active().map((x) => x.ms)).toEqual([2_500]);
+    t.fire(2_500);
     await flush();
     expect(f).toHaveBeenCalledTimes(4);
     expect(t.sockets).toHaveLength(4);
-    // A connect ack resets the backoff for the next failure.
+    // A connect ack resets the strikes for the next failure.
     const s3 = t.sockets[3]!;
     connect(s3, 'jwt-4');
     s3.closeWith(3500);
