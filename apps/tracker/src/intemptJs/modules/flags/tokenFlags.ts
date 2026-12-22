@@ -1,12 +1,14 @@
 import type {
   FlagContext,
   FlagDetail,
+  FlagError,
   FlagErrorCode,
   FlagReadOptions,
   FlagReason,
 } from '../../types/intemptJs.types.ts';
 import {
   flagsPageState,
+  flagsRequestError,
   getSharedStore,
   markFlagsWaitTimedOut,
 } from '../../../modification/shared/store.ts';
@@ -28,7 +30,21 @@ export const FLAG_WAIT_MS = 2000;
 export class TokenFlags {
   private readonly exposed = new Set<string>();
 
-  constructor(private readonly optedIn: () => boolean) {}
+  constructor(
+    private readonly optedIn: () => boolean,
+    private readonly reportError?: (error: FlagError) => void,
+  ) {}
+
+  /** A failed flag request only falls back to an error while no flags map was ever served here. */
+  private requestFailed(key: string | null): FlagError | null {
+    const failure = flagsRequestError();
+    if (!failure || flagsPageState()?.ready === true) return null;
+    return {
+      key,
+      kind: failure.kind,
+      ...(failure.status !== undefined ? { status: failure.status } : {}),
+    };
+  }
 
   load(): void {}
   pause(): void {}
@@ -72,6 +88,11 @@ export class TokenFlags {
     if (!this.optedIn()) return { value: defaultValue, reason: 'off' };
     await this.ready();
     if (!this.optedIn()) return { value: defaultValue, reason: 'off' };
+    const failed = this.requestFailed(key);
+    if (failed) {
+      this.reportError?.(failed);
+      return { value: defaultValue, reason: 'error', error: failed };
+    }
     const store = getSharedStore();
     const served = store.get('flags')?.[key];
     const declared = store.get('flagDefs')?.[key];
@@ -114,6 +135,11 @@ export class TokenFlags {
     if (!this.optedIn()) return {};
     await this.ready();
     if (!this.optedIn()) return {};
+    const failed = this.requestFailed(null);
+    if (failed) {
+      this.reportError?.(failed);
+      return {};
+    }
     return this.snapshot();
   }
 

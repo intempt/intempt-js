@@ -26,9 +26,24 @@ export const STORE_BUS_EVENT = 'intempt:store';
  */
 export const FLAGS_PAGE_STATE_KEY = '__intemptFlagsPage';
 
+export type FlagRequestErrorKind =
+  | 'auth'
+  | 'bad_request'
+  | 'server'
+  | 'timeout'
+  | 'network'
+  | 'parse';
+
+export interface FlagRequestError {
+  kind: FlagRequestErrorKind;
+  status?: number;
+}
+
 export interface FlagsPageState {
   ready: boolean;
   timedOut: boolean;
+  requestError?: FlagRequestError | null;
+  authRefusalLogged?: boolean;
 }
 
 /** Null on a server render (no window), where flag reads never wait. */
@@ -51,6 +66,15 @@ export function markFlagsReady(): void {
 export function markFlagsWaitTimedOut(): void {
   const state = flagsPageState();
   if (state) state.timedOut = true;
+}
+
+export function flagsRequestError(): FlagRequestError | null {
+  return flagsPageState()?.requestError ?? null;
+}
+
+export function setFlagsRequestError(error: FlagRequestError | null): void {
+  const state = flagsPageState();
+  if (state) state.requestError = error;
 }
 
 export type StoreRole = 'tracker' | 'modification';

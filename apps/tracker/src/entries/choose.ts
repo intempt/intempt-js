@@ -190,6 +190,7 @@ export async function init({
         ? startSession({
             api,
             clientToken: token,
+            sourceId: body.sourceId,
             store,
             productId,
             isOptedIn: () => core()?.isUserOptIn?.() ?? false,
