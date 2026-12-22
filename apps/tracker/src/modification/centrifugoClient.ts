@@ -14,7 +14,8 @@ export interface CentrifugoHandlers {
   onState(type: string, payload: Record<string, unknown>): void;
   onSource(type: string, payload: Record<string, unknown>): void;
   onAuthError(): void;
-  onConnectFailed(retryWs: boolean): void;
+  onConnectFailed(): void;
+  onRefused(): void;
   onConnected?: () => void;
   onReconnect(): void;
 }
@@ -30,9 +31,9 @@ export interface CentrifugoDeps {
 
 export interface CentrifugoClient {
   readonly connected: boolean;
-  readonly token: string;
-  connect(url: string, token: string): void;
-  refresh(token: string): void;
+  readonly streamToken: string;
+  connect(url: string, streamToken: string, sourceToken: string): void;
+  setStreamToken(token: string): void;
   close(): void;
 }
 
@@ -45,8 +46,17 @@ export const RECONNECT_WINDOW_MS = 30_000;
 export const BACKOFF_START_MS = 1000;
 export const BACKOFF_MAX_MS = 60_000;
 
+export const REFUSED_CODE = 4501;
+export const ORIGIN_REFUSED_CODE = 4403;
+
 export function isAuthErrorCode(code: number): boolean {
-  return code === 101 || code === 109 || code === 110 || code === 3500;
+  return (
+    code === 101 ||
+    code === 109 ||
+    code === 110 ||
+    code === 3500 ||
+    code === 4401
+  );
 }
 
 export function isReconnectCode(code: number): boolean {
@@ -96,9 +106,8 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
   let failStreak = 0;
   let reconnectStartedAt = 0;
   let ackIsReconnect = false;
-  let nextId = 2;
-  let pendingRefreshId: number | null = null;
   let heldToken = '';
+  let sourceToken = '';
   let idleMs = WS_IDLE_TIMEOUT_MS;
   let connectTimer: unknown = null;
   let idleTimer: unknown = null;
@@ -115,7 +124,6 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     const s = sock;
     sock = null;
     connected = false;
-    pendingRefreshId = null;
     if (s) {
       s.onopen = null;
       s.onmessage = null;
@@ -152,7 +160,12 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     sock = s;
     s.onopen = () => {
       if (stopped || sock !== s) return;
-      s.send(JSON.stringify({ id: 1, connect: { token: heldToken } }));
+      s.send(
+        JSON.stringify({
+          id: 1,
+          connect: { data: { sourceToken, streamToken: heldToken } },
+        }),
+      );
     };
     s.onmessage = (e) => {
       if (stopped || sock !== s) return;
@@ -175,26 +188,12 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     };
     s.onclose = (e) => {
       if (stopped || sock !== s) return;
-      if (!connected) {
-        const code = typeof e.code === 'number' ? e.code : 0;
-        if (isAuthErrorCode(code)) {
-          stopWith(handlers.onAuthError);
-          return;
-        }
-        failAttempt();
-        return;
-      }
       const code = typeof e.code === 'number' ? e.code : 0;
-      const kind = classifyDisconnect(code, e.reason);
-      if (kind === 'auth') {
-        stopWith(handlers.onAuthError);
+      if (!connected) {
+        if (!preAckRefusal(code)) failAttempt();
         return;
       }
-      if (kind === 'reconnect') {
-        beginReconnect();
-        return;
-      }
-      stopWith(() => handlers.onConnectFailed(false));
+      applyDisconnect(classifyDisconnect(code, e.reason));
     };
     s.onerror = () => {
       if (stopped || sock !== s) return;
@@ -210,7 +209,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
   const reconnectAttempt = () => {
     if (stopped) return;
     if (now() - reconnectStartedAt >= RECONNECT_WINDOW_MS) {
-      stopWith(() => handlers.onConnectFailed(true));
+      stopWith(handlers.onConnectFailed);
       return;
     }
     openSocket(url, true);
@@ -250,13 +249,13 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
         failStreak >= RECONNECT_FAIL_LIMIT ||
         now() - reconnectStartedAt >= RECONNECT_WINDOW_MS
       ) {
-        stopWith(() => handlers.onConnectFailed(true));
+        stopWith(handlers.onConnectFailed);
       } else {
         scheduleReconnect();
       }
       return;
     }
-    stopWith(() => handlers.onConnectFailed(false));
+    stopWith(handlers.onConnectFailed);
   }
 
   const resetIdle = () => {
@@ -269,37 +268,50 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     }, idleMs);
   };
 
+  // Codes that answer a connect come first; each one ends in a single handler.
+  const preAckRefusal = (code: number): boolean => {
+    if (code === REFUSED_CODE) {
+      stopWith(handlers.onRefused);
+      return true;
+    }
+    if (code === ORIGIN_REFUSED_CODE) {
+      stopWith(handlers.onConnectFailed);
+      return true;
+    }
+    if (isAuthErrorCode(code)) {
+      stopWith(handlers.onAuthError);
+      return true;
+    }
+    return false;
+  };
+
   const classifyDisconnect = (
     code: number,
     reason?: string,
-  ): 'auth' | 'reconnect' | 'fail' => {
+  ): 'refused' | 'auth' | 'reconnect' | 'fail' => {
+    if (code === REFUSED_CODE) return 'refused';
     if (isAuthErrorCode(code)) return 'auth';
+    if (code === ORIGIN_REFUSED_CODE) return 'fail';
     const advice = parseReason(reason);
     if (advice === false) return 'fail';
     if (advice === true) return 'reconnect';
     return isReconnectCode(code) ? 'reconnect' : 'fail';
   };
 
+  const applyDisconnect = (kind: 'refused' | 'auth' | 'reconnect' | 'fail') => {
+    if (kind === 'refused') stopWith(handlers.onRefused);
+    else if (kind === 'auth') stopWith(handlers.onAuthError);
+    else if (kind === 'reconnect') beginReconnect();
+    else stopWith(handlers.onConnectFailed);
+  };
+
   const onDisconnectFrame = (d: Record<string, unknown>) => {
     const code = typeof d.code === 'number' ? d.code : 0;
     if (!connected) {
-      if (isAuthErrorCode(code)) {
-        stopWith(handlers.onAuthError);
-        return;
-      }
-      failAttempt();
+      if (!preAckRefusal(code)) failAttempt();
       return;
     }
-    const kind = classifyDisconnect(code);
-    if (kind === 'auth') {
-      stopWith(handlers.onAuthError);
-      return;
-    }
-    if (kind === 'reconnect') {
-      beginReconnect();
-      return;
-    }
-    stopWith(() => handlers.onConnectFailed(false));
+    applyDisconnect(classifyDisconnect(code));
   };
 
   const onConnectOk = (connect: Record<string, unknown>) => {
@@ -322,30 +334,10 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
   };
 
   const onReplyError = (id: number, error: Record<string, unknown>) => {
+    if (id !== 1) return;
     const code = typeof error.code === 'number' ? error.code : 0;
-    if (id === 1) {
-      if (isAuthErrorCode(code)) {
-        stopWith(handlers.onAuthError);
-        return;
-      }
-      if (reconnectMode) {
-        failAttempt();
-        return;
-      }
-      stopWith(() => handlers.onConnectFailed(false));
-      return;
-    }
-    if (pendingRefreshId !== null && id === pendingRefreshId) {
-      pendingRefreshId = null;
-      if (isAuthErrorCode(code)) {
-        stopWith(handlers.onAuthError);
-        return;
-      }
-      if (isReconnectCode(code)) {
-        beginReconnect();
-        return;
-      }
-      stopWith(() => handlers.onConnectFailed(false));
+    if (!connected && !preAckRefusal(code)) {
+      failAttempt();
     }
   };
 
@@ -380,37 +372,26 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
       onReplyError(f.id, f.error);
       return;
     }
-    if (f.id === 1) {
-      if (obj(f.connect)) onConnectOk(f.connect);
-      return;
-    }
-    if (
-      pendingRefreshId !== null &&
-      f.id === pendingRefreshId &&
-      obj(f.refresh)
-    ) {
-      pendingRefreshId = null;
-    }
+    if (f.id === 1 && obj(f.connect)) onConnectOk(f.connect);
   };
 
-  const connect = (socketUrl: string, token: string) => {
+  // The stored stream token is read when the frame is built, so every
+  // reconnect sends the newest one.
+  const connect = (socketUrl: string, streamToken: string, src: string) => {
     if (stopped) return;
     reconnectTimer = clr(reconnectTimer);
     teardown();
     url = socketUrl;
-    heldToken = token;
+    heldToken = streamToken;
+    sourceToken = src;
     reconnectMode = false;
     attempt = 0;
     failStreak = 0;
     openSocket(socketUrl, false);
   };
 
-  const refresh = (token: string) => {
+  const setStreamToken = (token: string) => {
     heldToken = token;
-    if (stopped || !connected || !sock) return;
-    const id = nextId++;
-    pendingRefreshId = id;
-    sock.send(JSON.stringify({ id, refresh: { token } }));
   };
 
   const close = () => {
@@ -423,11 +404,11 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     get connected() {
       return connected;
     },
-    get token() {
+    get streamToken() {
       return heldToken;
     },
     connect,
-    refresh,
+    setStreamToken,
     close,
   };
 }

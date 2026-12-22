@@ -264,7 +264,7 @@ export function mergeAssignments(
   reconcile(store, now);
 }
 
-/** SSE/bridge push path: merge into pending state for the next navigation or page load. */
+/** Bridge adopt path (bridge.ts): merge into pending state for the next navigation or page load. */
 export function stageAssignments(
   store: Store,
   assignments: Assignment[],
@@ -279,8 +279,8 @@ export function stageAssignments(
 }
 
 /**
- * SSE full-set path (C-5.3): the server sends the visitor's FULL assignment
- * set each time (segments event `arms`, assignments event `assignments`),
+ * Full-set path (C-5.3): the server sends the visitor's FULL assignment
+ * set each time,
  * so pending is replaced wholesale — an id absent from the set is dropped,
  * mirroring `stageSegments`. The partial adopt path above stays a merge:
  * arrival order decides between them, never timestamp arbitration (S3).

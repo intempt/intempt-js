@@ -93,6 +93,7 @@ function clientSetup() {
     onSource: vi.fn(),
     onAuthError: vi.fn(),
     onConnectFailed: vi.fn(),
+    onRefused: vi.fn(),
     onReconnect: vi.fn(),
   };
   const client = createCentrifugoClient({
@@ -107,7 +108,7 @@ function clientSetup() {
     random: () => 0.5,
   });
   const ack = (connect: Record<string, unknown> = {}) => {
-    client.connect(URL0, 'jwt');
+    client.connect(URL0, 'jwt', 'src');
     const s = sockets.at(-1)!;
     s.open();
     s.emit({ id: 1, connect });
@@ -167,7 +168,7 @@ describe('T5a tester edge: client close codes after ack', () => {
     s.emit({ disconnect: {} });
     expect(t.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
     const u = clientSetup();
-    u.client.connect(URL0, 'jwt');
+    u.client.connect(URL0, 'jwt', 'src');
     u.sockets[0]!.open();
     u.sockets[0]!.emit({ disconnect: { code: 3000 } });
     expect(u.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
@@ -188,7 +189,7 @@ describe('T5a tester edge: client lifecycle', () => {
 
   it('close() before ack: late open/ack/close from the old socket are inert, no handler fires', () => {
     const t = clientSetup();
-    t.client.connect(URL0, 'jwt');
+    t.client.connect(URL0, 'jwt', 'src');
     const s = t.sockets[0]!;
     t.client.close();
     s.open();
@@ -202,14 +203,14 @@ describe('T5a tester edge: client lifecycle', () => {
   it('connect() after close() is a no-op (client is one-shot)', () => {
     const t = clientSetup();
     t.client.close();
-    t.client.connect(URL0, 'jwt');
+    t.client.connect(URL0, 'jwt', 'src');
     expect(t.sockets).toHaveLength(0);
   });
 
   it('re-connect() supersedes the old socket: its late frames and close are ignored', () => {
     const t = clientSetup();
     const s1 = t.ack();
-    t.client.connect(URL0, 'jwt-2');
+    t.client.connect(URL0, 'jwt-2', 'src');
     const s2 = t.sockets[1]!;
     expect(s1.closed).toBe(true);
     s1.emit({
@@ -224,7 +225,7 @@ describe('T5a tester edge: client lifecycle', () => {
     s2.open();
     expect(JSON.parse(s2.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: 'src', streamToken: 'jwt-2' } },
     });
   });
 
@@ -300,26 +301,6 @@ describe('T5a tester edge: client lifecycle', () => {
     expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
   });
 
-  it('refresh while disconnected sends nothing but keeps the new token; refresh error id mismatch ignored', () => {
-    const t = clientSetup();
-    const s = t.ack();
-    s.closeWith(1006);
-    t.client.refresh('jwt-new');
-    expect(t.client.token).toBe('jwt-new');
-    expect(s.sent).toHaveLength(1);
-  });
-
-  it('OBS two overlapping refreshes: an error reply for the FIRST is ignored (only the latest id is tracked)', () => {
-    const t = clientSetup();
-    const s = t.ack();
-    t.client.refresh('a');
-    t.client.refresh('b');
-    s.emit({ id: 2, error: { code: 109 } });
-    expect(t.handlers.onAuthError).toHaveBeenCalledTimes(0);
-    s.emit({ id: 3, error: { code: 109 } });
-    expect(t.handlers.onAuthError).toHaveBeenCalledTimes(1);
-  });
-
   it('bounded reconnect: first retry cap 1 s, 3 consecutive pre-ack failures call onConnectFailed(true)', () => {
     const k = timersKit();
     const sockets: FS[] = [];
@@ -329,6 +310,7 @@ describe('T5a tester edge: client lifecycle', () => {
       onSource: vi.fn(),
       onAuthError: vi.fn(),
       onConnectFailed: vi.fn(),
+      onRefused: vi.fn(),
       onReconnect: vi.fn(),
     };
     const client = createCentrifugoClient({
@@ -345,7 +327,7 @@ describe('T5a tester edge: client lifecycle', () => {
       clearTimer: k.clearTimer,
       random: () => 0.999999,
     });
-    client.connect(URL0, 'j');
+    client.connect(URL0, 'j', 'src');
     sockets[0]!.open();
     sockets[0]!.emit({ id: 1, connect: {} });
     sockets[0]!.closeWith(1006);
@@ -364,7 +346,6 @@ describe('T5a tester edge: client lifecycle', () => {
     expect(reconnectDelays[1]).toBeLessThanOrEqual(1_000);
     expect(reconnectDelays[2]).toBeLessThanOrEqual(2_000);
     expect(handlers.onConnectFailed).toHaveBeenCalledTimes(1);
-    expect(handlers.onConnectFailed).toHaveBeenCalledWith(true);
     expect(handlers.onReconnect).not.toHaveBeenCalled();
     expect(sockets).toHaveLength(4);
   });
@@ -386,7 +367,6 @@ function streamBase(fetchImpl: typeof fetch) {
   store.set('ids', { profileId: 'p', sessionId: 's' });
   const k = timersKit();
   const sockets: FS[] = [];
-  const streams: unknown[] = [];
   const deps = {
     api: 'https://api.test',
     clientToken: SHORT,
@@ -399,19 +379,10 @@ function streamBase(fetchImpl: typeof fetch) {
       sockets.push(s);
       return s;
     },
-    makeStream: (url: string) => {
-      streams.push(url);
-      return {
-        readyState: 1,
-        close() {},
-        addEventListener() {},
-        onerror: null,
-      };
-    },
     setTimer: k.setTimer,
     clearTimer: k.clearTimer,
   };
-  return { store, sockets, streams, k, deps };
+  return { store, sockets, k, deps };
 }
 
 describe('T5a tester edge: stream with a WebSocket', () => {
@@ -460,7 +431,7 @@ describe('T5a tester edge: stream with a WebSocket', () => {
     t.sockets[1]!.open();
     expect(JSON.parse(t.sockets[1]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-1' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-1' } },
     });
     t.sockets[1]!.emit({ id: 1, connect: {} });
     await flush();
@@ -468,10 +439,7 @@ describe('T5a tester edge: stream with a WebSocket', () => {
     // exactly one resync handshake after ack
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.sockets).toHaveLength(2);
-    expect(JSON.parse(t.sockets[1]!.sent.at(-1)!)).toMatchObject({
-      id: 2,
-      refresh: { token: 'jwt-2' },
-    });
+    expect(t.sockets[1]!.sent).toHaveLength(1);
     h.stop();
   });
 
@@ -516,7 +484,7 @@ describe('T5a tester edge: stream with a WebSocket', () => {
     h.stop();
   });
 
-  it('resync handshake failure while reconnecting: falls to polling, socket closed, no SSE', async () => {
+  it('resync handshake failure while reconnecting: socket closed, no SSE', async () => {
     let n = 0;
     const f = vi.fn().mockImplementation(async () => {
       n += 1;
@@ -540,7 +508,6 @@ describe('T5a tester edge: stream with a WebSocket', () => {
     expect(t.sockets).toHaveLength(2);
     expect(s1.closed).toBe(true);
     expect(t.k.active().some((x) => x.ms === 60_000)).toBe(true);
-    expect(t.streams).toHaveLength(0);
     h.stop();
   });
 
@@ -571,7 +538,7 @@ describe('T5a tester edge: stream with a WebSocket', () => {
     t.sockets[1]!.open();
     expect(JSON.parse(t.sockets[1]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
     h.stop();
   });

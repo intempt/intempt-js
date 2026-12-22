@@ -513,9 +513,6 @@ async function startHarness(store: Store, now: number): Promise<Harness> {
       sockets.push(s);
       return s;
     },
-    makeStream: () => {
-      throw new Error('unexpected SSE');
-    },
     setTimer: (cb, ms) => {
       timers.push({ cb, ms });
       return timers.length;
@@ -538,6 +535,21 @@ async function startHarness(store: Store, now: number): Promise<Harness> {
     },
   };
 }
+
+it('a state push whose assignments are missing or not an array leaves them unchanged', () => {
+  const store = newStore();
+  applyState(store, { ts: 1, assignments: [] }, NOW);
+  const before = store.get('assignments');
+  applyState(store, { ts: 2 }, NOW);
+  applyState(
+    store,
+    { ts: 3, assignments: {}, frequency: null } as unknown as Parameters<
+      typeof applyState
+    >[1],
+    NOW,
+  );
+  expect(store.get('assignments')).toEqual(before);
+});
 
 describe('CDN payload guard on live state (plan 400)', () => {
   const payloadOf = (
@@ -669,7 +681,7 @@ describe('the connect burst does not refetch the config (P4)', () => {
   };
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
-  async function start(transport: 'ws' | 'sse') {
+  async function start(transport: 'ws') {
     let clock = NOW;
     const store = newStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
@@ -695,20 +707,6 @@ describe('the connect burst does not refetch the config (P4)', () => {
         )) as unknown as typeof fetch,
       now: () => clock,
       makeSocket: () => sock,
-      makeStream: () => ({
-        readyState: 1,
-        close: () => {},
-        onerror: null,
-        addEventListener: (type, cb) => {
-          const previous = listeners[type];
-          listeners[type] = previous
-            ? (e) => {
-                previous(e);
-                cb(e);
-              }
-            : cb;
-        },
-      }),
       setTimer: () => 1,
       clearTimer: () => {},
       refreshConfig,
@@ -763,36 +761,6 @@ describe('the connect burst does not refetch the config (P4)', () => {
     const h = await start('ws');
     h.later(60_000);
     h.state({ assignments: [a('e1', null, null)] });
-    await tick();
-    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
-    h.stop();
-  });
-
-  it('a silent WS that falls back to SSE later refetches', async () => {
-    const h = await start('ws');
-    h.later(60_000);
-    h.dropWs();
-    h.event('segments', { segments: [], arms: [a('e1', null, null)] });
-    await tick();
-    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
-    h.stop();
-  });
-
-  it('SSE: one event of each kind does not refetch, a third one does', async () => {
-    const h = await start('sse');
-    h.event('segments', { segments: [1], arms: [a('e1', null, null)] });
-    h.event('flags', { flags: {} });
-    await tick();
-    expect(h.refreshConfig).not.toHaveBeenCalled();
-    h.event('assignments', { assignments: [a('e1', null, null)] });
-    await tick();
-    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
-    h.stop();
-  });
-
-  it('SSE: a first push naming an unlisted experience refetches', async () => {
-    const h = await start('sse');
-    h.event('segments', { segments: [], arms: [a('e2', 'k1', 'v1')] });
     await tick();
     expect(h.refreshConfig).toHaveBeenCalledTimes(1);
     h.stop();

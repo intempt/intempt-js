@@ -72,7 +72,6 @@ function kit(opts: { throwAfter?: number } = {}) {
   }> = [];
   let n = 1;
   const sockets: FS[] = [];
-  const sses: Array<{ url: string; closed: boolean }> = [];
   const f = vi
     .fn()
     .mockImplementation(
@@ -94,20 +93,6 @@ function kit(opts: { throwAfter?: number } = {}) {
       }
       const s = fakeSocket();
       sockets.push(s);
-      return s;
-    },
-    makeStream: (url: string) => {
-      const s = {
-        url,
-        closed: false,
-        readyState: 1,
-        close() {
-          s.closed = true;
-        },
-        addEventListener() {},
-        onerror: null,
-      };
-      sses.push(s);
       return s;
     },
     setTimer: (cb: () => void, ms: number) => {
@@ -132,7 +117,6 @@ function kit(opts: { throwAfter?: number } = {}) {
     f,
     deps,
     sockets,
-    sses,
     timers,
     active,
     fireNext,
@@ -149,8 +133,8 @@ async function up(k: ReturnType<typeof kit>) {
   return h;
 }
 
-describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () => {
-  it('3 refused attempts (pre-ack close): SSE opened, 1 handshake total, delays 18000/600/1200, WS retry then ONE handshake', async () => {
+describe('T5a-R1 tester: refused reconnect -> WS retry, no handshake per retry', () => {
+  it('3 refused attempts (pre-ack close): WS retry only, 1 handshake total, delays 18000/600/1200, then ONE handshake', async () => {
     const k = kit();
     const h = await up(k);
     k.sockets[0]!.closeWith(1006);
@@ -163,8 +147,6 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     expect(delays).toEqual([18_000, 600, 1_200]);
     expect(k.sockets).toHaveLength(4);
     expect(k.f).toHaveBeenCalledTimes(1);
-    expect(k.sses).toHaveLength(1);
-    expect(k.sses[0]!.url).toBe('https://api.test/stream');
     const wsRetry = k.active();
     expect(wsRetry).toHaveLength(1);
     expect(wsRetry[0]!.ms).toBe(3_000);
@@ -172,7 +154,6 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     await flush();
     expect(k.f).toHaveBeenCalledTimes(2);
     expect(k.sockets).toHaveLength(5);
-    expect(k.sses[0]!.closed).toBe(true);
     h.stop();
   });
 
@@ -184,20 +165,20 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     k.sockets[1]!.open();
     expect(JSON.parse(k.sockets[1]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-1' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-1' } },
     });
     k.sockets[1]!.closeWith(1006);
     k.fireNext();
     k.sockets[2]!.open();
     expect(JSON.parse(k.sockets[2]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-1' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-1' } },
     });
     expect(k.f).toHaveBeenCalledTimes(1);
     h.stop();
   });
 
-  it('refusal via onerror and via socket constructor throwing counts the same (3 -> SSE, 1 handshake)', async () => {
+  it('refusal via onerror and via socket constructor throwing counts the same (3 -> WS retry, 1 handshake)', async () => {
     const k = kit();
     const h = await up(k);
     k.sockets[0]!.closeWith(1006);
@@ -208,7 +189,6 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     k.fireNext();
     k.sockets[3]!.onerror?.(new Event('error'));
     await flush();
-    expect(k.sses).toHaveLength(1);
     expect(k.f).toHaveBeenCalledTimes(1);
     h.stop();
 
@@ -219,12 +199,11 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     t.fireNext();
     t.fireNext();
     await flush();
-    expect(t.sses).toHaveLength(1);
     expect(t.f).toHaveBeenCalledTimes(1);
     h2.stop();
   });
 
-  it('30 s window: 2 refusals spanning 31 s fall back to SSE without a third attempt', async () => {
+  it('30 s window: 2 refusals spanning 31 s end in WS retry without a third attempt', async () => {
     const k = kit();
     const h = await up(k);
     k.sockets[0]!.closeWith(1006);
@@ -235,12 +214,12 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     k.fireNext();
     await flush();
     expect(k.sockets).toHaveLength(2);
-    expect(k.sses).toHaveLength(1);
     expect(k.f).toHaveBeenCalledTimes(1);
+    expect(k.active().map((t) => t.ms)).toEqual([3_000]);
     h.stop();
   });
 
-  it('a reconnect ack runs exactly ONE resync handshake, with in-band refresh not a new socket', async () => {
+  it('a reconnect ack runs exactly ONE resync handshake and writes no refresh frame', async () => {
     const k = kit();
     const h = await up(k);
     k.sockets[0]!.closeWith(1006);
@@ -250,16 +229,13 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     await flush();
     expect(k.f).toHaveBeenCalledTimes(2);
     expect(k.sockets).toHaveLength(2);
-    expect(k.sses).toHaveLength(0);
     expect(
-      k.sockets[1]!.sent.map((x) => JSON.parse(x)).some(
-        (x) => x.refresh?.token === 'jwt-2',
-      ),
-    ).toBe(true);
+      k.sockets[1]!.sent.map((x) => JSON.parse(x)).some((x) => 'refresh' in x),
+    ).toBe(false);
     h.stop();
   });
 
-  it('ack between refusals resets the counters: 2 refusals, ack, 2 refusals -> still no SSE', async () => {
+  it('ack between refusals resets the counters: 2 refusals, ack, 2 refusals -> no WS retry wait', async () => {
     const k = kit();
     const h = await up(k);
     k.sockets[0]!.closeWith(1006);
@@ -274,14 +250,14 @@ describe('T5a-R1 tester: refused reconnect -> SSE, no handshake per retry', () =
     k.sockets[3]!.closeWith(1006);
     k.fireNext();
     await flush();
-    expect(k.sses).toHaveLength(0);
+    expect(k.f).toHaveBeenCalledTimes(2);
     expect(k.sockets).toHaveLength(5);
     h.stop();
   });
 });
 
 describe('T5a-R1 tester: auth error within 30 s of a fresh token', () => {
-  it('3 fresh auth closes: backoff (no immediate handshake) x2, then SSE + WS retry; handshakes = 3', async () => {
+  it('3 fresh auth closes: backoff (no immediate handshake) x2, then WS retry only; handshakes = 3', async () => {
     const k = kit();
     const h = await up(k);
     k.advance(10_000);
@@ -304,13 +280,12 @@ describe('T5a-R1 tester: auth error within 30 s of a fresh token', () => {
     k.sockets[2]!.open();
     k.sockets[2]!.emit({ id: 1, error: { code: 109 } });
     await flush();
-    expect(k.sses).toHaveLength(1);
     expect(k.f).toHaveBeenCalledTimes(3);
-    expect(k.active().length).toBe(1);
+    expect(k.active().map((t) => t.ms)).toEqual([3_000]);
     h.stop();
   });
 
-  it('auth after the 30 s fresh window: immediate re-handshake, no backoff, no SSE', async () => {
+  it('auth after the 30 s fresh window: immediate re-handshake, no backoff', async () => {
     const k = kit();
     const h = await up(k);
     k.advance(31_000);
@@ -318,11 +293,10 @@ describe('T5a-R1 tester: auth error within 30 s of a fresh token', () => {
     await flush();
     expect(k.f).toHaveBeenCalledTimes(2);
     expect(k.sockets).toHaveLength(2);
-    expect(k.sses).toHaveLength(0);
     h.stop();
   });
 
-  it('an ack between auth failures resets the strikes (auth, ack, auth, auth -> no SSE)', async () => {
+  it('a bare ack does not reset the strikes: auth, ack, auth, auth -> the 3rd strike goes to the WS retry at 3 s', async () => {
     const k = kit();
     const h = await up(k);
     k.sockets[0]!.closeWith(3500);
@@ -336,7 +310,40 @@ describe('T5a-R1 tester: auth error within 30 s of a fresh token', () => {
     k.sockets[2]!.open();
     k.sockets[2]!.emit({ id: 1, error: { code: 109 } });
     await flush();
-    expect(k.sses).toHaveLength(0);
+    expect(k.f).toHaveBeenCalledTimes(3);
+    expect(k.sockets).toHaveLength(3);
+    // Under the old reset-on-ack rule the socket-1 close is strike 1 and this one is strike 2 = 6 s.
+    // Here it is strike 3 -> WS retry at attempt 0 = floor(0.6 x 5 000) = 3 s.
+    expect(k.active().map((t) => t.ms)).toEqual([3_000]);
+    k.fireNext();
+    await flush();
+    expect(k.f).toHaveBeenCalledTimes(4);
+    expect(k.sockets).toHaveLength(4);
+    h.stop();
+  });
+
+  it('a socket up 60 s before the close resets the strikes: the next auth failure is strike 1 (3 s), not strike 2 (6 s)', async () => {
+    const k = kit();
+    const h = await up(k);
+    k.sockets[0]!.closeWith(3500);
+    k.fireNext();
+    await flush();
+    k.sockets[1]!.open();
+    k.sockets[1]!.emit({ id: 1, connect: {} });
+    k.advance(60_000);
+    // The 600 s token less the 30 s expiry skew. The 60 s idle timer is also live, so pick by value.
+    const expiry = k.active().find((t) => t.ms === 570_000);
+    expect(expiry).toBeDefined();
+    expiry!.cleared = true;
+    expiry!.cb();
+    await flush();
+    expect(k.f).toHaveBeenCalledTimes(3);
+    expect(k.sockets).toHaveLength(2);
+    k.sockets[1]!.closeWith(3500);
+    await flush();
+    expect(k.f).toHaveBeenCalledTimes(3);
+    expect(k.sockets).toHaveLength(2);
+    expect(k.active().map((t) => t.ms)).toEqual([3_000]);
     h.stop();
   });
 
@@ -354,9 +361,8 @@ describe('T5a-R1 tester: auth error within 30 s of a fresh token', () => {
     k.sockets[2]!.open();
     expect(JSON.parse(k.sockets[2]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
-    expect(k.sses).toHaveLength(0);
     h.stop();
   });
 
