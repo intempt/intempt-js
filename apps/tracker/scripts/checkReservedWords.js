@@ -10,15 +10,13 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-function checkReservedWords() {
-  const bundlePath = join(__dirname, '..', 'dist', 'intempt.min.js');
-
+function checkBundle(bundlePath) {
   try {
     const bundleCode = readFileSync(bundlePath, 'utf-8');
 
     if (!bundleCode || bundleCode.length === 0) {
       console.error('❌ Bundle file is empty. Build may have failed.');
-      process.exit(1);
+      return 1;
     }
 
     const violations = [];
@@ -52,17 +50,19 @@ function checkReservedWords() {
       uniqueViolations.forEach((v) => {
         console.error(`   - "${v.word}" found as: ${v.match}`);
       });
-      process.exit(1);
-    } else {
-      console.log(
-        '✅ No reserved words found as variable names in the bundle.',
-      );
-      process.exit(0);
+      return 1;
     }
+    console.log(
+      `✅ No reserved words found as variable names in ${bundlePath}.`,
+    );
+    return 0;
   } catch (error) {
     console.error(`❌ Error checking bundle: ${error.message}`);
-    process.exit(1);
+    return 1;
   }
 }
 
-checkReservedWords();
+const bundles = ['intempt-launcher.js', 'intempt-js-choose.js'].map((name) =>
+  join(__dirname, '..', 'dist', name),
+);
+process.exit(bundles.map(checkBundle).every((code) => code === 0) ? 0 : 1);

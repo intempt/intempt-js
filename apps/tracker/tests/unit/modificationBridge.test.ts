@@ -5,6 +5,10 @@ import {
 } from '../../src/modification/bridge.ts';
 import { dispatchExposure } from '../../src/modification/shared/events.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
+import {
+  promotePending,
+  reconcile,
+} from '../../src/modification/targetingRuntime.ts';
 
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 
@@ -62,6 +66,7 @@ describe('startExposureSender', () => {
     expect(h.Authorization).toBe(`Source ${SHORT}`);
     expect(JSON.parse(init.body as string)).toMatchObject({
       sessionId: 's',
+      clientTargeting: true,
       exposures: [
         expect.objectContaining({
           experienceId: 'e1',
@@ -141,6 +146,60 @@ describe('startExposureSender', () => {
     dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
     await vi.advanceTimersByTimeAsync(100);
     expect(f).not.toHaveBeenCalled();
+  });
+
+  it('stages an adopted deduped arm for the next navigation instead of swapping answers', async () => {
+    const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('session', { token: 'sess', expiresAt: 'x', clientToken: SHORT });
+    store.set('assignments', {
+      e1: {
+        experienceId: 'e1',
+        variantId: 'v1',
+        variantKey: 'k1',
+        control: false,
+        stored: false,
+        priority: null,
+        at: 1,
+      },
+    });
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            results: [
+              {
+                index: 0,
+                status: 'deduped',
+                arm: { variantId: 'v2', variantKey: 'k2' },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 42,
+    });
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'k1',
+      variantId: 'v1',
+      source: 'block',
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('pendingAssignments')?.e1?.variantKey).toBe('k2');
+    promotePending(store);
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
   });
 });
 

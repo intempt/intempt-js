@@ -177,12 +177,19 @@ describe('modification init (C-6.3)', () => {
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const CFG: LauncherConfig = { token: SHORT };
 
+// The choose entry's init: the per-call mock the assertions below read.
+let startChoose = vi.fn(async () => {});
 function deps(over: Partial<LauncherDeps> = {}) {
+  startChoose = vi.fn(async () => {});
   const d: LauncherDeps = {
     cdnHost: CDN_HOST,
     fetchConfig: vi.fn(async () => PAYLOAD),
     startTracker: vi.fn(() => true),
-    startChoose: vi.fn(async () => {}),
+    loadChoose: async () => ({
+      version: 1,
+      init: startChoose,
+      release: () => {},
+    }),
     ...over,
   };
   return { d };
@@ -232,7 +239,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     const { d } = deps({ startTracker: () => false });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
     expect(d.fetchConfig).not.toHaveBeenCalled();
   });
 
@@ -244,7 +251,7 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     const { d } = deps({ fetchConfig: async () => body });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
   });
 
   it('starts no choose when the config fetch rejects', async () => {
@@ -255,29 +262,80 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
     });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).not.toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
+  });
+
+  it('starts no choose when the loaded payload has no experiences and no flags (K1)', async () => {
+    const { d } = deps();
+    runLauncher(CFG, d);
+    await settle();
+    expect(d.startTracker).toHaveBeenCalled();
+    expect(d.fetchConfig).toHaveBeenCalled();
+    expect(startChoose).not.toHaveBeenCalled();
   });
 
   it('starts choose with the token, shopify and the fetched payload', async () => {
-    const { d } = deps();
+    const withFlag = {
+      ...PAYLOAD,
+      flags: [
+        { kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' },
+      ],
+    };
+    const { d } = deps({ fetchConfig: vi.fn(async () => withFlag) });
     runLauncher({ token: SHORT, shopify: true }, d);
     await settle();
-    expect(d.startChoose).toHaveBeenCalledWith({
+    expect(startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: true,
-      payload: PAYLOAD,
+      payload: withFlag,
     });
   });
 
   it('passes shopify false by default', async () => {
-    const { d } = deps();
+    const withFlag = {
+      ...PAYLOAD,
+      flags: [
+        { kind: 'flag' as const, key: 'checkout_copy', valueType: 'string' },
+      ],
+    };
+    const { d } = deps({ fetchConfig: vi.fn(async () => withFlag) });
     runLauncher(CFG, d);
     await settle();
-    expect(d.startChoose).toHaveBeenCalledWith({
+    expect(startChoose).toHaveBeenCalledWith({
       token: SHORT,
       shopify: false,
-      payload: PAYLOAD,
+      payload: withFlag,
     });
+  });
+
+  it('warns and starts no choose when the config payload is missing, invalid or the fetch fails (F2)', async () => {
+    const records: DiagnosticRecord[] = [];
+    configureLogger({ sink: (r) => records.push(r), sinkLevel: 'debug' });
+    try {
+      for (const fetchConfig of [
+        async () => null,
+        async () => ({ v: 2, experiences: [] }),
+        async () => {
+          throw new Error('offline');
+        },
+      ]) {
+        records.length = 0;
+        const { d } = deps({ fetchConfig });
+        runLauncher(CFG, d);
+        await settle();
+        expect(startChoose).not.toHaveBeenCalled();
+        expect(
+          records.some(
+            (r) =>
+              r.level === 'warn' &&
+              r.scope === 'Launcher' &&
+              r.message.includes('config file missing'),
+          ),
+        ).toBe(true);
+      }
+    } finally {
+      resetLogger();
+    }
   });
 
   describe('readLauncherConfig', () => {
@@ -309,6 +367,79 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
         ),
       ).toBeNull();
       expect(readLauncherConfig({}, null)).toBeNull();
+    });
+
+    it('ignores a query string and a trailing slash on its own script URL', () => {
+      expect(
+        readLauncherConfig({}, `https://cdn.example.com/v1/${SHORT}/?x=1`)
+          ?.token,
+      ).toBe(SHORT);
+    });
+
+    it('reads shopify from its own script URL with the shared boolean rules (staging #308)', () => {
+      const cfg = (qs: string) =>
+        readLauncherConfig({}, `https://cdn.example.com/v1/${SHORT}${qs}`);
+      expect(cfg('?shopify=true')?.shopify).toBe(true);
+      expect(cfg('?shopify')?.shopify).toBe(true);
+      expect(cfg('?shopify=1')?.shopify).toBe(true);
+      expect(cfg('?shopify=yes')?.shopify).toBe(true);
+      expect(cfg('')?.shopify).toBe(false);
+      expect(cfg('?shopify=false&x=1')?.shopify).toBe(false);
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: SHORT }, null)?.shopify,
+      ).toBe(false);
+      expect(
+        readLauncherConfig(
+          { __INTEMPT_TOKEN__: SHORT },
+          'not a url?shopify=true',
+        )?.shopify,
+      ).toBe(false);
+    });
+
+    it('lets the script URL shopify value win over the older object, which still applies without one', () => {
+      const legacy = {
+        __intemptSource: { token: SHORT, extra: { shopify: true } },
+      };
+      expect(
+        readLauncherConfig(
+          legacy,
+          `https://cdn.example.com/v1/${SHORT}?shopify=false`,
+        ),
+      ).toEqual({ token: SHORT, shopify: false });
+      expect(
+        readLauncherConfig(legacy, `https://cdn.example.com/v1/${SHORT}`),
+      ).toEqual({ token: SHORT, shopify: true });
+    });
+
+    it('prefers an injected token over the script URL', () => {
+      const other = 'a'.repeat(24);
+      expect(
+        readLauncherConfig(
+          { __INTEMPT_TOKEN__: other },
+          `https://cdn.example.com/v1/${SHORT}`,
+        )?.token,
+      ).toBe(other);
+    });
+
+    it('never reads the frozen /v1/intempt.min.js or a non-short injected value as a token', () => {
+      expect(
+        readLauncherConfig(
+          {},
+          'https://cdn.example.com/v1/intempt.min.js?key=x',
+        ),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'not a token' }, null),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'a.b.c' }, null),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'a'.repeat(23) }, null),
+      ).toBeNull();
+      expect(
+        readLauncherConfig({ __INTEMPT_TOKEN__: 'i'.repeat(24) }, null),
+      ).toBeNull();
     });
   });
 });
@@ -419,6 +550,37 @@ describe('modification init wiring', () => {
     const productView = await start(true);
     pageEvent('View Page');
     expect(productView).not.toHaveBeenCalled();
+  });
+
+  it('applies page patterns and product views on a patterns-only payload with no session', async () => {
+    claimTrackerRole();
+    history.pushState({}, '', '/products/abc');
+    getSharedStore().set('ids', { profileId: 'p', sessionId: 's' });
+    const productView = vi.fn();
+    (window as unknown as Record<string, unknown>).intempt = {
+      isUserOptIn: () => true,
+      productView,
+    };
+    const fetchMock = vi.fn(
+      async (_url: string) => new Response('{}', { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const pagePatterns = [
+      {
+        pattern: '^/products/[^/]+$',
+        kind: 'product' as const,
+        idFrom: 'path:id',
+      },
+    ];
+    await init({ token: TOKEN, payload: { ...PAYLOAD, pagePatterns } });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getSharedStore().get('pagePatterns')).toEqual(pagePatterns);
+    expect(productView).toHaveBeenCalledWith('abc');
+    expect(
+      fetchMock.mock.calls.filter((c) =>
+        /\/(handshake|stream)$/.test(String(c[0])),
+      ),
+    ).toEqual([]);
   });
 
   describe('diagnostics and missing core api', () => {

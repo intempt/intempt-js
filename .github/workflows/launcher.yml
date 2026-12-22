@@ -1,10 +1,18 @@
-# Publishes the launcher (tracker bundled in) to the CDN as v1/intempt-js-launcher.js.
+# Publishes the launcher to the CDN as v1/intempt-js-launcher.js and the lazy choose file as
+# v1/intempt-js-choose.js (loaded by the launcher in parallel at start). Choose is published first:
+# a launcher that asks for a choose version the CDN does not have yet would hold slots for nothing.
 # The per-source stub at v1/<token> sets window.__INTEMPT_TOKEN__ and loads this file
 # (plan.md Decisions 13 Dec item 138). The tracker itself ships to npm through release.yml.
 #
-# Runs on a push to main only when the tracker version changed or apps/launcher/** changed, and
-# on a manual dispatch. The CDN bucket only accepts writes to v1/* from
-# GithubActionsIntemptJSDeployer, and that role only trusts the main branch
+# Built from apps/tracker's launcher target (`BUILD_TARGET=launcher`, entry
+# apps/tracker/src/entries/launcher.iife.ts -> dist/intempt-launcher.js), which reads the source
+# config index/experience files, and the choose target (`BUILD_TARGET=choose`, entry
+# apps/tracker/src/entries/choose.iife.ts -> dist/intempt-js-choose.js). The old separate launcher app (tracker-only
+# init) was removed after it shipped without the experience loader (TCG-LAUNCHER-1 / plan 168).
+#
+# Runs on a push to main only when a tracker launcher input changed (tracker version, src, env,
+# vite/config, publish script, workflow) and on a manual dispatch. The CDN bucket only accepts
+# writes to v1/* from GithubActionsIntemptJSDeployer, and that role only trusts the main branch
 # (infra: layers/edge/cdn.intempt.com/sdk-lockdown.tf).
 #
 # Every action is pinned to a full commit SHA — see the header of ci.yml.
@@ -15,7 +23,14 @@ on:
     branches: [main]
     paths:
       - 'apps/tracker/package.json'
-      - 'apps/launcher/**'
+      - 'apps/tracker/src/**'
+      - 'apps/tracker/.env.*'
+      - 'apps/tracker/vite.config.ts'
+      - 'apps/tracker/config/**'
+      - 'apps/tracker/tsconfig.json'
+      - 'apps/tracker/scripts/publish-cdn.sh'
+      - 'packages/config/tsconfig.base.json'
+      - '.github/workflows/launcher.yml'
   workflow_dispatch:
 
 permissions:
@@ -66,10 +81,11 @@ jobs:
           fi
           current="$(node -p 'require("./apps/tracker/package.json").version')"
           previous=""
+          launcher_inputs="apps/tracker/package.json apps/tracker/src apps/tracker/.env.production apps/tracker/.env.staging apps/tracker/.env.development apps/tracker/vite.config.ts apps/tracker/config apps/tracker/tsconfig.json apps/tracker/scripts/publish-cdn.sh packages/config/tsconfig.base.json .github/workflows/launcher.yml"
           if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
             && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             previous="$(git show "$BEFORE:apps/tracker/package.json" 2>/dev/null | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version' || true)"
-            launcher_changed="$(git diff --name-only "$BEFORE" HEAD -- apps/launcher | head -1)"
+            launcher_changed="$(git diff --name-only "$BEFORE" HEAD -- $launcher_inputs | head -1)"
           else
             launcher_changed="unknown"
           fi
@@ -77,21 +93,17 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "tracker version $current unchanged and apps/launcher untouched: nothing to publish"
+            echo "tracker version $current unchanged and launcher inputs untouched: nothing to publish"
           fi
 
       - name: Install Dependencies
         if: steps.gate.outputs.publish == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: Build tracker lib
+      - name: Build tracker launcher
         if: steps.gate.outputs.publish == 'true'
         working-directory: apps/tracker
-        run: BUILD_TARGET=lib pnpm exec vite build --mode production --minify
-
-      - name: Build launcher
-        if: steps.gate.outputs.publish == 'true'
-        run: pnpm --filter intempt-launcher run build
+        run: pnpm exec tsc --noEmit && BUILD_TARGET=launcher pnpm exec vite build --mode production --minify && BUILD_TARGET=choose pnpm exec vite build --mode production --minify
 
       - name: Configure AWS Credentials
         if: steps.gate.outputs.publish == 'true'
@@ -101,14 +113,16 @@ jobs:
           role-to-assume: ${{ env.AWS_DEPLOYER_ROLE }}
           role-session-name: ${{ env.AWS_S3_ROLE_NAME }}
 
-      - name: Upload launcher and sha256 manifest to production bucket
+      - name: Upload choose, then launcher, with sha256 manifests to production bucket
         if: steps.gate.outputs.publish == 'true'
-        working-directory: apps/launcher
-        run: scripts/publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}"
+        working-directory: apps/tracker
+        run: |
+          scripts/publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}" choose
+          scripts/publish-cdn.sh "${{ env.AWS_S3_BUCKET_NAME }}" launcher
 
       - name: Create invalidation
         if: steps.gate.outputs.publish == 'true'
-        run: aws cloudfront create-invalidation --distribution-id "${{ env.CLOUDFRONT_DISTRIBUTION_ID }}" --paths '/v1/intempt-js-launcher.js' '/v1/intempt-js-launcher.js.manifest.json'
+        run: aws cloudfront create-invalidation --distribution-id "${{ env.CLOUDFRONT_DISTRIBUTION_ID }}" --paths '/v1/intempt-js-launcher.js' '/v1/intempt-js-launcher.js.manifest.json' '/v1/intempt-js-choose.js' '/v1/intempt-js-choose.js.manifest.json'
 
       - name: Keep the published file and manifest
         if: steps.gate.outputs.publish == 'true'
@@ -116,6 +130,8 @@ jobs:
         with:
           name: launcher-cdn-${{ github.sha }}
           path: |
-            apps/launcher/dist/launcher.js
-            apps/launcher/dist-manifest/intempt-js-launcher.js.manifest.json
+            apps/tracker/dist/intempt-launcher.js
+            apps/tracker/dist/intempt-js-choose.js
+            apps/tracker/dist-manifest/intempt-js-launcher.js.manifest.json
+            apps/tracker/dist-manifest/intempt-js-choose.js.manifest.json
           retention-days: 90

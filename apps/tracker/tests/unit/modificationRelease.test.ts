@@ -53,6 +53,7 @@ afterEach(() => {
   stopRelease();
   stopListen();
   document.body.innerHTML = '';
+  delete window.__intemptPreview;
 });
 
 describe('variant(): release on the answer (plan.md item 93)', () => {
@@ -113,6 +114,14 @@ describe('variant(): release on the answer (plan.md item 93)', () => {
     variant('exp', 'control', c);
     answer('exp', null);
     expect(c).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs a forced preview block without a stored answer and sends no exposure', () => {
+    window.__intemptPreview = { experienceId: 'exp', variantKey: 'forced' };
+    const forced = vi.fn();
+    variant('exp', 'forced', forced);
+    expect(forced).toHaveBeenCalledTimes(1);
+    expect(exposures).toEqual([]);
   });
 });
 

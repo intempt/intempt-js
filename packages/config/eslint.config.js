@@ -11,7 +11,6 @@ import prettierConfig from 'eslint-config-prettier';
 
 const GENERATED_OUTPUT = [
   'dist/**',
-  'frozen/**',
   'coverage/**',
   'reports/**',
   '.stryker-tmp/**',

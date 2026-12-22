@@ -20,9 +20,16 @@ import { GroupModel } from './models/group.model.ts';
 import { TrackModel } from './models/track.model.ts';
 import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
-import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
 import { variant as registerVariantBlock } from '../modification/variant.ts';
+import {
+  applyVariantNow,
+  readVariantBody,
+  waitForVariantBodies,
+  type ApplyVariantStatus,
+} from '../modification/variantBody.ts';
+import type { VariantBody } from '../modification/variantBodyLimits.ts';
+import { getSharedStore } from '../modification/shared/store.ts';
 import { TokenFlags } from './modules/flags/tokenFlags.ts';
 import { ProductModel } from './models/product.model.ts';
 import {
@@ -135,7 +142,18 @@ export class IntemptJs extends IntemptJsGuard {
 
     // Experiences and flags reach the page through the handshake and the stream (CJS-6), so
     // there is no per-load request here.
-    this._flags = new TokenFlags(() => this.isUserOptIn());
+    this._flags = new TokenFlags(
+      () => this.isUserOptIn(),
+      (error) => this._reportFlagError(error),
+    );
+  }
+
+  private _reportFlagError(error: FlagError): void {
+    try {
+      this._config.onFlagError?.(error);
+    } catch (hookError) {
+      log.error('onFlagError listener threw', hookError);
+    }
   }
 
   /**
@@ -156,6 +174,18 @@ export class IntemptJs extends IntemptJsGuard {
    */
   onFlagError(listener: ((error: FlagError) => void) | null): void {
     this._flagErrorListener = listener;
+  }
+
+  /**
+   * Subscribe to live flag updates (handshake or stream push). The listener receives the
+   * current served flag values (`allFlags()` shape) whenever flags, definitions or payload
+   * targeting change; a listener that throws is caught. Returns an unsubscribe function.
+   */
+  onFlagsChange(
+    listener: (flags: Record<string, unknown>) => void,
+  ): () => void {
+    if (typeof listener !== 'function') return () => {};
+    return this._flags.onChange(listener);
   }
 
   /**
@@ -503,11 +533,12 @@ export class IntemptJs extends IntemptJsGuard {
 
   /**
    * The flag's value for `key`, or `defaultValue` when it was not served, not loaded or the load
-   * failed. Flags only (D20): an experiment or personalization reaches the page through choose-web.
+   * failed. Flags only: an experiment or personalization reaches the page through the CDN config
+   * and the handshake/stream.
    *
-   * Answered from memory (PLAN.md §7 ruling 13): the page loads every served flag with one
-   * `/flags/all` beside choose-web, so a read makes no request of its own. A read before that load
-   * answered waits for it (at most 2 s). A context naming another person loads that person once.
+   * Answered from memory (PLAN.md §7 ruling 13): the values come from the handshake/stream `flags`
+   * map, so a read makes no request of its own. A read before the first handshake flags map lands
+   * on this page waits for it (at most 2 s). A context naming another person loads that person once.
    *
    * The first read of each served flag per page view records the exposure (`/flags/expose`),
    * unless `options.disableExposure`. Never throws: `variationDetail` says why the default came
@@ -544,9 +575,10 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * Every flag served to this visitor, from the page's `/flags/all`. Records nothing until a key
-   * is read; reading a key records its exposure once, as `variation` does. `Object.keys` and `in`
-   * record nothing; a spread or `JSON.stringify` reads, and so exposes, every key.
+   * Every flag served to this visitor, from the handshake/stream flags map. Waits for the first
+   * flags map like `variation`. Records nothing until a key is read; reading a key records its
+   * exposure once, as `variation` does. `Object.keys` and `in` record nothing; a spread or
+   * `JSON.stringify` reads, and so exposes, every key.
    */
   async allFlags(context?: FlagContext): Promise<Record<string, unknown>> {
     return this._flags.all(context);
@@ -562,6 +594,33 @@ export class IntemptJs extends IntemptJsGuard {
     block?: () => void | (() => void),
   ): void {
     registerVariantBlock(experienceId, keyOrBlocks, block);
+  }
+
+  /**
+   * Row 61: the rendered JSON-object variant body for an experience, read by selector name
+   * (like `variation()`) or experience id. Waits at most 2 s for this page's first
+   * handshake/stream bodies map; control, absent and unknown return `fallback`. No request,
+   * no exposure; the read never applies to the page (use `applyVariant` for that).
+   */
+  async experienceBody<T = unknown>(
+    nameOrId: string,
+    fallback: T | null = null,
+  ): Promise<T | VariantBody | null> {
+    if (!this.isUserOptIn()) return fallback;
+    return readVariantBody(getSharedStore(), nameOrId, fallback);
+  }
+
+  /**
+   * Row 61: applies the current effective body for `nameOrId` to the open page (the same body
+   * controller live pushes use) and records exposure once per rendered arm. Returns 'applied'
+   * for a DOM-change body, 'control' for a control/absent body (after tearing down an applied
+   * body), or 'unavailable' for an unknown/read-only/not-yet-loaded body.
+   */
+  async applyVariant(nameOrId: string): Promise<ApplyVariantStatus> {
+    if (!this.isUserOptIn()) return 'unavailable';
+    const store = getSharedStore();
+    await waitForVariantBodies(store);
+    return applyVariantNow(store, nameOrId);
   }
 
   // The typed reads are `variation` with a typed default: a served value of another type answers
@@ -620,11 +679,12 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * Resolves when the page's `/flags/all` load answered (at most 2 s), or after `timeoutMs`,
-   * whichever is first. Never rejects: a failed load still resolves, and reads answer defaults.
+   * Resolves when this page's first handshake flags map lands (at most 2 s), or after `timeoutMs`,
+   * whichever is first. Never rejects: a failed or missing handshake still resolves, and reads
+   * answer defaults.
    */
-  async waitForInitialization(_timeoutMs?: number): Promise<void> {
-    return this._flags.ready();
+  async waitForInitialization(timeoutMs?: number): Promise<void> {
+    return this._flags.ready(timeoutMs);
   }
 
   async recommendation(params: RecommendationParams) {
@@ -633,7 +693,6 @@ export class IntemptJs extends IntemptJsGuard {
     const { token } = this._config;
     const { id, quantity, fields, userId } = params;
     const url = buildRouteUrl(this._api, `/feeds/${id}/data`);
-    const productId = localStorageCache.get('productId');
     const subject = userId
       ? { id: userId, type: 'user' }
       : { id: this._autoTracker.getProfileId(), type: 'profile' };
@@ -641,7 +700,6 @@ export class IntemptJs extends IntemptJsGuard {
       ...subject,
       limit: quantity,
       fields,
-      productId: productId?.toString(),
     };
 
     try {

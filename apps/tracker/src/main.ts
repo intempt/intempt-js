@@ -2,7 +2,6 @@
 import { EnvConfig } from './shared/envConfig.ts';
 import { SDK_VERSION } from './shared/version.ts';
 import { SDK } from './loaders/sdkLoader.ts';
-import { WEB_EDITOR } from './loaders/webEditorLoader.ts';
 import { TrackingGuardManager } from './guard/trackingGuard.manager.ts';
 import { shouldBlockTracking } from './guard/trackingGuard.checker.ts';
 import {
@@ -80,21 +79,7 @@ if (typeof window !== 'undefined') {
 
 // Main initialization function
 (async () => {
-  const qs = new URLSearchParams(location.search);
-  const openerOrigin = (qs.get('openerOrigin') || '').replace(/\/+$/, '');
-  const channel = qs.get('channel') || '';
-  const cameFromOpener = Boolean(openerOrigin && channel);
-
-  log.debug(`environment ${EnvConfig.getEnv()}, version ${SDK_VERSION}`, {
-    cameFromOpener,
-  });
-
-  // The web editor is an authoring tool, not tracking: it must load even when
-  // the guard would block tracking (INT-3767), so it is decided first.
-  if (cameFromOpener) {
-    WEB_EDITOR.init();
-    return;
-  }
+  log.debug(`environment ${EnvConfig.getEnv()}, version ${SDK_VERSION}`);
 
   // Check guard conditions before initializing
   const blocked = await shouldBlockTracking(guardManager);

@@ -9,7 +9,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { extractProductId } from './shared/productPage.ts';
 import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
-import { mergeAssignments } from './assignments.ts';
+import { stageAssignments } from './assignments.ts';
 
 const log = createLogger('ModificationBridge');
 
@@ -84,21 +84,24 @@ function adoptStoredArms(
   for (const r of results as {
     index?: number;
     status?: string;
-    arm?: { variantId?: string; variantKey?: string };
+    arm?: { variantId?: string | number | null; variantKey?: string | null };
   }[]) {
     if (r?.status !== 'deduped' || !r.arm || typeof r.index !== 'number')
       continue;
-    const experienceId = sent[r.index]?.experienceId;
-    if (typeof experienceId !== 'string') continue;
+    const rawId = sent[r.index]?.experienceId;
+    if (typeof rawId !== 'string' && typeof rawId !== 'number') continue;
     adopted.push({
-      experienceId,
-      variantId: r.arm.variantId ?? null,
+      experienceId: String(rawId),
+      variantId:
+        r.arm.variantId === null || r.arm.variantId === undefined
+          ? null
+          : String(r.arm.variantId),
       variantKey: r.arm.variantKey ?? null,
       control: false,
       stored: true,
     });
   }
-  if (adopted.length > 0) mergeAssignments(store, adopted);
+  if (adopted.length > 0) stageAssignments(store, adopted);
 }
 
 const EXPOSE_BATCH_MAX = 100;
@@ -131,6 +134,7 @@ function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
         },
         sessionId: ids.sessionId,
         device: modificationDevice().toUpperCase(),
+        clientTargeting: true,
         exposures,
       };
       void doFetch(`${deps.api}/expose`, {

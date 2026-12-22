@@ -218,19 +218,20 @@ jobs:
         run: node scripts/checkReservedWords.js
 
       # No credential may be baked into the artifact. This matters more here
-      # than in most repos: build.yaml overwrites ONE mutable CDN path
-      # (/v1/intempt.min.js) that every customer loads, with no previous
-      # artifact to roll back to. Calibrated against the real bundle — see the
-      # header of the script for the two things in it that look like secrets and
-      # are not.
+      # than in most repos: launcher.yml overwrites ONE mutable CDN path
+      # (/v1/<token>) that every customer loads, with no previous artifact to
+      # roll back to. Calibrated against the real bundle — see the header of
+      # the script for the two things in it that look like secrets and are not.
       - name: Scan bundle for credentials
         run: pnpm run scan:secrets
 
       # Runs in this job because it needs the built artifact, and building twice
       # would double the slowest step. Limits in .size-limit.json are pinned
-      # ~2% over the measured 23.06 kB gzip / 20.11 kB brotli / 81.81 kB raw;
-      # ratchet them DOWN as the bundle shrinks. intempt-launcher.js: 34.02 kB gzip /
-      # 29.62 kB brotli / 113.54 kB raw, limits ~2% over.
+      # ~2% over the measured sizes (gzip, brotli and raw) of intempt-launcher.js
+      # and intempt-js-choose.js (the lazy file launcher.yml publishes next to
+      # it), and each entry's name states the measured size; ratchet them DOWN
+      # as the bundles shrink. Both are built by apps/tracker's launcher and
+      # choose targets.
       - name: Size budget
         run: pnpm run size
 
@@ -284,14 +285,12 @@ jobs:
         run: pnpm audit --audit-level=high
 
   mutation:
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && ((github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     name: Mutation score
-    # Required on every push and every PR into main/staging — reverted to this
-    # 2026-08-18 after being opt-in since 2026-08-12. It costs ~24m36s on a
-    # GitHub runner (vs ~3.5-4 min locally on 8 cores), the longest job in this
-    # file, and that cost is accepted deliberately in exchange for the score
-    # actually gating every merge instead of only the PRs someone remembers to
-    # label.
+    # Runs only on the staging -> main path: a PR whose base is main, or a push
+    # to main (Beso, 2026-12-21). PRs into staging and branch pushes skip it:
+    # it costs ~25 min on a GitHub runner (vs ~3.5-4 min locally on 8 cores), and
+    # the staging -> main release PR still gates every merge to main.
     #
     # The gate itself: `break: 85` in stryker.conf.mjs fails this job on a
     # regression below the floor. It is a ratchet, raised only to just under a

@@ -15,6 +15,7 @@ import {
   applyHandshake,
 } from '../../src/modification/assignments.ts';
 import { attachStream } from '../../src/modification/stream.ts';
+import { applyPayloadMetadata } from '../../src/modification/targetingRuntime.ts';
 import { EnvConfig } from '../../src/shared/envConfig.ts';
 import { init } from '../../src/entries/choose.ts';
 import { claimTrackerRole } from '../../src/entries/tracker.ts';
@@ -172,13 +173,33 @@ describe('token-path flag API', () => {
     });
   });
 
+  it('returns the server value for a flag declared only in the payload flags list', async () => {
+    const store = getSharedStore();
+    applyPayloadMetadata(store, {
+      v: 1,
+      sourceId: 's',
+      orgTimezone: 'UTC',
+      generatedAt: 'g',
+      experiences: [],
+      flags: [{ kind: 'flag', key: 'new-nav', valueType: 'boolean' }],
+    });
+    applyFlags(store, { 'new-nav': served(true, 'boolean') });
+    const sdk = make();
+    const d = await sdk.variationDetail('new-nav', false);
+    expect(d).toMatchObject({ value: true, reason: 'targeted' });
+    expect({ ...(await sdk.allFlags()) }).toEqual({ 'new-nav': true });
+  });
+
   it('a key in the file with no server value yet returns the caller default', async () => {
-    getSharedStore().set('flagDefs', { limit: 'number' });
+    const store = getSharedStore();
+    store.set('flagDefs', { limit: 'number' });
+    applyFlags(store, {});
     const d = await make().variationDetail('limit', 5);
     expect(d).toMatchObject({ value: 5, reason: 'off' });
   });
 
   it('an unknown key returns the default with FLAG_NOT_FOUND', async () => {
+    applyFlags(getSharedStore(), {});
     const d = await make().variationDetail('nope', 'dflt');
     expect(d).toMatchObject({
       value: 'dflt',
@@ -221,5 +242,72 @@ describe('token-path flag API', () => {
     expect(
       f.mock.calls.filter((c) => /flags|choose-web/.test(String(c[0]))),
     ).toEqual([]);
+  });
+});
+
+describe('variant body public API (row 61)', () => {
+  const make = () =>
+    new IntemptJs({ token: SHORT, shopify: false, magento: false });
+
+  beforeEach(() => {
+    resetSharedStore();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 200 })),
+    );
+    document.body.innerHTML = '<div id="host" ptr-host="true"></div>';
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+    resetSharedStore();
+  });
+
+  it('experienceBody reads the rendered object by selector name and applyVariant applies it live', async () => {
+    const store = getSharedStore();
+    const body = {
+      changes: [
+        {
+          type: 'insert',
+          parent: { iwePtrId: 'ptr-host' },
+          html: '<b id="applied">body</b>',
+        },
+      ],
+    };
+    store.set('variantBodies', {
+      e1: {
+        body,
+        variantKey: 'k1',
+        variantId: 'v1',
+        control: false,
+        selectorName: 'hero',
+        productScoped: false,
+        at: 1,
+      },
+    });
+    const sdk = make();
+    expect(await sdk.experienceBody('hero', null)).toEqual(body);
+    expect(await sdk.experienceBody('missing', 'fallback')).toBe('fallback');
+    expect(await sdk.applyVariant('hero')).toBe('applied');
+    expect(document.getElementById('applied')?.textContent).toBe('body');
+  });
+
+  it('a non-DOM object body is readable but not a DOM apply', async () => {
+    const store = getSharedStore();
+    store.set('variantBodies', {
+      e1: {
+        body: { name: 'Maya' },
+        variantKey: 'k1',
+        variantId: 'v1',
+        control: false,
+        selectorName: 'hero',
+        productScoped: false,
+        at: 1,
+      },
+    });
+    const sdk = make();
+    expect(await sdk.experienceBody('hero', null)).toEqual({ name: 'Maya' });
+    expect(await sdk.applyVariant('hero')).toBe('unavailable');
   });
 });

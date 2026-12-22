@@ -11,4 +11,21 @@ describe('intemptjs entry in a plain Node environment (SSR)', () => {
     const { init } = await import('../../src/entries/tracker.ts');
     expect(init({ token: 'x'.repeat(24) })).toBeNull();
   });
+
+  it('flag reads and the flags wait resolve immediately without a window', async () => {
+    const { TokenFlags } =
+      await import('../../src/intemptJs/modules/flags/tokenFlags.ts');
+    const flags = new TokenFlags(() => true);
+    const detail = await flags.detail('k', undefined, 'dflt');
+    expect(detail).toEqual({
+      value: 'dflt',
+      reason: 'error',
+      errorCode: 'FLAG_NOT_FOUND',
+    });
+    const settled = await Promise.race([
+      flags.ready().then(() => 'ready'),
+      new Promise((resolve) => setTimeout(() => resolve('timeout'), 100)),
+    ]);
+    expect(settled).toBe('ready');
+  });
 });

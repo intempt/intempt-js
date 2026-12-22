@@ -115,7 +115,7 @@ jobs:
         run: npm pack --dry-run
 
       - name: Fail if the built bundle is missing or empty
-        run: test -s dist/intempt.min.js
+        run: test -s dist/intempt-launcher.js && test -s dist/intempt-js-choose.js
 
       # On a tag push, the tag must match package.json's version. Without this,
       # tagging v6.0.1 while package.json still says 6.0.0 publishes 6.0.0 —

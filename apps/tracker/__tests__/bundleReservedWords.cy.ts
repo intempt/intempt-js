@@ -25,9 +25,9 @@ describe('Bundle Reserved Words Check', () => {
     );
   });
 
-  it('should not use reserved words as variable names in the minified bundle', () => {
-    cy.readFile('dist/intempt.min.js', 'utf-8', { timeout: 10000 }).then(
-      (bundleCode) => {
+  ['dist/intempt-launcher.js', 'dist/intempt-js-choose.js'].forEach((file) =>
+    it(`should not use reserved words as variable names in the minified ${file}`, () => {
+      cy.readFile(file, 'utf-8', { timeout: 10000 }).then((bundleCode) => {
         if (!bundleCode || bundleCode.length === 0) {
           throw new Error('Bundle file is empty. Build may have failed.');
         }
@@ -66,7 +66,7 @@ describe('Bundle Reserved Words Check', () => {
         } else {
           expect(violations.length).to.equal(0);
         }
-      },
-    );
-  });
+      });
+    }),
+  );
 });

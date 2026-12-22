@@ -1,5 +1,7 @@
 import { createLogger } from '../../shared/logger/logger.ts';
 import type { PagePattern } from './productPage.ts';
+import type { PayloadExperience } from '../payload.types.ts';
+import type { VariantBody } from '../variantBodyLimits.ts';
 
 const log = createLogger('Store');
 
@@ -17,7 +19,98 @@ export const ROLE_REGISTRY_KEY = '__intemptRoles';
 /** In-page bus: the `storage` event never fires in the writing document, and two bundles hold separate listener maps. */
 export const STORE_BUS_EVENT = 'intempt:store';
 
+/**
+ * Page-scoped flag readiness (C-5.2): whether modification wrote this page's flags map once.
+ * Not persisted: a returning visitor's cached `flags` in storage must not satisfy this page's wait.
+ * The timeout is remembered separately so a tracker-only page does not pay 2 s per flag read.
+ */
+export const FLAGS_PAGE_STATE_KEY = '__intemptFlagsPage';
+
+export type FlagRequestErrorKind =
+  'auth' | 'bad_request' | 'server' | 'timeout' | 'network' | 'parse';
+
+export interface FlagRequestError {
+  kind: FlagRequestErrorKind;
+  status?: number;
+}
+
+export interface FlagsPageState {
+  ready: boolean;
+  timedOut: boolean;
+  requestError?: FlagRequestError | null;
+  authRefusalLogged?: boolean;
+}
+
+/** Null on a server render (no window), where flag reads never wait. */
+export function flagsPageState(): FlagsPageState | null {
+  if (typeof window === 'undefined') return null;
+  const holder = window as unknown as Record<
+    string,
+    FlagsPageState | undefined
+  >;
+  return (holder[FLAGS_PAGE_STATE_KEY] ??= { ready: false, timedOut: false });
+}
+
+/** modification wrote this page's flags map (handshake, or an SSE flags update). */
+export function markFlagsReady(): void {
+  const state = flagsPageState();
+  if (state) state.ready = true;
+}
+
+/** A standard flag wait already hit its cap on this page; later standard waits answer at once. */
+export function markFlagsWaitTimedOut(): void {
+  const state = flagsPageState();
+  if (state) state.timedOut = true;
+}
+
+export function flagsRequestError(): FlagRequestError | null {
+  return flagsPageState()?.requestError ?? null;
+}
+
+export function setFlagsRequestError(error: FlagRequestError | null): void {
+  const state = flagsPageState();
+  if (state) state.requestError = error;
+}
+
 export type StoreRole = 'tracker' | 'modification';
+
+export interface RawAssignment {
+  experienceId: string;
+  variantId: string | null;
+  variantKey: string | null;
+  control: boolean;
+  stored: boolean;
+  priority?: number | null;
+  at: number;
+  /** Row 61: rendered JSON-object body for a served non-control arm; absent for control. */
+  body?: VariantBody | null;
+  /** Row 61: experience selector name for public reads by name (variation-like). */
+  selectorName?: string | null;
+  /** Row 61: body reads product/feed roots; product-free pushes keep the handshake body. */
+  productScoped?: boolean;
+}
+
+/** Row 61: the effective answer + rendered body for one experience on this page. */
+export interface EffectiveVariantBody {
+  body: VariantBody | null;
+  variantKey: string | null;
+  variantId: string | null;
+  control: boolean;
+  selectorName: string | null;
+  productScoped: boolean;
+  at: number;
+}
+
+/**
+ * C-5.2 `frequency` state: each entry lists a displayable the server already counts as shown,
+ * with the flag saying which gate it satisfies. `displayableId` is `ed:<experienceId>` or
+ * `vd:<variantId>` (the kvrocks DisplayKey uses `ed`/`vd` plus the numeric id).
+ */
+export interface FrequencySeed {
+  displayableId: string;
+  once?: boolean;
+  perVisit?: boolean;
+}
 
 export interface StoreKeys {
   contract: { v: number };
@@ -37,12 +130,35 @@ export interface StoreKeys {
       valueType?: string;
       variationId?: number;
       variant?: string | null;
+      experienceId?: number;
     }
   >;
   /** Live flag keys and valueTypes from the config file's `flags[]` (C-35.4); no values. */
   flagDefs: Record<string, string>;
   /** Written by modification from the domain payload (C-5.1); the tracker reads it for `Product viewed`. */
   pagePatterns: PagePattern[];
+  /** Raw server assignments (the effective `answers` map is rebuilt from these). */
+  assignments: Record<string, RawAssignment>;
+  /** Row 61: effective body + arm per experience, rebuilt by reconcile for every live change. */
+  variantBodies: Record<string, EffectiveVariantBody>;
+  /** Effective answer release order (priority ascending, nulls last, tie id). */
+  answerOrder: string[];
+  /** Push state stored for the next navigation or load; never swaps what is on screen. */
+  pendingAssignments: Record<string, RawAssignment>;
+  /**
+   * True when `pendingAssignments` holds a FULL server set (SSE push or staged
+   * handshake): promotion replaces raw wholesale. Absent/false (incl. legacy
+   * persisted pending) means a partial delta (bridge adopt): promotion merges.
+   */
+  pendingAssignmentsFull: boolean;
+  pendingSegments: { ids: number[]; at: number };
+  pendingFrequency: FrequencySeed[];
+  pendingTimezone: string;
+  /** Project timezone from the handshake (decision 134); payload orgTimezone is only fallback. */
+  timezone: string;
+  orgTimezone: string;
+  /** Flag experience targeting from the CDN payload, keyed by flag key. */
+  flagTargets: Record<string, PayloadExperience>;
 }
 
 export type StoreKey = keyof StoreKeys;
@@ -269,7 +385,10 @@ export function getSharedStore(): Store {
   return (sharedStore ??= createStore());
 }
 
-/** Tests only: drop the cached instance. */
+/** Tests only: drop the cached instance and the page-scoped flags state. */
 export function resetSharedStore(): void {
   sharedStore = null;
+  if (typeof window !== 'undefined') {
+    delete (window as unknown as Record<string, unknown>)[FLAGS_PAGE_STATE_KEY];
+  }
 }

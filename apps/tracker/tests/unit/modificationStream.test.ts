@@ -10,6 +10,10 @@ import {
   type DiagnosticRecord,
 } from '../../src/shared/logger/logger.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
+import {
+  promotePending,
+  reconcile,
+} from '../../src/modification/targetingRuntime.ts';
 
 afterEach(() => {
   resetLogger();
@@ -18,12 +22,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function fakeProductId(initial: string | null = null) {
+  let id = initial;
+  const subs = new Set<(v: string | null) => void>();
+  return {
+    get: () => id,
+    set(next: string | null) {
+      if (next === id) return;
+      id = next;
+      for (const cb of subs) cb(id);
+    },
+    subscribe(cb: (v: string | null) => void) {
+      subs.add(cb);
+      return () => {
+        subs.delete(cb);
+      };
+    },
+  };
+}
+
 function fakeStream(): StreamLike & {
   emit: (type: string, data: unknown) => void;
   emitRaw: (type: string, text: string) => void;
   closed: boolean;
 } {
-  const handlers = new Map<string, (e: MessageEvent) => void>();
+  const handlers = new Map<string, Set<(e: MessageEvent) => void>>();
   const s = {
     readyState: 1,
     closed: false,
@@ -32,13 +55,17 @@ function fakeStream(): StreamLike & {
       s.closed = true;
     },
     addEventListener(type: string, cb: (e: MessageEvent) => void) {
-      handlers.set(type, cb);
+      const set = handlers.get(type) ?? new Set();
+      set.add(cb);
+      handlers.set(type, set);
     },
     emit(type: string, data: unknown) {
-      handlers.get(type)?.({ data: JSON.stringify(data) } as MessageEvent);
+      const event = { data: JSON.stringify(data) } as MessageEvent;
+      for (const cb of handlers.get(type) ?? []) cb(event);
     },
     emitRaw(type: string, text: string) {
-      handlers.get(type)?.({ data: text } as MessageEvent);
+      const event = { data: text } as MessageEvent;
+      for (const cb of handlers.get(type) ?? []) cb(event);
     },
   };
   return s;
@@ -53,15 +80,46 @@ const a = (id: string, key: string | null, vid: string | null) => ({
 });
 
 describe('attachStream', () => {
-  it('applies segments with arms, then merges assignments', () => {
+  it('applies segments, arms and assignments live on the events (plan 402)', () => {
     const store = createStore();
     const s = fakeStream();
     attachStream(s, store, () => 5);
     s.emit('segments', { segments: [1], arms: [a('e1', 'k', 'v1')], ts: 1 });
-    s.emit('assignments', { assignments: [a('e2', null, null)] });
+    // The server sends the full set on each event (S3, a77f88b), so e1 is repeated.
+    s.emit('assignments', {
+      assignments: [a('e1', 'k', 'v1'), a('e2', null, null)],
+    });
+    expect(store.get('answers')?.e1?.variantKey).toBe('k');
+    expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
+    expect(store.get('pendingSegments')).toBeNull();
+    expect(store.get('pendingAssignments')).toBeNull();
+    expect(promotePending(store)).toBe(false);
+    reconcile(store);
     expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
     expect(store.get('arms')).toEqual({ e1: 'v1' });
     expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1', 'e2']);
+  });
+
+  it('applies the frequency snapshot live on both segments and assignments events', () => {
+    const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    const s = fakeStream();
+    attachStream(s, store, () => 5);
+    s.emit('segments', {
+      segments: [1],
+      arms: [],
+      frequency: [{ displayableId: 'ed:e1', once: true }],
+    });
+    expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
+    expect(store.get('pendingFrequency')).toBeNull();
+    s.emit('assignments', {
+      assignments: [a('e2', 'k', 'v2')],
+      frequency: [{ displayableId: 'vd:v2', perVisit: true }],
+    });
+    expect(store.get('display')?.['vd:v2']).toEqual({ visit: 's' });
+    expect(store.get('pendingFrequency')).toBeNull();
+    expect(store.get('pendingAssignments')).toBeNull();
+    expect(store.get('answers')?.e2?.variantKey).toBe('k');
   });
 
   it('ignores malformed events', () => {
@@ -70,6 +128,22 @@ describe('attachStream', () => {
     attachStream(s, store);
     s.emit('segments', 'not-an-object');
     expect(store.get('segments')).toBeNull();
+  });
+
+  it('notifies the live signal hook on segments, assignments and flags events', () => {
+    const store = createStore();
+    const s = fakeStream();
+    const signals: number[] = [];
+    attachStream(
+      s,
+      store,
+      () => 5,
+      () => signals.push(1),
+    );
+    s.emit('segments', { segments: [1] });
+    s.emit('assignments', { assignments: [] });
+    s.emit('flags', { flags: {} });
+    expect(signals).toHaveLength(3);
   });
 });
 
@@ -107,14 +181,17 @@ describe('startSession', () => {
     store.set('ids', { profileId: 'p', sessionId: 's' });
     const streams: ReturnType<typeof fakeStream>[] = [];
     const timers: Array<{ cb: () => void; ms: number }> = [];
+    const productId = fakeProductId();
     return {
       streams,
       timers,
       store,
+      productId,
       deps: {
         api: 'https://api.test',
         clientToken: 'abcdefghjkmnpqrstvwxyz01',
         store,
+        productId,
         fetchImpl,
         makeStream: (url: string) => {
           const s = fakeStream();
@@ -152,6 +229,35 @@ describe('startSession', () => {
     t.timers.at(-1)!.cb();
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('applies a reconnect handshake live on the open page (plan 402)', async () => {
+    const first = {
+      ...ok,
+      segments: [1],
+      assignments: [a('e1', 'k1', 'v1')],
+    };
+    const second = {
+      ...ok,
+      segments: [2],
+      assignments: [a('e1', 'k2', 'v2')],
+    };
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(first)))
+      .mockResolvedValueOnce(new Response(JSON.stringify(second)));
+    const t = base(f as unknown as typeof fetch);
+    startSession(t.deps);
+    await flush();
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
+    const s = t.streams[0]!;
+    s.readyState = 2;
+    s.onerror?.(new Event('error'));
+    t.timers.at(-1)!.cb();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('pendingAssignments')).toBeNull();
   });
 
   it('opens no stream and stops for a bot', async () => {
@@ -376,5 +482,96 @@ describe('startSession', () => {
     const id = set.mock.results[i]!.value;
     h.stop();
     expect(clear).toHaveBeenCalledWith(id);
+  });
+
+  it('sends the page productId on the handshake', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    await flush();
+    const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(JSON.parse(init.body as string).productId).toBe('p1');
+  });
+
+  it('re-handshakes only when the page productId changes, and applies that answer now', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+
+    t.productId.set('p1');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams[0]!.closed).toBe(false);
+
+    t.productId.set('p2');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.streams[0]!.closed).toBe(true);
+    const init = (f.mock.calls[1] as unknown as [string, RequestInit])[1];
+    expect(JSON.parse(init.body as string).productId).toBe('p2');
+    expect(t.store.get('pendingAssignments')).toBeNull();
+  });
+
+  it('a productId change while a handshake is in flight answers only for the latest product', async () => {
+    const bodies: string[] = [];
+    const f = vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(init.body as string);
+      await new Promise((r) => setTimeout(r, 5));
+      return new Response(JSON.stringify(ok));
+    });
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    t.productId.set('p2');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(t.streams).toHaveLength(1);
+    expect(JSON.parse(bodies.at(-1)!).productId).toBe('p2');
+    expect(t.timers).toHaveLength(1);
+  });
+
+  it('another tab writing productId to the shared store does not re-handshake this page', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.productId.set('p1');
+    startSession(t.deps);
+    await flush();
+    const key = 'intempt:v1:productId';
+    const value = JSON.stringify('p2');
+    window.localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: value }));
+    window.localStorage.removeItem(key);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.streams[0]!.closed).toBe(false);
+  });
+
+  it('refetches the CDN config on SSE events, coalescing overlapping refreshes', async () => {
+    let release: (() => void) | null = null;
+    const refreshConfig = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch, { refreshConfig });
+    startSession(t.deps);
+    await flush();
+    const s = t.streams[0]!;
+
+    s.emit('assignments', { assignments: [a('e1', 'k1', 'v1')] });
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+    s.emit('flags', { flags: {} });
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+
+    release!();
+    await flush();
+    expect(refreshConfig).toHaveBeenCalledTimes(2);
+    release!();
+    await flush();
   });
 });

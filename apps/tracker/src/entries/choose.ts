@@ -6,12 +6,31 @@ import {
   resolveCdnHost,
 } from '../modification/shared/configUrl.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
+import {
+  payloadIsSegmentGated,
+  setSegmentGated,
+} from '../modification/shared/segmentGate.ts';
 import { SDK_VERSION } from '../shared/version.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
 import { startRelease, variant } from '../modification/variant.ts';
-import { defineVariantElement } from '../modification/variantElement.ts';
+import { startVariantBodyApply } from '../modification/variantBody.ts';
+import {
+  defineVariantElement,
+  holdElements,
+  markElementsReady,
+  releaseHeldElements,
+} from '../modification/variantElement.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
+import { trackProductId } from '../modification/productId.ts';
+import {
+  applyPayloadMetadata,
+  applyRefreshedPayload,
+  promotePending,
+  reconcile,
+  resetTargetingRuntime,
+  seedFromStoredAnswers,
+} from '../modification/targetingRuntime.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
@@ -67,58 +86,79 @@ export async function init({
   cdnHost?: string;
 }): Promise<void> {
   try {
-    if (isCrawlerPage() || isLocalHost()) return;
+    if (isCrawlerPage() || isLocalHost()) {
+      releaseHeldElements();
+      return;
+    }
     if (!isShortToken(token)) {
       log.warn(
         'init needs the short per-source client token; modification not started',
       );
+      releaseHeldElements();
       return;
     }
     const store = getSharedStore();
-    if (!store.claimRole('modification', SDK_VERSION)) return;
+    if (!store.claimRole('modification', SDK_VERSION)) {
+      releaseHeldElements();
+      return;
+    }
     if (!store.hasRole('tracker')) {
       log.warn(
         'no tracker on this page; modification sends no exposure until one starts',
       );
     }
-    const body: unknown =
-      payload ??
-      (await loadDomainPayload({
+    // Defined before the config fetch: slots already in the page must wait for the first reconcile.
+    holdElements();
+    defineVariantElement();
+    const resolvedCdnHost = resolveCdnHost(cdnHost, EnvConfig.getCdnLink());
+    const load = () =>
+      loadDomainPayload({
         token,
-        cdnHost: resolveCdnHost(cdnHost, EnvConfig.getCdnLink()),
+        cdnHost: resolvedCdnHost,
         fetchConfig: fetchJsonConfig,
-      }));
+      });
+    const body: unknown = payload ?? (await load());
     if (!isDomainPayload(body)) {
       log.warn('config file missing or not v1; modification idle');
+      setSegmentGated(false);
       store.releaseRole('modification');
+      releaseHeldElements();
       return;
     }
     // Before the patterns are set: a live earlier tracker would react to them.
     session?.stop();
     stopWiring?.();
     loaded = body;
-    if (body.pagePatterns) store.set('pagePatterns', body.pagePatterns);
-    if (Array.isArray(body.flags)) {
-      store.set(
-        'flagDefs',
-        Object.fromEntries(
-          body.flags
-            .filter((f) => f?.kind === 'flag' && typeof f.key === 'string')
-            .map((f) => [f.key, String(f.valueType)]),
-        ),
-      );
-    }
-    defineVariantElement();
+    let disposed = false;
+    setSegmentGated(payloadIsSegmentGated(body));
+    resetTargetingRuntime(store);
+    applyPayloadMetadata(store, body);
+    const refreshConfig = async (): Promise<void> => {
+      const next = await load();
+      if (disposed || !isDomainPayload(next)) return;
+      loaded = next;
+      setSegmentGated(payloadIsSegmentGated(next));
+      applyRefreshedPayload(store, next);
+    };
     const api = EnvConfig.getApi();
     const stopIds = startIdsSync(store);
+    // Before the session starts: its first handshake sends the product on this page.
+    const productId = trackProductId(store);
     const stopExposure = startExposureSender({
       store,
       api,
       isOptedIn: () => core()?.isUserOptIn?.() ?? false,
     });
+    // Promote stored push state and reconcile stored answers under payload targeting before the
+    // first release, so ineligible/stale answers never render or expose.
+    seedFromStoredAnswers(store);
+    promotePending(store);
+    reconcile(store);
     // After the sender: stored answers release their blocks inside startRelease, and an exposure
     // raised before the sender listens is lost (CJS-EXPOSE3).
     const stopRelease = startRelease(store);
+    const stopBodyApply = startVariantBodyApply(store);
+    markElementsReady();
     // Shopify pages already send `Product viewed` from the platform integration.
     const views = shopify
       ? null
@@ -136,19 +176,29 @@ export async function init({
     // The page view that loaded this bundle already happened.
     views?.onPage();
     stopWiring = () => {
+      disposed = true;
       stopIds();
+      productId.stop();
       stopRelease();
+      stopBodyApply();
       stopExposure();
       views?.dispose();
       document.removeEventListener(PAGE_EVENT, onPage);
     };
-    session = startSession({
-      api,
-      clientToken: token,
-      store,
-      isOptedIn: () => core()?.isUserOptIn?.() ?? false,
-    });
+    session =
+      body.experiences.length > 0 || (body.flags?.length ?? 0) > 0
+        ? startSession({
+            api,
+            clientToken: token,
+            sourceId: body.sourceId,
+            store,
+            productId,
+            isOptedIn: () => core()?.isUserOptIn?.() ?? false,
+            refreshConfig,
+          })
+        : null;
   } catch (error) {
     log.error('modification failed to start', error);
+    releaseHeldElements();
   }
 }

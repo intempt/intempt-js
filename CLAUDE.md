@@ -76,9 +76,10 @@ mutates a fixed set, so a green score can be silent about every line a PR adds.
 ## Branch & deploy model
 
 `feature branch` → `staging` → `main`. The tracker ships to npm only (`release.yml`, `v*` tag).
-The launcher ships from `main` by `.github/workflows/launcher.yml` (only when the tracker version or
-`apps/launcher/**` changed, or on dispatch) to `v1/intempt-js-launcher.js` through
-`apps/launcher/scripts/publish-cdn.sh`, which also writes `v1/intempt-js-launcher.js.manifest.json`
+The launcher ships from `main` by `.github/workflows/launcher.yml` (only when a tracker launcher
+input changed — tracker version, `apps/tracker` src/env/vite/config/tsconfig, publish script, workflow —
+or on dispatch) to `v1/intempt-js-launcher.js` through `apps/tracker/scripts/publish-cdn.sh`, built from
+apps/tracker `BUILD_TARGET=launcher` (`dist/intempt-launcher.js`), which also writes `v1/intempt-js-launcher.js.manifest.json`
 (sha256, size, tracker version, S3 version id, commit, run). No workflow writes, deletes or
 invalidates the legacy `v1/intempt.min.js` or root `intempt.min.js` (frozen, plan.md decisions 84, 138).
 

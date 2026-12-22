@@ -13,6 +13,9 @@ import {
   loadVariant,
   onVariant,
   registerVariant,
+  silenceExposure,
+  startRelease,
+  variant,
 } from '../../src/modification/variant.ts';
 import {
   defineVariantElement,
@@ -40,6 +43,10 @@ import {
 let store: Store;
 let exposures: ExperienceExposureDetail[];
 let stop: () => void;
+
+const flushMicrotasks = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+};
 
 const handshake = () =>
   applyHandshake(store, {
@@ -119,6 +126,32 @@ describe('exposeRendered', () => {
     window.dispatchEvent(new Event('locationchange'));
     exposeRendered('e1', 'block', store);
     expect(exposures).toHaveLength(2);
+  });
+
+  it('a navigation lifts the exposure silence of an earlier page view', async () => {
+    const stopRel = startRelease(store);
+    variant('e1', 'k1', () => {});
+    silenceExposure('e1');
+    handshake();
+    await flushMicrotasks();
+    expect(exposures).toHaveLength(0);
+    window.dispatchEvent(new Event('locationchange'));
+    await flushMicrotasks();
+    expect(exposures).toHaveLength(1);
+    expect(exposures[0]?.variantKey).toBe('k1');
+    stopRel();
+  });
+
+  it('silence still holds within the same page view', async () => {
+    const stopRel = startRelease(store);
+    variant('e1', 'k1', () => {});
+    silenceExposure('e1');
+    handshake();
+    await flushMicrotasks();
+    store.set('answers', { e1: { variantKey: 'k1', at: 2 } });
+    await flushMicrotasks();
+    expect(exposures).toHaveLength(0);
+    stopRel();
   });
 
   it('sends nothing without a tracker', () => {
@@ -318,7 +351,7 @@ describe('loadVariant details', () => {
     ]);
   });
 
-  it('names the experience and key on a timeout, using 3 s by default', async () => {
+  it('RED names the experience and key on a timeout, using 1 s by default', async () => {
     vi.useFakeTimers();
     handshake();
     capture();
@@ -328,7 +361,7 @@ describe('loadVariant details', () => {
       done = true;
       return v;
     });
-    await vi.advanceTimersByTimeAsync(2999);
+    await vi.advanceTimersByTimeAsync(999);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(await p).toBeNull();
@@ -337,16 +370,16 @@ describe('loadVariant details', () => {
     ]);
   });
 
-  it('a slow but timely loader still wins against the default timeout', async () => {
+  it('GUARD a slow but timely loader still wins against the default timeout', async () => {
     vi.useFakeTimers();
     handshake();
     registerVariant(
       'e1',
       'k1',
-      () => new Promise((r) => setTimeout(() => r('late'), 1000)),
+      () => new Promise((r) => setTimeout(() => r('late'), 900)),
     );
     const p = loadVariant('e1', { store });
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(900);
     expect(await p).toBe('late');
   });
 

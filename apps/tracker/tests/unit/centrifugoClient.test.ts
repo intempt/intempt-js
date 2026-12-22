@@ -1,0 +1,614 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  BACKOFF_MAX_MS,
+  BACKOFF_START_MS,
+  RECONNECT_FAIL_LIMIT,
+  RECONNECT_RESYNC_JITTER_MS,
+  RECONNECT_WINDOW_MS,
+  WS_CONNECT_TIMEOUT_MS,
+  WS_IDLE_TIMEOUT_MS,
+  WS_PONG_TIMEOUT_MS,
+  createCentrifugoClient,
+  isAuthErrorCode,
+  isReconnectCode,
+  type ClientSocket,
+} from '../../src/modification/centrifugoClient.ts';
+
+interface FakeSocket extends ClientSocket {
+  url?: string;
+  sent: string[];
+  closed: boolean;
+  open(): void;
+  emit(data: unknown): void;
+  closeWith(code: number, reason?: string): void;
+}
+
+function fakeSocket(): FakeSocket {
+  const s: FakeSocket = {
+    url: undefined,
+    sent: [],
+    closed: false,
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    send(d: string) {
+      s.sent.push(d);
+    },
+    close() {
+      s.closed = true;
+      s.readyState = 3;
+    },
+    open() {
+      s.readyState = 1;
+      s.onopen?.(new Event('open'));
+    },
+    emit(data: unknown) {
+      s.onmessage?.({
+        data: typeof data === 'string' ? data : JSON.stringify(data),
+      } as MessageEvent);
+    },
+    closeWith(code: number, reason?: string) {
+      s.readyState = 3;
+      s.onclose?.({ code, reason } as CloseEvent);
+    },
+  };
+  return s;
+}
+
+const URL = 'wss://api.test/v1/connection/websocket';
+
+function setup(
+  over: Partial<{
+    random: () => number;
+    makeSocket: (url: string) => ClientSocket;
+    now: () => number;
+  }> = {},
+) {
+  const sockets: FakeSocket[] = [];
+  const timers: Array<{
+    id: number;
+    cb: () => void;
+    ms: number;
+    cleared: boolean;
+  }> = [];
+  let nextId = 1;
+  const handlers = {
+    onState: vi.fn(),
+    onProject: vi.fn(),
+    onAuthError: vi.fn(),
+    onConnectFailed: vi.fn(),
+    onReconnect: vi.fn(),
+  };
+  const client = createCentrifugoClient({
+    handlers,
+    makeSocket:
+      over.makeSocket ??
+      ((url: string) => {
+        const s = fakeSocket();
+        s.url = url;
+        sockets.push(s);
+        return s;
+      }),
+    setTimer: (cb: () => void, ms: number) => {
+      const id = nextId++;
+      timers.push({ id, cb, ms, cleared: false });
+      return id;
+    },
+    clearTimer: (id: unknown) => {
+      const t = timers.find((x) => x.id === id);
+      if (t) t.cleared = true;
+    },
+    random: over.random ?? (() => 0.5),
+    now: over.now ?? (() => Date.now()),
+  });
+  const active = () => timers.filter((t) => !t.cleared);
+  const fire = (ms: number) => {
+    const t = active().find((x) => x.ms === ms);
+    if (!t) throw new Error(`no active timer ${ms}`);
+    t.cleared = true;
+    t.cb();
+    return t;
+  };
+  const connectAndAck = (
+    token = 'jwt-1',
+    connect: Record<string, unknown> = {},
+  ): FakeSocket => {
+    client.connect(URL, token);
+    const s = sockets.at(-1)!;
+    s.open();
+    s.emit({ id: 1, connect });
+    return s;
+  };
+  return { client, sockets, timers, handlers, active, fire, connectAndAck };
+}
+
+describe('centrifugoClient', () => {
+  it('creates the socket on the handshake url and sends the connect frame with the JWT only after open', () => {
+    const t = setup();
+    t.client.connect(URL, 'jwt-1');
+    expect(t.sockets).toHaveLength(1);
+    expect(t.sockets[0]!.url).toBe(URL);
+    expect(t.sockets[0]!.url).not.toContain('jwt-1');
+    expect(t.sockets[0]!.sent).toEqual([]);
+    t.sockets[0]!.open();
+    expect(t.sockets[0]!.sent.map((x) => JSON.parse(x))).toEqual([
+      { id: 1, connect: { token: 'jwt-1' } },
+    ]);
+  });
+
+  it('never sends a subscribe frame', () => {
+    const t = setup();
+    const s = t.connectAndAck();
+    s.emit({
+      push: {
+        channel: 'sdk:1:p',
+        pub: { data: { type: 'state', payload: { ts: 1 } } },
+      },
+    });
+    s.emit({
+      push: {
+        channel: 'sdk-p:7',
+        pub: { data: { type: 'kill', payload: { experienceIds: [5] } } },
+      },
+    });
+    t.client.refresh('jwt-2');
+    s.emit({ id: 2, refresh: {} });
+    s.closeWith(1006);
+    expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
+    t.fire(15_000);
+    t.client.connect(URL, 'jwt-3');
+    const s2 = t.sockets.at(-1)!;
+    s2.open();
+    s2.emit({ id: 1, connect: {} });
+    for (const sock of t.sockets) {
+      for (const frame of sock.sent) {
+        expect(frame).not.toContain('subscribe');
+      }
+    }
+  });
+
+  it('parses newline-separated frames and ignores malformed frames', () => {
+    const t = setup();
+    const s = t.connectAndAck();
+    const payload =
+      '{"push":{"channel":"sdk:1:p","pub":{"data":{"type":"state","payload":{"ts":5}}}}}\n{"push":{"channel":"sdk-p:7","pub":{"data":{"type":"restore","payload":{"experienceIds":[5]}}}}}\nnot-json\n';
+    expect(() => s.emit(payload)).not.toThrow();
+    expect(t.handlers.onState).toHaveBeenCalledWith('state', { ts: 5 });
+    expect(t.handlers.onProject).toHaveBeenCalledWith('restore', {
+      experienceIds: [5],
+    });
+  });
+
+  it('replies {} to a ping frame {}', () => {
+    const t = setup();
+    const s = t.connectAndAck();
+    const before = s.sent.length;
+    s.emit('{}');
+    expect(s.sent.length).toBe(before + 1);
+    expect(JSON.parse(s.sent.at(-1)!)).toEqual({});
+  });
+
+  it('connect ack marks connected; connect error does not', () => {
+    const t = setup();
+    t.client.connect(URL, 'jwt-1');
+    expect(t.client.connected).toBe(false);
+    t.sockets[0]!.open();
+    t.sockets[0]!.emit({ id: 1, connect: {} });
+    expect(t.client.connected).toBe(true);
+
+    for (const [code, handler] of [
+      [109, 'onAuthError'],
+      [101, 'onAuthError'],
+      [103, 'onConnectFailed'],
+      [107, 'onConnectFailed'],
+    ] as const) {
+      const u = setup();
+      u.client.connect(URL, 'jwt-1');
+      u.sockets[0]!.open();
+      u.sockets[0]!.emit({ id: 1, error: { code } });
+      expect(u.client.connected).toBe(false);
+      expect(u.handlers[handler]).toHaveBeenCalledTimes(1);
+      expect(u.sockets[0]!.closed).toBe(true);
+    }
+  });
+
+  it('push on sdk:<sourceId>:<profileId> delivers state and push on sdk-p:<projectId> delivers kill/restore', () => {
+    const t = setup();
+    const s = t.connectAndAck();
+    s.emit({
+      push: {
+        channel: 'sdk:11:p-1',
+        pub: { data: { type: 'state', payload: { ts: 9, segments: [1] } } },
+      },
+    });
+    expect(t.handlers.onState).toHaveBeenCalledWith('state', {
+      ts: 9,
+      segments: [1],
+    });
+    s.emit({
+      push: {
+        channel: 'sdk-p:7',
+        pub: { data: { type: 'kill', payload: { experienceIds: [5] } } },
+      },
+    });
+    expect(t.handlers.onProject).toHaveBeenCalledWith('kill', {
+      experienceIds: [5],
+    });
+    s.emit({
+      push: {
+        channel: 'sdk:11:p-1',
+        pub: { data: { type: 'state', ts: 9 } },
+      },
+    });
+    s.emit({
+      push: {
+        channel: 'sdk:11:p-1',
+        pub: { data: { payload: { ts: 1 } } },
+      },
+    });
+    s.emit({
+      push: {
+        channel: 'other:1',
+        pub: { data: { type: 'state', payload: { ts: 1 } } },
+      },
+    });
+    expect(t.handlers.onState).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('refresh sends the in-band refresh frame and keeps the socket open', () => {
+    const t = setup();
+    const s = t.connectAndAck();
+    t.client.refresh('jwt-2');
+    expect(JSON.parse(s.sent.at(-1)!)).toEqual({
+      id: 2,
+      refresh: { token: 'jwt-2' },
+    });
+    expect(t.client.token).toBe('jwt-2');
+    s.emit({ id: 2, refresh: {} });
+    expect(s.closed).toBe(false);
+    expect(t.client.connected).toBe(true);
+    s.closeWith(1006);
+    expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
+    t.fire(15_000);
+    const s2 = t.sockets.at(-1)!;
+    expect(s2.url).toBe(URL);
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    s2.open();
+    expect(JSON.parse(s2.sent[0]!)).toEqual({
+      id: 1,
+      connect: { token: 'jwt-2' },
+    });
+    s2.emit({ id: 1, connect: {} });
+    expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
+    expect(t.client.token).toBe('jwt-2');
+  });
+
+  it('refresh error closes and reports failure', () => {
+    for (const [code, handler] of [
+      [109, 'onAuthError'],
+      [103, 'onConnectFailed'],
+    ] as const) {
+      const t = setup();
+      const s = t.connectAndAck();
+      t.client.refresh('jwt-2');
+      s.emit({ id: 2, error: { code } });
+      expect(t.handlers[handler]).toHaveBeenCalledTimes(1);
+      expect(s.closed).toBe(true);
+      expect(t.client.connected).toBe(false);
+    }
+    const t = setup();
+    const s = t.connectAndAck();
+    s.emit({ disconnect: { code: 3014 } });
+    expect(s.closed).toBe(true);
+    expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
+    t.fire(15_000);
+    const r = t.sockets.at(-1)!;
+    r.open();
+    r.emit({ id: 1, connect: {} });
+    expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('post-ack close reconnects with the held token after 0-30 s jitter; ack resets and fires onReconnect', () => {
+    const t = setup({ random: () => 0.5 });
+    const s = t.connectAndAck('jwt-1');
+    s.closeWith(1006);
+    const first = t.active().find((x) => x.ms <= RECONNECT_RESYNC_JITTER_MS);
+    expect(first).toBeDefined();
+    expect(first!.ms).toBe(15_000);
+    expect(first!.ms).toBeGreaterThanOrEqual(0);
+    t.fire(15_000);
+    // M1: retry reuses the held token; no reconnect callback until ack.
+    expect(t.sockets).toHaveLength(2);
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    const next = t.sockets[1]!;
+    expect(next.url).toBe(URL);
+    t.client.refresh('jwt-refreshed');
+    next.open();
+    expect(JSON.parse(next.sent[0]!)).toEqual({
+      id: 1,
+      connect: { token: 'jwt-refreshed' },
+    });
+    next.emit({ id: 1, connect: {} });
+    expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
+    // The ack resets the backoff: a new drop waits the 0-30 s jitter again.
+    next.closeWith(1006);
+    const reset = t.active().find((x) => x.ms <= RECONNECT_RESYNC_JITTER_MS);
+    expect(reset).toBeDefined();
+    expect(reset!.ms).toBe(15_000);
+  });
+
+  it('reconnect retries use 1-60 s full-jitter backoff (first retry cap 1 s); 3 pre-ack failures call onConnectFailed', () => {
+    expect(RECONNECT_FAIL_LIMIT).toBe(3);
+    expect(BACKOFF_START_MS).toBe(1_000);
+    expect(BACKOFF_MAX_MS).toBe(60_000);
+    const t = setup({ random: () => 0.5 });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    t.fire(15_000);
+
+    let expected = 1_000;
+    for (let fail = 1; fail <= RECONNECT_FAIL_LIMIT; fail++) {
+      const next = t.sockets.at(-1)!;
+      next.open();
+      next.closeWith(1006);
+      if (fail < RECONNECT_FAIL_LIMIT) {
+        const timer = t.active().find((x) => x.ms <= BACKOFF_MAX_MS);
+        expect(timer).toBeDefined();
+        expect(timer!.ms).toBe(Math.floor(0.5 * expected));
+        expect(timer!.ms).toBe(
+          Math.floor(0.5 * Math.min(BACKOFF_MAX_MS, expected)),
+        );
+        t.fire(timer!.ms);
+        expected = Math.min(BACKOFF_MAX_MS, expected * 2);
+      }
+    }
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledWith(true);
+    expect(t.sockets).toHaveLength(1 + RECONNECT_FAIL_LIMIT);
+    expect(t.active()).toEqual([]);
+  });
+
+  it('reconnect gives up after 30 s without ack and reports the WS retry fallback', () => {
+    expect(RECONNECT_WINDOW_MS).toBe(30_000);
+    let nowMs = 1_000;
+    const t = setup({ random: () => 0.5, now: () => nowMs });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    nowMs += RECONNECT_WINDOW_MS;
+    t.fire(15_000);
+    expect(t.sockets).toHaveLength(1);
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onConnectFailed).toHaveBeenCalledWith(true);
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+  });
+
+  it('pre-ack connect error reply in reconnect mode counts as a failed attempt', () => {
+    const t = setup({ random: () => 0.5 });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    t.fire(15_000);
+    const next = t.sockets.at(-1)!;
+    next.open();
+    next.emit({ id: 1, error: { code: 103 } });
+    expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+    expect(t.active().some((x) => x.ms === 500)).toBe(true);
+  });
+
+  it('auth close before ack on a reconnect attempt reports onAuthError (expired/invalid token)', () => {
+    const t = setup({ random: () => 0.5 });
+    const s = t.connectAndAck();
+    s.closeWith(1006);
+    t.fire(15_000);
+    const next = t.sockets.at(-1)!;
+    next.open();
+    next.closeWith(3500);
+    expect(t.handlers.onAuthError).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+    expect(t.sockets).toHaveLength(2);
+  });
+
+  it('connect failure cases call onConnectFailed once', () => {
+    const thrown = setup({
+      makeSocket: () => {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+    thrown.client.connect(URL, 'jwt-1');
+    expect(thrown.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    thrown.client.close();
+    expect(thrown.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+
+    // Pre-ack auth close reports onAuthError (PLAN-F-B5); non-auth keeps fallback.
+    {
+      const t = setup();
+      t.client.connect(URL, 'jwt-1');
+      const s = t.sockets[0]!;
+      s.open();
+      s.closeWith(3500);
+      expect(t.handlers.onAuthError).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+      expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    }
+    for (const code of [1006]) {
+      const t = setup();
+      t.client.connect(URL, 'jwt-1');
+      const s = t.sockets[0]!;
+      s.open();
+      s.closeWith(code);
+      expect(t.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onAuthError).not.toHaveBeenCalled();
+      expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    }
+
+    const errored = setup();
+    errored.client.connect(URL, 'jwt-1');
+    const se = errored.sockets[0]!;
+    se.open();
+    se.onerror?.(new Event('error'));
+    expect(errored.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    se.closeWith(1006);
+    expect(errored.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+
+    const timed = setup();
+    timed.client.connect(URL, 'jwt-1');
+    const st = timed.sockets[0]!;
+    st.open();
+    expect(
+      timed.active().find((x) => x.ms === WS_CONNECT_TIMEOUT_MS),
+    ).toBeDefined();
+    timed.fire(WS_CONNECT_TIMEOUT_MS);
+    expect(timed.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    expect(st.closed).toBe(true);
+    expect(timed.active()).toEqual([]);
+    timed.client.close();
+    expect(timed.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('documented Centrifugo codes classify auth / reconnect / fallback', () => {
+    for (const c of [101, 109, 110, 3500]) {
+      expect(isAuthErrorCode(c)).toBe(true);
+    }
+    for (const c of [100, 102, 103, 107, 3000, 3501]) {
+      expect(isAuthErrorCode(c)).toBe(false);
+    }
+    for (const c of [
+      1000, 1006, 1015, 3000, 3001, 3012, 3014, 3499, 4000, 4001, 4499,
+    ]) {
+      expect(isReconnectCode(c)).toBe(true);
+    }
+    for (const c of [3500, 3501, 3509, 3999, 4500, 4999, 0, 999, 1016, 5000]) {
+      expect(isReconnectCode(c)).toBe(false);
+    }
+
+    const auth = setup();
+    auth.connectAndAck().closeWith(3500);
+    expect(auth.handlers.onAuthError).toHaveBeenCalledTimes(1);
+
+    for (const code of [3501, 3503, 3504]) {
+      const u = setup();
+      u.connectAndAck().closeWith(code);
+      expect(u.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    }
+
+    for (const code of [3012, 1006, 4001]) {
+      const u = setup();
+      u.connectAndAck().closeWith(code);
+      expect(u.active().find((x) => x.ms === 15_000)).toBeDefined();
+      u.fire(15_000);
+      const rs = u.sockets.at(-1)!;
+      rs.open();
+      rs.emit({ id: 1, connect: {} });
+      expect(u.handlers.onReconnect).toHaveBeenCalledTimes(1);
+    }
+
+    const adviceFalse = setup();
+    adviceFalse.connectAndAck().closeWith(1006, '{"reconnect":false}');
+    expect(adviceFalse.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+    expect(adviceFalse.handlers.onReconnect).not.toHaveBeenCalled();
+
+    const adviceAuth = setup();
+    adviceAuth.connectAndAck().closeWith(3500, '{"reconnect":true}');
+    expect(adviceAuth.handlers.onAuthError).toHaveBeenCalledTimes(1);
+
+    const adviceTrue = setup();
+    adviceTrue.connectAndAck().closeWith(3501, '{"reconnect":true}');
+    expect(adviceTrue.active().find((x) => x.ms === 15_000)).toBeDefined();
+    adviceTrue.fire(15_000);
+    const at = adviceTrue.sockets.at(-1)!;
+    at.open();
+    at.emit({ id: 1, connect: {} });
+    expect(adviceTrue.handlers.onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('CloseEvent codes after connect and before connect are classified (M1)', () => {
+    for (const [code, handler] of [
+      [3500, 'onAuthError'],
+      [3501, 'onConnectFailed'],
+      [3503, 'onConnectFailed'],
+      [3504, 'onConnectFailed'],
+      [3012, 'reconnect'],
+      [1006, 'reconnect'],
+      [4001, 'reconnect'],
+    ] as const) {
+      const t = setup();
+      const s = t.connectAndAck();
+      s.closeWith(code);
+      if (handler === 'reconnect') {
+        expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+        expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
+        t.fire(15_000);
+        const cs = t.sockets.at(-1)!;
+        cs.open();
+        cs.emit({ id: 1, connect: {} });
+        expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
+      } else {
+        expect(t.handlers[handler]).toHaveBeenCalledTimes(1);
+      }
+    }
+    // Pre-ack auth close reports onAuthError (PLAN-F-B5); other codes keep fallback.
+    {
+      const t = setup();
+      t.client.connect(URL, 'jwt-1');
+      const s = t.sockets[0]!;
+      s.open();
+      s.closeWith(3500);
+      expect(t.handlers.onAuthError).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+      expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    }
+    for (const code of [3501, 3503, 3012, 1006, 4001]) {
+      const t = setup();
+      t.client.connect(URL, 'jwt-1');
+      const s = t.sockets[0]!;
+      s.open();
+      s.closeWith(code);
+      expect(t.handlers.onConnectFailed).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onAuthError).not.toHaveBeenCalled();
+      expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    }
+  });
+
+  it('idle watchdog uses connect.ping: 2 x ping + pong timeout, fallback 60 s, resets on any frame', () => {
+    expect(WS_PONG_TIMEOUT_MS).toBe(5_000);
+    const t = setup();
+    const s = t.connectAndAck('jwt-1', { ping: 25 });
+    const idle = t.active().find((x) => x.ms === 55_000);
+    expect(idle).toBeDefined();
+    expect(idle!.ms).toBe(2 * 25_000 + WS_PONG_TIMEOUT_MS);
+    const beforeId = t.timers.length;
+    s.emit({
+      push: {
+        channel: 'sdk:1:p',
+        pub: { data: { type: 'state', payload: { ts: 1 } } },
+      },
+    });
+    const reset = t.active().find((x) => x.ms === 55_000);
+    expect(reset).toBeDefined();
+    expect(reset!.id).toBeGreaterThan(beforeId);
+    t.fire(55_000);
+    expect(s.closed).toBe(true);
+    expect(t.handlers.onConnectFailed).not.toHaveBeenCalled();
+    expect(t.handlers.onReconnect).not.toHaveBeenCalled();
+    expect(t.active().find((x) => x.ms === 15_000)).toBeDefined();
+    t.fire(15_000);
+    const idleNext = t.sockets.at(-1)!;
+    idleNext.open();
+    idleNext.emit({ id: 1, connect: {} });
+    expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
+
+    const fallback = setup();
+    const sf = fallback.connectAndAck();
+    expect(
+      fallback.active().find((x) => x.ms === WS_IDLE_TIMEOUT_MS),
+    ).toBeDefined();
+    fallback.client.close();
+    expect(sf.closed).toBe(true);
+    expect(
+      fallback.active().find((x) => x.ms === WS_IDLE_TIMEOUT_MS),
+    ).toBeUndefined();
+  });
+});

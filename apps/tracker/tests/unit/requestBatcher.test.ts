@@ -1361,6 +1361,100 @@ describe('RequestBatcher', () => {
     });
   });
 
+  describe('a flush asked for while a flush is building', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    /**
+     * Holds the next fillBatch() after it has read the queue, so the batch it
+     * returns is the one a flush built before anything queued during the hold.
+     */
+    function holdFirstFill() {
+      const queue: { fillBatch(n: number): Promise<unknown[]> } = (
+        batcher as any
+      ).queue;
+      const realFill = queue.fillBatch.bind(queue);
+      let filled!: () => void;
+      const reached = new Promise<void>((r) => (filled = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      vi.spyOn(queue, 'fillBatch').mockImplementationOnce(async (n: number) => {
+        const batch = await realFill(n);
+        filled();
+        await gate;
+        return batch;
+      });
+      return { reached, release };
+    }
+
+    it('sends an event queued during the build on the coalesced rerun, not on the next tick', async () => {
+      await batcher.start();
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-segment'));
+      void batcher.flush();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(1);
+      expect(JSON.stringify(sendCalls[0].data)).toContain('evt-segment');
+      batcher.stop();
+    });
+
+    it('coalesces a burst of flush calls made during the build into one rerun', async () => {
+      await batcher.start();
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-a'));
+      await batcher.enqueue(event('evt-b'));
+      void batcher.flush();
+      void batcher.flush();
+      void batcher.flush();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(1);
+      expect(JSON.stringify(sendCalls[0].data)).toContain('evt-a');
+      expect(JSON.stringify(sendCalls[0].data)).toContain('evt-b');
+      batcher.stop();
+    });
+
+    it('drops the requested rerun when the batcher is stopped during the build', async () => {
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-after-stop'));
+      void batcher.flush();
+      batcher.stop();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(0);
+    });
+
+    it('drops the requested rerun once the page is going away, and leaves the terminal state alone', async () => {
+      const hold = holdFirstFill();
+      const periodic = batcher.flush();
+      await hold.reached;
+
+      await batcher.enqueue(event('evt-leaving'));
+      void batcher.flush();
+      batcher.pageGoingAway();
+      hold.release();
+      await periodic;
+
+      expect(sendCalls).toHaveLength(0);
+      expect((batcher as any).pageTerminating).toBe(true);
+      batcher.stop();
+    });
+  });
+
   // --- Assertions from the measured mutation run (CHECKPOINT.md §3f) --------
   //
   // requestBatcher.ts held 95 survived + 15 no-coverage mutants after the
@@ -2143,6 +2237,71 @@ describe('RequestBatcher', () => {
 
       expect(sendCalls).toHaveLength(1);
       expect(errors).toContain('Error loading unload-sent marks');
+    });
+  });
+
+  describe('FlushOptions.drain — a segment flush does not auto-drain', () => {
+    const ids = (call: any) =>
+      call.data.map((d: any) => d.payload[0].eventId as string);
+
+    it('a drain:false flush that succeeds does not send a follow-up batch before the flush interval', async () => {
+      vi.useFakeTimers();
+      try {
+        const b = makeBatcher({
+          libConfig: {
+            batchSize: 1,
+            batchFlushIntervalMs: 1000,
+            batchRequestTimeoutMs: 5000,
+            batchAutostart: true,
+          },
+        });
+        await b.enqueue(event('evt-drain-1'));
+        await b.enqueue(event('evt-drain-2'));
+
+        await b.flush({ drain: false });
+
+        expect(sendCalls.flatMap(ids)).toEqual(['evt-drain-1']);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(sendCalls.flatMap(ids)).toEqual(['evt-drain-1']);
+        await vi.advanceTimersByTimeAsync(700);
+        expect(sendCalls.flatMap(ids)).toEqual(['evt-drain-1', 'evt-drain-2']);
+        b.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps a drain:false flush requested mid-flight from auto-draining', async () => {
+      let release: (r: unknown) => void = () => {};
+      let call = 0;
+      const b = makeBatcher({
+        libConfig: {
+          batchSize: 1,
+          batchFlushIntervalMs: 1000,
+          batchRequestTimeoutMs: 5000,
+          batchAutostart: true,
+        },
+        sendRequestFunc: (data: unknown[], options: unknown) => {
+          sendCalls.push({ data, options });
+          call += 1;
+          if (call === 1) return new Promise((r) => (release = r));
+          return Promise.resolve({ httpStatusCode: 200, ok: true });
+        },
+      });
+      await b.enqueue(event('evt-mid-1'));
+      await b.enqueue(event('evt-mid-2'));
+      await b.enqueue(event('evt-mid-3'));
+
+      const first = b.flush({ drain: false });
+      await vi.waitFor(() => expect(sendCalls).toHaveLength(1));
+      void b.flush({ drain: false });
+      release({ httpStatusCode: 200, ok: true });
+      await first;
+      await vi.waitFor(() => expect(sendCalls).toHaveLength(2));
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(sendCalls.flatMap(ids)).toEqual(['evt-mid-1', 'evt-mid-2']);
+      b.stop();
     });
   });
 

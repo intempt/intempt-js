@@ -184,23 +184,49 @@ describe('loadDomainPayload (index, then experience files in parallel)', () => {
       await loadDomainPayload({ token: '', fetchConfig: async () => INDEX }),
     ).toBeNull();
   });
+
+  it('omits an experience dropped from the index or whose file is 404/null', async () => {
+    const droppedFromIndex = await loadDomainPayload({
+      token: TOKEN,
+      fetchConfig: async (url) => {
+        if (url.endsWith('/index.json')) {
+          return { ...INDEX, experiences: [{ id: 'e2' }] };
+        }
+        return E2;
+      },
+    });
+    expect(droppedFromIndex?.experiences).toEqual([E2]);
+
+    const file404 = await loadDomainPayload({
+      token: TOKEN,
+      fetchConfig: async (url) => {
+        if (url.endsWith('/index.json')) return INDEX;
+        if (url.includes('/e1.json')) return null;
+        return E2;
+      },
+    });
+    expect(file404?.experiences).toEqual([E2]);
+
+    const fileThrew = await loadDomainPayload({
+      token: TOKEN,
+      fetchConfig: async (url) => {
+        if (url.endsWith('/index.json')) return INDEX;
+        if (url.includes('/e2.json')) throw new Error('404');
+        return E1;
+      },
+    });
+    expect(fileThrew?.experiences).toEqual([E1]);
+  });
 });
 
-describe('loadDomainPayload project-index chain (decision 127c)', () => {
+describe('loadDomainPayload one index call (ALL removed, plan item 194)', () => {
   const PROJECT_TOKEN = 'abcdefghjkmnpqrstvwxyz02';
   const BASE = 'https://x.test/cdn-local/';
   const SOURCE_INDEX_URL = configIndexUrl(TOKEN, BASE) as string;
   const PROJECT_INDEX_URL = configIndexUrl(PROJECT_TOKEN, BASE) as string;
   const SOURCE_WITH_POINTER = { ...INDEX, projectToken: PROJECT_TOKEN };
-  const PROJECT_INDEX = {
-    v: 1 as const,
-    orgTimezone: 'UTC',
-    generatedAt: '2026-12-10T00:00:00Z',
-    experiences: [{ id: 'a1', version: '9' }],
-  };
-  const A1 = { ...E1, id: 'a1' };
 
-  it('fetches the project index and appends its ALL experiences after the source ones', async () => {
+  it('performs one index fetch and no project fetch even when the source index carries a legacy projectToken', async () => {
     const seen: string[] = [];
     const payload = await loadDomainPayload({
       token: TOKEN,
@@ -208,119 +234,89 @@ describe('loadDomainPayload project-index chain (decision 127c)', () => {
       fetchConfig: async (url) => {
         seen.push(url);
         if (url === SOURCE_INDEX_URL) return SOURCE_WITH_POINTER;
-        if (url === PROJECT_INDEX_URL) return PROJECT_INDEX;
-        if (url.includes('/a1.json')) return A1;
-        return url.includes('/e1.json') ? E1 : E2;
-      },
-    });
-
-    expect(seen[0]).toBe(SOURCE_INDEX_URL);
-    expect(seen).toContain(PROJECT_INDEX_URL);
-    expect(seen).toContain(experienceUrl(PROJECT_TOKEN, 'a1', BASE, '9'));
-    expect(payload?.experiences).toEqual([E1, E2, A1]);
-  });
-
-  it('starts the source files before the project-index request (127c latency ordering)', async () => {
-    const seen: string[] = [];
-    await loadDomainPayload({
-      token: TOKEN,
-      cdnHost: BASE,
-      fetchConfig: async (url) => {
-        seen.push(url);
-        if (url === SOURCE_INDEX_URL) return SOURCE_WITH_POINTER;
-        if (url === PROJECT_INDEX_URL) return PROJECT_INDEX;
-        if (url.includes('/a1.json')) return A1;
-        return url.includes('/e1.json') ? E1 : E2;
-      },
-    });
-
-    const sourceFileUrl = experienceUrl(TOKEN, 'e2', BASE) as string;
-    expect(seen.indexOf(sourceFileUrl)).toBeGreaterThanOrEqual(0);
-    expect(seen.indexOf(sourceFileUrl)).toBeLessThan(
-      seen.indexOf(PROJECT_INDEX_URL),
-    );
-  });
-
-  it('dedupes by experience id, keeping the source copy first', async () => {
-    const sourceE1 = { ...E1, type: 'web' };
-    const projectE1 = { ...E1, type: 'api' };
-    const payload = await loadDomainPayload({
-      token: TOKEN,
-      cdnHost: BASE,
-      fetchConfig: async (url) => {
-        if (url === SOURCE_INDEX_URL) {
-          return {
-            v: 1,
-            orgTimezone: 'UTC',
-            projectToken: PROJECT_TOKEN,
-            experiences: [{ id: 'e1' }],
-          };
-        }
         if (url === PROJECT_INDEX_URL) {
           return {
             v: 1,
             orgTimezone: 'UTC',
-            experiences: [{ id: 'e1' }, { id: 'a1' }],
+            experiences: [{ id: 'a1' }],
           };
         }
-        if (url.includes(`/${PROJECT_TOKEN}/experiences/e1.json`)) {
-          return projectE1;
-        }
-        if (url.includes('/a1.json')) return A1;
-        return sourceE1;
+        if (url.includes('/a1.json')) return { ...E1, id: 'a1' };
+        return url.includes('/e1.json') ? E1 : E2;
       },
     });
 
-    expect(payload?.experiences.map((experience) => experience.id)).toEqual([
-      'e1',
-      'a1',
-    ]);
-    expect(payload?.experiences[0]).toEqual(sourceE1);
+    expect(
+      seen.filter((url) => url.endsWith('/experiences/index.json')),
+    ).toEqual([SOURCE_INDEX_URL]);
+    expect(seen.some((url) => url.includes(PROJECT_TOKEN))).toBe(false);
+    expect([...seen].sort()).toEqual(
+      [
+        SOURCE_INDEX_URL,
+        experienceUrl(TOKEN, 'e1', BASE, '2') as string,
+        experienceUrl(TOKEN, 'e2', BASE) as string,
+      ].sort(),
+    );
+    expect(payload?.experiences).toEqual([E1, E2]);
   });
 
-  it('keeps the source experiences when the project index is missing, invalid or throws', async () => {
-    const variants: Array<unknown | Error> = [
-      null,
-      { v: 2, experiences: [] },
-      new Error('offline'),
-    ];
-    for (const projectIndex of variants) {
-      const payload = await loadDomainPayload({
-        token: TOKEN,
-        cdnHost: BASE,
-        fetchConfig: async (url) => {
-          if (url === SOURCE_INDEX_URL) return SOURCE_WITH_POINTER;
-          if (url === PROJECT_INDEX_URL) {
-            if (projectIndex instanceof Error) throw projectIndex;
-            return projectIndex;
-          }
-          return url.includes('/e1.json') ? E1 : E2;
-        },
-      });
-      expect(payload?.experiences).toEqual([E1, E2]);
-    }
+  it('treats a legacy projectToken field as an ignored extra index field', () => {
+    expect(isConfigIndex(SOURCE_WITH_POINTER)).toBe(true);
+  });
+});
+
+describe('loadDomainPayload source section (plan 236: pagePatterns read from index.source)', () => {
+  const PATTERN = { pattern: '^/p/[^/]+$', kind: 'product', idFrom: 'path:id' };
+  const serve = (index: unknown) => async (url: string) => {
+    if (url.endsWith('/index.json')) return index;
+    return url.includes('/e1.json') ? E1 : E2;
+  };
+  const load = (index: unknown) =>
+    loadDomainPayload({ token: TOKEN, fetchConfig: serve(index) });
+
+  it('takes the pagePatterns from the source section', async () => {
+    const payload = await load({
+      v: 1,
+      experiences: [{ id: 'e1', version: '2' }],
+      source: { pagePatterns: [PATTERN] },
+    });
+    expect(payload?.pagePatterns).toEqual([PATTERN]);
+    expect(payload?.experiences).toEqual([E1]);
   });
 
-  it('does not fetch a project index when the pointer is missing or malformed', async () => {
-    for (const projectToken of [
-      undefined,
-      'not-a-short-token',
-      'short.but.dotted',
-    ]) {
-      const seen: string[] = [];
-      const payload = await loadDomainPayload({
-        token: TOKEN,
-        cdnHost: BASE,
-        fetchConfig: async (url) => {
-          seen.push(url);
-          if (url === SOURCE_INDEX_URL) return { ...INDEX, projectToken };
-          return url.includes('/e1.json') ? E1 : E2;
-        },
-      });
-      expect(
-        seen.filter((url) => url.endsWith('/experiences/index.json')),
-      ).toEqual([SOURCE_INDEX_URL]);
-      expect(payload?.experiences).toEqual([E1, E2]);
-    }
+  it('reads the top-level pagePatterns of an index written before the source section', async () => {
+    const payload = await load({
+      v: 1,
+      experiences: [],
+      pagePatterns: [PATTERN],
+    });
+    expect(payload?.pagePatterns).toEqual([PATTERN]);
+  });
+
+  it('a malformed source section keeps the payload and falls back to the top-level patterns', async () => {
+    const payload = await load({
+      v: 1,
+      experiences: [],
+      pagePatterns: [PATTERN],
+      source: { pagePatterns: 'not-a-list' },
+    });
+    expect(payload).not.toBeNull();
+    expect(payload?.pagePatterns).toEqual([PATTERN]);
+  });
+
+  it('an empty source section gives a payload without pagePatterns', async () => {
+    const payload = await load({ v: 1, experiences: [], source: {} });
+    expect(payload).not.toBeNull();
+    expect(payload?.pagePatterns).toBeUndefined();
+  });
+
+  it('an index with a source section is still a valid index for the older validator', () => {
+    expect(
+      isConfigIndex({
+        v: 1,
+        experiences: [],
+        source: { pagePatterns: [PATTERN] },
+      }),
+    ).toBe(true);
   });
 });

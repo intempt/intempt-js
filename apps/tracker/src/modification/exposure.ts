@@ -3,10 +3,22 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { isPreviewing } from './shared/preview.ts';
 import { getSharedStore, type Store } from './shared/store.ts';
 import { getAssignment } from './assignments.ts';
+import { isNotApplicable, markRendered } from './targetingRuntime.ts';
 
 const log = createLogger('Modification');
 
 let exposed = new Set<string>();
+let silenced = new Set<string>();
+
+/** Row 61/402: live arm changes are new renders; dedupe is per (experience, arm) per page view. */
+function exposureKey(store: Store, experienceId: string): string {
+  const assignment = getAssignment(store, experienceId);
+  if (!assignment) return `${experienceId}|control`;
+  if (assignment.variantKey === null && assignment.variantId === null) {
+    return `${experienceId}|control`;
+  }
+  return `${experienceId}|${assignment.variantId ?? ''}|${assignment.variantKey ?? ''}`;
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('locationchange', () => {
@@ -14,9 +26,18 @@ if (typeof window !== 'undefined') {
   });
 }
 
+export function silenceExposure(experienceId: string): void {
+  silenced.add(String(experienceId));
+}
+
+export function unsilenceExposure(experienceId: string): void {
+  silenced.delete(String(experienceId));
+}
+
 /** Tests only. */
 export function resetExposureDedupe(): void {
   exposed = new Set();
+  silenced = new Set();
 }
 
 /**
@@ -30,14 +51,21 @@ export function exposeRendered(
   store: Store = getSharedStore(),
 ): boolean {
   if (isPreviewing(experienceId)) return false;
+  if (silenced.has(experienceId)) return false;
   if (!store.hasRole('tracker')) {
     log.warn(`no tracker on this page; exposure for ${experienceId} not sent`);
     return false;
   }
-  if (exposed.has(experienceId)) return false;
-  exposed.add(experienceId);
+  const dedupeKey = exposureKey(store, experienceId);
+  if (exposed.has(dedupeKey)) return false;
+  // Before the dedupe add: a suppressed call must not block a later applicable exposure on this page view.
+  if (isNotApplicable(store, experienceId)) return false;
+  exposed.add(dedupeKey);
 
   const assignment = getAssignment(store, experienceId);
+  if (assignment?.variantKey) {
+    markRendered(store, experienceId, assignment.variantKey);
+  }
   const variantKey = assignment?.variantKey ?? null;
   dispatchExposure({
     experienceId,
