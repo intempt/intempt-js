@@ -1,7 +1,6 @@
 import {
   applyAssignmentSetLive,
   applyFlags,
-  applySegments,
   controlAssignment,
   dropKilledFlags,
   type Assignment,
@@ -13,7 +12,6 @@ import type { FrequencySeed } from './shared/store.ts';
 
 export interface StatePayload {
   ts?: number;
-  segments?: number[];
   assignments?: Assignment[];
   frequency?: FrequencySeed[];
   flags?: StoreKeys['flags'];
@@ -37,7 +35,7 @@ function forceControlAssignment(a: Assignment): Assignment {
 }
 
 /**
- * Row 61 / plan.md 402 live push: segments, assignments (with their rendered bodies), frequency
+ * Row 61 / plan.md 402 live push: assignments (with their rendered bodies), frequency
  * and flags update the open page immediately (reconcile + the variant-body controller); live
  * state replaces any stale staged snapshot instead of mirroring it.
  */
@@ -56,11 +54,6 @@ export function applyState(
   }
   const killed = killedIds && killedIds.size > 0 ? killedIds : undefined;
   let reconcileNeeded = false;
-  if (Array.isArray(payload.segments)) {
-    applySegments(store, payload.segments, now);
-    store.remove('pendingSegments');
-    reconcileNeeded = true;
-  }
   if (Array.isArray(payload.frequency)) {
     applyFrequencySeeds(store, payload.frequency);
     store.remove('pendingFrequency');

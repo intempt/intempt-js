@@ -116,7 +116,6 @@ export interface StoreKeys {
   contract: { v: number };
   ids: { profileId: string; sessionId: string; userId?: string };
   consent: { optIn: boolean; dnt: boolean };
-  segments: { ids: number[]; at: number };
   answers: Record<string, { variantKey: string | null; at: number }>;
   arms: Record<string, string>;
   display: Record<string, { once?: boolean; visit?: string }>;
@@ -151,7 +150,6 @@ export interface StoreKeys {
    * persisted pending) means a partial delta (bridge adopt): promotion merges.
    */
   pendingAssignmentsFull: boolean;
-  pendingSegments: { ids: number[]; at: number };
   pendingFrequency: FrequencySeed[];
   pendingTimezone: string;
   /** Project timezone from the handshake (decision 134); payload orgTimezone is only fallback. */

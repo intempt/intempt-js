@@ -99,15 +99,28 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/** A state marker: the full set each push carries, so the store shows which push won. */
+const mark = (n: number) => [
+  {
+    experienceId: `m${n}`,
+    variantKey: 'k',
+    variantId: `v${n}`,
+    control: false,
+    stored: false,
+  },
+];
+const marked = (n: number, at: number) => ({
+  [`m${n}`]: { variantKey: 'k', at },
+});
+
 describe('stream state apply', () => {
-  it('state applies segments/assignments/frequency live and flags immediately with ts monotonic drop', () => {
+  it('state applies assignments/frequency live and flags immediately with ts monotonic drop', () => {
     const store = newStore();
     const cursor: StateCursor = { lastTs: null };
     const applied = applyState(
       store,
       {
         ts: 100,
-        segments: [1, 2],
         assignments: [a('e1', 'k1', 'v1')],
         frequency: [{ displayableId: 'ed:e1', once: true }],
         flags: {
@@ -124,10 +137,8 @@ describe('stream state apply', () => {
       cursor,
     );
     expect(applied).toBe(true);
-    expect(store.get('segments')).toEqual({ ids: [1, 2], at: NOW });
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
     expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
-    expect(store.get('pendingSegments')).toBeNull();
     expect(store.get('pendingAssignments')).toBeNull();
     expect(store.get('pendingFrequency')).toBeNull();
     expect(store.get('flags')?.['new-nav']?.experienceId).toBe(7);
@@ -138,7 +149,7 @@ describe('stream state apply', () => {
     expect(
       applyState(
         store,
-        { ts: 100, segments: [9], assignments: [a('e2', 'k2', null)], flags },
+        { ts: 100, assignments: [a('e2', 'k2', null)], flags },
         NOW,
         undefined,
         cursor,
@@ -147,33 +158,38 @@ describe('stream state apply', () => {
     expect(
       applyState(
         store,
-        { ts: 99, segments: [9], assignments: [a('e2', 'k2', null)], flags },
+        { ts: 99, assignments: [a('e2', 'k2', null)], flags },
         NOW,
         undefined,
         cursor,
       ),
     ).toBe(false);
-    expect(store.get('segments')).toEqual({ ids: [1, 2], at: NOW });
+    expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1']);
     expect(store.get('flags')?.['new-nav']?.value).toBe(true);
 
     expect(
       applyState(
         store,
-        { ts: 101, segments: [3], assignments: [a('e2', 'k2', 'v2')] },
+        { ts: 101, assignments: [a('e2', 'k2', 'v2')] },
         NOW,
         undefined,
         cursor,
       ),
     ).toBe(true);
-    expect(store.get('segments')).toEqual({ ids: [3], at: NOW });
     expect(store.get('answers')?.e2?.variantKey).toBe('k2');
 
     const before = store.get('flags');
     expect(
-      applyState(store, { ts: 102, segments: [5] }, NOW, undefined, cursor),
+      applyState(
+        store,
+        { ts: 102, assignments: mark(5) },
+        NOW,
+        undefined,
+        cursor,
+      ),
     ).toBe(true);
     expect(store.get('flags')).toEqual(before);
-    expect(store.get('segments')).toEqual({ ids: [5], at: NOW });
+    expect(store.get('answers')).toEqual(marked(5, NOW));
   });
 
   it('state flags replace the full map (absent key disappears)', async () => {
@@ -322,20 +338,20 @@ describe('stream state apply', () => {
   it('state ts baseline is per session (pinned)', async () => {
     const store = newStore();
     const first = await startHarness(store, 0);
-    first.pushState({ ts: 200, segments: [200] });
-    expect(store.get('segments')).toEqual({ ids: [200], at: 0 });
-    first.pushState({ ts: 100, segments: [100] });
-    expect(store.get('segments')).toEqual({ ids: [200], at: 0 });
+    first.pushState({ ts: 200, assignments: mark(200) });
+    expect(store.get('answers')).toEqual(marked(200, 0));
+    first.pushState({ ts: 100, assignments: mark(100) });
+    expect(store.get('answers')).toEqual(marked(200, 0));
     first.stop();
 
     const second = await startHarness(store, 0);
-    second.pushState({ ts: 50, segments: [50] });
-    expect(store.get('segments')).toEqual({ ids: [50], at: 0 });
+    second.pushState({ ts: 50, assignments: mark(50) });
+    expect(store.get('answers')).toEqual(marked(50, 0));
     second.stop();
 
     const leak = await startHarness(store, 0);
-    leak.pushState({ ts: 200, segments: [201] });
-    expect(store.get('segments')).toEqual({ ids: [201], at: 0 });
+    leak.pushState({ ts: 200, assignments: mark(201) });
+    expect(store.get('answers')).toEqual(marked(201, 0));
     leak.stop();
   });
 
@@ -410,17 +426,15 @@ describe('stream state apply', () => {
     const h = await startHarness(store, NOW);
     h.pushState({
       ts: NOW - 30_001,
-      segments: [1],
+      assignments: mark(1),
       flags: {
         'new-nav': { value: true, valueType: 'boolean', experienceId: 7 },
       },
     });
-    expect(store.get('segments')?.ids).toEqual([]);
-    expect(store.get('pendingSegments')).toBeNull();
+    expect(store.get('answers')?.m1).toBeUndefined();
     expect(store.get('flags')?.['new-nav']).toBeUndefined();
-    h.pushState({ ts: NOW - 30_000, segments: [2] });
-    expect(store.get('segments')).toEqual({ ids: [2], at: NOW });
-    expect(store.get('pendingSegments')).toBeNull();
+    h.pushState({ ts: NOW - 30_000, assignments: mark(2) });
+    expect(store.get('answers')).toEqual(marked(2, NOW));
     h.stop();
   });
 });
@@ -429,11 +443,10 @@ describe('session harness', () => {
   it('a state push uses the per-session ts cursor and drops older states', async () => {
     const store = newStore();
     const h = await startHarness(store, 0);
-    h.pushState({ ts: 10, segments: [10] });
-    h.pushState({ ts: 10, segments: [11] });
-    h.pushState({ ts: 9, segments: [12] });
-    expect(store.get('segments')).toEqual({ ids: [10], at: 0 });
-    expect(store.get('pendingSegments')).toBeNull();
+    h.pushState({ ts: 10, assignments: mark(10) });
+    h.pushState({ ts: 10, assignments: mark(11) });
+    h.pushState({ ts: 9, assignments: mark(12) });
+    expect(store.get('answers')).toEqual(marked(10, 0));
     h.stop();
   });
 });

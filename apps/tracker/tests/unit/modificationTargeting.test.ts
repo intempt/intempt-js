@@ -19,7 +19,6 @@ const ctx = (over: Partial<TargetingContext> = {}): TargetingContext => ({
   device: 'desktop',
   now: new Date('2026-03-10T12:00:00Z'),
   timezone: 'UTC',
-  segmentIds: [],
   ...over,
 });
 
@@ -40,14 +39,8 @@ const exp = (over: Partial<PayloadExperience> = {}): PayloadExperience => ({
 });
 
 describe('segment', () => {
-  it('-1 applies to everyone', () => {
-    expect(experienceApplies(exp(), ctx())).toBe(true);
-  });
-  it('a specific segment needs membership', () => {
-    expect(experienceApplies(exp({ segmentId: 7 }), ctx())).toBe(false);
-    expect(
-      experienceApplies(exp({ segmentId: 7 }), ctx({ segmentIds: [3, 7] })),
-    ).toBe(true);
+  it("is the server's call: a segment-targeted experience applies", () => {
+    expect(experienceApplies(exp({ segmentId: 7 }), ctx())).toBe(true);
   });
 });
 
@@ -292,7 +285,9 @@ describe('evaluate and variantApplies', () => {
       timeWindow: null,
       urlConditions: [],
     };
-    expect(variantApplies(v, ctx())).toBe(false);
-    expect(variantApplies(v, ctx({ segmentIds: [9] }))).toBe(true);
+    expect(variantApplies(v, ctx())).toBe(true);
+    expect(variantApplies({ ...v, urlConditions: ['/nowhere$'] }, ctx())).toBe(
+      false,
+    );
   });
 });

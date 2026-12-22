@@ -177,7 +177,6 @@ export async function handshake(
   if (
     !parsed ||
     typeof parsed.token !== 'string' ||
-    !Array.isArray(parsed.segments) ||
     !Array.isArray(parsed.assignments)
   ) {
     setFlagsRequestError({ kind: 'parse' });

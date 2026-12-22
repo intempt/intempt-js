@@ -136,6 +136,20 @@ describe('flag targeting from the CDN payload (plan item 194 split targeting)', 
     expect(seen).toHaveLength(1);
   });
 
+  it("serves a segment-targeted flag: segment membership is the server's call (F72)", async () => {
+    await initLauncher([
+      flag({ segmentId: 7, variants: [variant({ segmentId: 7 })] }),
+    ]);
+    applyFlags(getSharedStore(), { seed_flag: served(true, 'boolean') });
+    window.history.replaceState({}, '', '/cart');
+    const d = await new TokenFlags(() => true).detail(
+      'seed_flag',
+      undefined,
+      false,
+    );
+    expect(d).toMatchObject({ value: true, reason: 'targeted' });
+  });
+
   it('evaluates variant-level targeting for the served variationId', async () => {
     await initLauncher([
       flag({

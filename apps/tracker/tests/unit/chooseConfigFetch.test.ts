@@ -86,7 +86,6 @@ describe('choose init Content-Type guard (decision 123 D4)', () => {
   it('promotes persisted pending push state on page load before release', async () => {
     reset();
     const store = getSharedStore();
-    store.set('pendingSegments', { ids: [4], at: 9 });
     store.set('pendingAssignments', {
       e1: {
         experienceId: 'e1',
@@ -134,7 +133,6 @@ describe('choose init Content-Type guard (decision 123 D4)', () => {
     };
     await init({ token: TOKEN, payload });
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
-    expect(store.get('segments')).toEqual({ ids: [4], at: 9 });
     expect(store.get('pendingAssignments')).toBeNull();
   });
 

@@ -222,6 +222,20 @@ function connect(
   sock.emit({ id: 1, connect: connectReply });
 }
 
+/** A state marker: the full set each push carries, so the store shows which push won. */
+const mark = (n: number) => [
+  {
+    experienceId: `m${n}`,
+    variantKey: 'k',
+    variantId: `v${n}`,
+    control: false,
+    stored: false,
+  },
+];
+const marked = (n: number, at: number) => ({
+  [`m${n}`]: { variantKey: 'k', at },
+});
+
 describe('startSession with the Centrifugo stream', () => {
   it('opens the WebSocket from the handshake stream field and does not open the legacy SSE stream', async () => {
     const res = reply();
@@ -977,18 +991,15 @@ describe('startSession with the Centrifugo stream', () => {
       });
     push({
       ts: NOW - 30_001,
-      segments: [1],
+      assignments: mark(1),
       flags: { f: { value: true, experienceId: 7 } },
     });
-    expect(t.store.get('segments')?.ids).toEqual([]);
-    expect(t.store.get('pendingSegments')).toBeNull();
+    expect(t.store.get('answers')?.m1).toBeUndefined();
     expect(t.store.get('flags')?.['f']).toBeUndefined();
-    push({ ts: NOW - 30_000, segments: [2] });
-    expect(t.store.get('segments')).toEqual({ ids: [2], at: NOW });
-    expect(t.store.get('pendingSegments')).toBeNull();
-    push({ ts: NOW, segments: [3] });
-    expect(t.store.get('segments')).toEqual({ ids: [3], at: NOW });
-    expect(t.store.get('pendingSegments')).toBeNull();
+    push({ ts: NOW - 30_000, assignments: mark(2) });
+    expect(t.store.get('answers')).toEqual(marked(2, NOW));
+    push({ ts: NOW, assignments: mark(3) });
+    expect(t.store.get('answers')).toEqual(marked(3, NOW));
     h.stop();
   });
 

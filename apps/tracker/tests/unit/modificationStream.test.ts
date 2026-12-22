@@ -89,22 +89,19 @@ const a = (id: string, key: string | null, vid: string | null) => ({
 });
 
 describe('attachStream', () => {
-  it('applies segments, arms and assignments live on the events (plan 402)', () => {
+  it('applies arms and assignments live on the events (plan 402)', () => {
     const store = createStore();
     const s = fakeStream();
     attachStream(s, store, () => 5);
-    s.emit('segments', { segments: [1], arms: [a('e1', 'k', 'v1')], ts: 1 });
+    s.emit('segments', { arms: [a('e1', 'k', 'v1')], ts: 1 });
     // The server sends the full set on each event (S3, a77f88b), so e1 is repeated.
     s.emit('assignments', {
       assignments: [a('e1', 'k', 'v1'), a('e2', null, null)],
     });
     expect(store.get('answers')?.e1?.variantKey).toBe('k');
-    expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
-    expect(store.get('pendingSegments')).toBeNull();
     expect(store.get('pendingAssignments')).toBeNull();
     expect(promotePending(store)).toBe(false);
     reconcile(store);
-    expect(store.get('segments')).toEqual({ ids: [1], at: 5 });
     expect(store.get('arms')).toEqual({ e1: 'v1' });
     expect(Object.keys(store.get('answers') ?? {})).toEqual(['e1', 'e2']);
   });
@@ -115,7 +112,6 @@ describe('attachStream', () => {
     const s = fakeStream();
     attachStream(s, store, () => 5);
     s.emit('segments', {
-      segments: [1],
       arms: [],
       frequency: [{ displayableId: 'ed:e1', once: true }],
     });
@@ -136,7 +132,7 @@ describe('attachStream', () => {
     const s = fakeStream();
     attachStream(s, store);
     s.emit('segments', 'not-an-object');
-    expect(store.get('segments')).toBeNull();
+    expect(store.get('answers')).toBeNull();
   });
 
   it('notifies the live signal hook on segments, assignments and flags events', () => {
@@ -149,7 +145,7 @@ describe('attachStream', () => {
       () => 5,
       () => signals.push(1),
     );
-    s.emit('segments', { segments: [1] });
+    s.emit('segments', { arms: [] });
     s.emit('assignments', { assignments: [] });
     s.emit('flags', { flags: {} });
     expect(signals).toHaveLength(3);
@@ -164,7 +160,6 @@ describe('attachStream on bad input', () => {
     for (const type of ['segments', 'assignments']) {
       expect(() => s.emitRaw(type, '{nope')).not.toThrow();
     }
-    expect(store.get('segments')).toBeNull();
     expect(store.get('answers')).toBeNull();
   });
 

@@ -38,12 +38,9 @@ afterEach(() => {
 describe('store namespace and values', () => {
   it('writes JSON under intempt:v1:<key> and reads it back', () => {
     const store = make();
-    store.set('segments', { ids: [1, 2], at: 5 });
-    expect(JSON.parse(localStorage.getItem(K('segments'))!)).toEqual({
-      ids: [1, 2],
-      at: 5,
-    });
-    expect(store.get('segments')).toEqual({ ids: [1, 2], at: 5 });
+    store.set('arms', { e1: 'v1' });
+    expect(JSON.parse(localStorage.getItem(K('arms'))!)).toEqual({ e1: 'v1' });
+    expect(store.get('arms')).toEqual({ e1: 'v1' });
   });
 
   it('records the contract marker {v:1} on creation', () => {
@@ -98,9 +95,9 @@ describe('pub/sub', () => {
     const a = make();
     const b = make();
     const cb = vi.fn();
-    b.subscribe('segments', cb);
-    a.set('segments', { ids: [7], at: 1 });
-    expect(cb).toHaveBeenCalledWith({ ids: [7], at: 1 });
+    b.subscribe('arms', cb);
+    a.set('arms', { e1: 'v7' });
+    expect(cb).toHaveBeenCalledWith({ e1: 'v7' });
   });
 
   it('does not notify other keys, and unsubscribe stops delivery', () => {
