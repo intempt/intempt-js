@@ -4,6 +4,7 @@ import { ProfileTrackerModule } from '../../src/intemptJs/modules/autoTracker/mo
 import {
   getCookie,
   localProfileIdCookie,
+  removeCookie,
 } from '../../src/shared/storageHandler.ts';
 
 describe('logOut drops the profile id (P16)', () => {
@@ -21,6 +22,8 @@ describe('logOut drops the profile id (P16)', () => {
 
 describe('AutoTracker.forgetVisitor (P16)', () => {
   it('flushes what is queued and drops the profile, session and page cookies', () => {
+    // The setup clears document.cookie but not the mirror, which would stop the cookie being written.
+    removeCookie('profileId');
     const tracker = new AutoTrackerModule(
       { token: 'abcdefghjkmnpqrstvwxyz01', shopify: false, magento: false },
       'https://api.test/v1',

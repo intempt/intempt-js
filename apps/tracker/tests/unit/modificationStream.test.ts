@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   attachStream,
-  startSession,
+  startSession as startRealSession,
   type StreamLike,
 } from '../../src/modification/stream.ts';
 import {
@@ -15,7 +15,16 @@ import {
   reconcile,
 } from '../../src/modification/targetingRuntime.ts';
 
+// A session left running handshakes again when a later test republishes `ids`, after the mocks are reset.
+const sessions: ReturnType<typeof startRealSession>[] = [];
+const startSession: typeof startRealSession = (...args) => {
+  const session = startRealSession(...args);
+  sessions.push(session);
+  return session;
+};
+
 afterEach(() => {
+  for (const session of sessions.splice(0)) session.stop();
   resetLogger();
   vi.useRealTimers();
   vi.unstubAllGlobals();
