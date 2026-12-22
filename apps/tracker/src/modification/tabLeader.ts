@@ -3,7 +3,7 @@ export type TabRole = 'leader' | 'follower' | 'standalone';
 export type RelayMessage =
   | { kind: 'state'; payload: Record<string, unknown> }
   | {
-      kind: 'project';
+      kind: 'source';
       type: 'kill' | 'restore';
       payload: Record<string, unknown>;
     }
@@ -74,9 +74,9 @@ export const createTabLeader: TabLeaderFactory = (deps) => {
     const m: RelayMessage | null =
       d.k === 'state' && obj(d.p)
         ? { kind: 'state', payload: d.p }
-        : d.k === 'project' && obj(d.p) && (d.t === 'kill' || d.t === 'restore')
+        : d.k === 'source' && obj(d.p) && (d.t === 'kill' || d.t === 'restore')
           ? {
-              kind: 'project',
+              kind: 'source',
               type: d.t,
               payload: d.p,
             }

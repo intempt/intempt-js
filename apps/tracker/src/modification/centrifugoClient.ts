@@ -12,7 +12,7 @@ export type SocketFactory = (url: string) => ClientSocket;
 
 export interface CentrifugoHandlers {
   onState(type: string, payload: Record<string, unknown>): void;
-  onProject(type: string, payload: Record<string, unknown>): void;
+  onSource(type: string, payload: Record<string, unknown>): void;
   onAuthError(): void;
   onConnectFailed(retryWs: boolean): void;
   onConnected?: () => void;
@@ -358,7 +358,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     const type = data.type;
     const payload = data.payload;
     if (typeof type !== 'string' || !obj(payload)) return;
-    if (channel.startsWith('sdk-p:')) handlers.onProject(type, payload);
+    if (channel.startsWith('sdk-s:')) handlers.onSource(type, payload);
     else if (channel.startsWith('sdk:')) handlers.onState(type, payload);
   };
 

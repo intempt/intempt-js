@@ -76,7 +76,7 @@ function setup(
   let nextId = 1;
   const handlers = {
     onState: vi.fn(),
-    onProject: vi.fn(),
+    onSource: vi.fn(),
     onAuthError: vi.fn(),
     onConnectFailed: vi.fn(),
     onReconnect: vi.fn(),
@@ -149,7 +149,7 @@ describe('centrifugoClient', () => {
     });
     s.emit({
       push: {
-        channel: 'sdk-p:7',
+        channel: 'sdk-s:7',
         pub: { data: { type: 'kill', payload: { experienceIds: [5] } } },
       },
     });
@@ -173,10 +173,10 @@ describe('centrifugoClient', () => {
     const t = setup();
     const s = t.connectAndAck();
     const payload =
-      '{"push":{"channel":"sdk:1:p","pub":{"data":{"type":"state","payload":{"ts":5}}}}}\n{"push":{"channel":"sdk-p:7","pub":{"data":{"type":"restore","payload":{"experienceIds":[5]}}}}}\nnot-json\n';
+      '{"push":{"channel":"sdk:1:p","pub":{"data":{"type":"state","payload":{"ts":5}}}}}\n{"push":{"channel":"sdk-s:7","pub":{"data":{"type":"restore","payload":{"experienceIds":[5]}}}}}\nnot-json\n';
     expect(() => s.emit(payload)).not.toThrow();
     expect(t.handlers.onState).toHaveBeenCalledWith('state', { ts: 5 });
-    expect(t.handlers.onProject).toHaveBeenCalledWith('restore', {
+    expect(t.handlers.onSource).toHaveBeenCalledWith('restore', {
       experienceIds: [5],
     });
   });
@@ -214,7 +214,7 @@ describe('centrifugoClient', () => {
     }
   });
 
-  it('push on sdk:<sourceId>:<profileId> delivers state and push on sdk-p:<projectId> delivers kill/restore', () => {
+  it('push on sdk:<sourceId>:<profileId> delivers state and push on sdk-s:<sourceId> delivers kill/restore', () => {
     const t = setup();
     const s = t.connectAndAck();
     s.emit({
@@ -229,11 +229,11 @@ describe('centrifugoClient', () => {
     });
     s.emit({
       push: {
-        channel: 'sdk-p:7',
+        channel: 'sdk-s:7',
         pub: { data: { type: 'kill', payload: { experienceIds: [5] } } },
       },
     });
-    expect(t.handlers.onProject).toHaveBeenCalledWith('kill', {
+    expect(t.handlers.onSource).toHaveBeenCalledWith('kill', {
       experienceIds: [5],
     });
     s.emit({
@@ -255,7 +255,7 @@ describe('centrifugoClient', () => {
       },
     });
     expect(t.handlers.onState).toHaveBeenCalledTimes(1);
-    expect(t.handlers.onProject).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onSource).toHaveBeenCalledTimes(1);
   });
 
   it('refresh sends the in-band refresh frame and keeps the socket open', () => {

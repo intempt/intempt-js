@@ -270,7 +270,7 @@ describe('tabLeader', () => {
 
     a.publish({ kind: 'state', payload: { ts: 1, segments: [1] } });
     a.publish({
-      kind: 'project',
+      kind: 'source',
       type: 'kill',
       payload: { experienceIds: ['e1'] },
     });
@@ -372,7 +372,7 @@ describe('tabLeader', () => {
     b.stop();
   });
 
-  it('follower receives relayed state/project and ignores invalid messages', async () => {
+  it('follower receives relayed state/source and ignores invalid messages', async () => {
     const shared = makeLocks();
     const net = makeChannels();
     const a = createTabLeader({
@@ -394,13 +394,13 @@ describe('tabLeader', () => {
 
     a.publish({ kind: 'state', payload: { ts: 1 } });
     a.publish({
-      kind: 'project',
+      kind: 'source',
       type: 'kill',
       payload: { experienceIds: ['e1'] },
     });
     expect(bMsgs).toEqual([
       { kind: 'state', payload: { ts: 1 } },
-      { kind: 'project', type: 'kill', payload: { experienceIds: ['e1'] } },
+      { kind: 'source', type: 'kill', payload: { experienceIds: ['e1'] } },
     ]);
 
     const bChannel = net.created.at(1)!;
@@ -412,12 +412,12 @@ describe('tabLeader', () => {
     bChannel.deliver({ v: 1, k: 'state', p: 'bad' });
     bChannel.deliver({
       v: 1,
-      k: 'project',
+      k: 'source',
       t: 'bogus',
       p: { experienceIds: ['e1'] },
     });
-    bChannel.deliver({ v: 1, k: 'project', t: 'kill' });
-    bChannel.deliver({ v: 1, k: 'project', t: 'kill', p: 'bad' });
+    bChannel.deliver({ v: 1, k: 'source', t: 'kill' });
+    bChannel.deliver({ v: 1, k: 'source', t: 'kill', p: 'bad' });
     bChannel.deliver({ v: 1, k: 'sync', md: 'bad' });
     expect(bMsgs.length).toBe(before);
 
