@@ -14,7 +14,7 @@ import {
   applyFlags,
   applyHandshake,
 } from '../../src/modification/assignments.ts';
-import { attachStream } from '../../src/modification/stream.ts';
+import { startSession } from '../../src/modification/stream.ts';
 import { applyPayloadMetadata } from '../../src/modification/targetingRuntime.ts';
 import { EnvConfig } from '../../src/shared/envConfig.ts';
 import { init } from '../../src/entries/choose.ts';
@@ -33,6 +33,37 @@ const served = (value: unknown, valueType: string) => ({
   variant: 'on',
 });
 
+interface FakeSocket {
+  readyState: number;
+  onopen: ((e: Event) => void) | null;
+  onmessage: ((e: MessageEvent) => void) | null;
+  onclose: ((e: CloseEvent) => void) | null;
+  onerror: ((e: Event) => void) | null;
+  send(d: string): void;
+  close(): void;
+  open(): void;
+  emit(data: unknown): void;
+}
+
+function fakeSocket(): FakeSocket {
+  return {
+    readyState: 0,
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    send() {},
+    close() {},
+    open() {
+      this.readyState = 1;
+      this.onopen?.(new Event('open'));
+    },
+    emit(data: unknown) {
+      this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
+    },
+  };
+}
+
 describe('flags in the store (C-5.2 / C-5.3 flags map)', () => {
   it('the handshake `flags` map replaces the stored set; absent means none', () => {
     const store = createStore();
@@ -46,22 +77,63 @@ describe('flags in the store (C-5.2 / C-5.3 flags map)', () => {
     expect(store.get('flags')).toEqual({});
   });
 
-  it('a stream `flags` event replaces the full set', () => {
+  it('a stream `flags` event replaces the full set', async () => {
     const store = createStore();
-    const handlers = new Map<string, (e: MessageEvent) => void>();
-    const s = {
-      readyState: 1,
-      close() {},
-      onerror: null,
-      addEventListener: (t: string, cb: (e: MessageEvent) => void) =>
-        handlers.set(t, cb),
-    };
-    attachStream(s, store);
-    applyFlags(store, { old: served(1, 'number') });
-    handlers.get('flags')?.({
-      data: JSON.stringify({ flags: { b: served('x', 'string') } }),
-    } as MessageEvent);
-    expect(store.get('flags')).toEqual({ b: served('x', 'string') });
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    const sockets: FakeSocket[] = [];
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            token: 'sess',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            segments: [],
+            assignments: [],
+            stream: {
+              url: 'wss://api.test/v1/connection/websocket',
+              token: 'jwt-1',
+            },
+          }),
+        ),
+    );
+    const session = startSession({
+      api: 'https://api.test',
+      clientToken: SHORT,
+      store,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 100,
+      random: () => 0.5,
+      makeSocket: () => {
+        const s = fakeSocket();
+        sockets.push(s);
+        return s;
+      },
+      setTimer: () => 0,
+      clearTimer: () => {},
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(sockets).toHaveLength(1);
+      });
+      applyFlags(store, { old: served(1, 'number') });
+      const sock = sockets[0]!;
+      sock.open();
+      sock.emit({ id: 1, connect: {} });
+      sock.emit({
+        push: {
+          channel: 'sdk:7:p',
+          pub: {
+            data: {
+              type: 'state',
+              payload: { ts: 1, flags: { b: served('x', 'string') } },
+            },
+          },
+        },
+      });
+      expect(store.get('flags')).toEqual({ b: served('x', 'string') });
+    } finally {
+      session.stop();
+    }
   });
 });
 
