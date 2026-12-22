@@ -500,9 +500,6 @@ async function startHarness(store: Store, now: number): Promise<Harness> {
       sockets.push(s);
       return s;
     },
-    makeStream: () => {
-      throw new Error('unexpected SSE');
-    },
     setTimer: (cb, ms) => {
       timers.push({ cb, ms });
       return timers.length;
