@@ -263,10 +263,10 @@ describe('tabLeader', () => {
     });
     await a.start();
     await b.start();
-    expect(locksA.requests[0]!.name).toBe('intempt:stream:src1');
-    expect(locksB.requests[0]!.name).toBe('intempt:stream:src2');
-    expect(netA.names).toEqual(['intempt:stream:src1']);
-    expect(netB.names).toEqual(['intempt:stream:src2']);
+    expect(locksA.requests[0]!.name).toBe('intempt:stream:v2:src1');
+    expect(locksB.requests[0]!.name).toBe('intempt:stream:v2:src2');
+    expect(netA.names).toEqual(['intempt:stream:v2:src1']);
+    expect(netB.names).toEqual(['intempt:stream:v2:src2']);
 
     a.publish({ kind: 'state', payload: { ts: 1, segments: [1] } });
     a.publish({
@@ -417,7 +417,7 @@ describe('tabLeader', () => {
     });
     bChannel.deliver({ v: 1, k: 'source', t: 'kill' });
     bChannel.deliver({ v: 1, k: 'source', t: 'kill', p: 'bad' });
-    bChannel.deliver({ v: 1, k: 'sync', md: 'bad' });
+    bChannel.deliver({ v: 1, k: 'sync', r: 'x' });
     expect(bMsgs.length).toBe(before);
 
     const other = net.channelFactory('intempt:stream:other');
@@ -516,7 +516,7 @@ describe('tabLeader', () => {
     a.stop();
   });
 
-  it('hello reply is marked as a reply and carries only the current mode', async () => {
+  it('hello reply is marked as a reply', async () => {
     const shared = makeLocks();
     const net = makeChannels();
     const mk = () =>
@@ -548,6 +548,24 @@ describe('tabLeader', () => {
     a.stop();
     b.stop();
     c.stop();
+  });
+
+  it('sync carries no mode', async () => {
+    const shared = makeLocks();
+    const net = makeChannels();
+    const a = createTabLeader({
+      clientToken: SHORT,
+      locks: shared.locks,
+      channelFactory: net.channelFactory,
+      win: win(makeWindow()),
+    });
+    await a.start();
+    a.publish({ kind: 'sync' });
+    const wire = net.created.at(0)!.posted.at(-1) as Record<string, unknown>;
+    expect(wire).toEqual({ v: 1, k: 'sync' });
+    expect(wire).not.toHaveProperty('md');
+    expect(wire).not.toHaveProperty('mode');
+    a.stop();
   });
 
   it('stop before the lock grant releases the lock and reports no role', async () => {
