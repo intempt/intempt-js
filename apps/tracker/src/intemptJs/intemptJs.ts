@@ -58,8 +58,6 @@ const VISITOR_KEYS = [
   'pendingAssignments',
   'pendingAssignmentsFull',
   'pendingFrequency',
-  'segments',
-  'pendingSegments',
   'flags',
 ] as const;
 
