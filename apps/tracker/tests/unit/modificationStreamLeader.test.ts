@@ -298,7 +298,7 @@ function connect(
   sock.open();
   expect(JSON.parse(sock.sent[0]!)).toEqual({
     id: 1,
-    connect: { token },
+    connect: { data: { sourceToken: SHORT, streamToken: token } },
   });
   sock.emit({ id: 1, connect: connectReply });
 }
@@ -708,12 +708,10 @@ describe('startSession leader tab', () => {
     F.sockets[0]!.open();
     expect(JSON.parse(F.sockets[0]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
     expect(F.active().some((t) => t.ms === 570_000)).toBe(true);
-    expect(
-      follower.posted.some((m) => m.kind === 'sync' && m.mode === 'ws'),
-    ).toBe(true);
+    expect(follower.posted.some((m) => m.kind === 'sync')).toBe(true);
     hF.stop();
   });
 
@@ -776,7 +774,7 @@ describe('startSession leader tab', () => {
     sock2.open();
     expect(JSON.parse(sock2.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-1' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-1' } },
     });
     expect(leader.posted.filter((m) => m.kind === 'sync').length).toBe(
       syncBefore,
@@ -788,10 +786,7 @@ describe('startSession leader tab', () => {
     expect(fl).toHaveBeenCalledTimes(2);
     expect(L.store.get('pendingAssignments')).toBeNull();
     expect(L.store.get('answers')?.['1']?.variantKey).toBe('k1');
-    expect(JSON.parse(sock2.sent.at(-1)!)).toEqual({
-      id: 2,
-      refresh: { token: 'jwt-2' },
-    });
+    expect(sock2.sent).toHaveLength(1);
     expect(leader.posted.filter((m) => m.kind === 'sync').length).toBe(
       syncBefore + 1,
     );
@@ -973,7 +968,7 @@ describe('startSession leader tab', () => {
     L.sockets[1]!.open();
     expect(JSON.parse(L.sockets[1]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
     expect(F.sockets).toHaveLength(0);
     expect(leader.role).toBe('leader');

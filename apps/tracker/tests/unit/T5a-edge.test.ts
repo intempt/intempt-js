@@ -225,7 +225,7 @@ describe('T5a tester edge: client lifecycle', () => {
     s2.open();
     expect(JSON.parse(s2.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
   });
 
@@ -539,7 +539,7 @@ describe('T5a tester edge: stream with a WebSocket', () => {
     t.sockets[1]!.open();
     expect(JSON.parse(t.sockets[1]!.sent[0]!)).toEqual({
       id: 1,
-      connect: { token: 'jwt-2' },
+      connect: { data: { sourceToken: SHORT, streamToken: 'jwt-2' } },
     });
     h.stop();
   });
