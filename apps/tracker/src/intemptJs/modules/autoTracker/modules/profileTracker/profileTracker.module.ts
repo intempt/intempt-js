@@ -1,6 +1,7 @@
 import {
   getCookie,
   localProfileIdCookie,
+  removeCookie,
   setCookie,
 } from '../../../../../shared/storageHandler.ts';
 import { generateId } from '../../../../../shared/shared.utils.ts';
@@ -35,6 +36,10 @@ export class ProfileTrackerModule {
 
   refresh() {
     return this._initProfileId();
+  }
+
+  forget(): void {
+    removeCookie(this.profileId, window.location.hostname);
   }
 
   getId() {

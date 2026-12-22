@@ -564,6 +564,23 @@ export function startSession(deps: SessionDeps): SessionHandle {
     void cycle({ productChange: true });
   });
 
+  // logOut drops the ids: close the old visitor's stream before it writes their answers back, and
+  // handshake again once the next event publishes new ones.
+  let forgotten = false;
+  const offIds = deps.store.subscribe('ids', (ids) => {
+    if (stopped) return;
+    if (!ids) {
+      forgotten = true;
+      generation += 1;
+      session = null;
+      clearScheduled();
+      closeTransports();
+    } else if (forgotten) {
+      forgotten = false;
+      void cycle();
+    }
+  });
+
   const onRelay = (msg: RelayMessage) => {
     if (stopped || role !== 'follower') return;
     if (msg.kind === 'state') return onState('state', msg.payload);
@@ -603,6 +620,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       stopped = true;
       refreshConfigQueued = false;
       offProduct?.();
+      offIds();
       clearScheduled();
       closeTransports();
       clearKilled();

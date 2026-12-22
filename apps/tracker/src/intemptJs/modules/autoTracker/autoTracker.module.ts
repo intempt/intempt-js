@@ -328,10 +328,15 @@ export class AutoTrackerModule {
     }
   }
 
-  refresh() {
-    this._profileTrackerModule.refresh();
-    this._sessionTrackerModule.refresh();
-    this._pagesTrackerModule.refresh();
+  /**
+   * Sends what is queued (it already carries the ids) and drops the visitor's ids; the next event
+   * creates new ones.
+   */
+  forgetVisitor(): void {
+    void this._transport.batcher?.flush({ unloading: true });
+    this._profileTrackerModule.forget();
+    this._sessionTrackerModule.forget();
+    this._pagesTrackerModule.forget();
   }
 
   init() {

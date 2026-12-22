@@ -36,7 +36,7 @@ class MockAutoTracker {
   static startOptedOut = false;
   doNotTrack = MockAutoTracker.startOptedOut;
   init = vi.fn();
-  refresh = vi.fn();
+  forgetVisitor = vi.fn();
   getProfileId = vi.fn(() => 'profile-1');
   getSessionId = vi.fn(() => 'session-1');
   touchSession = vi.fn();
@@ -57,6 +57,8 @@ vi.mock(
   }),
 );
 
+const { getSharedStore } =
+  await import('../../src/modification/shared/store.ts');
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 const { SDK_VERSION } = await import('../../src/shared/version.ts');
 
@@ -605,22 +607,36 @@ describe('IntemptJs — the public API class', () => {
   });
 
   describe('logOut', () => {
-    it('refreshes the profile, session and page ids so the next visitor is a new one', () => {
-      // Without the refresh, a shared device keeps the previous user's profileId
-      // and their events merge — a privacy incident, not just bad data.
+    // Plan 434 reverses the old "logOut queues nothing": it now sends `Log Out`.
+    it('logOut sends Log Out, drops ids and clears the shared store', () => {
+      const store = getSharedStore();
+      store.set('ids', { profileId: 'profile-1', sessionId: 's', userId: 'u' });
+      store.set('session', { token: 't', expiresAt: 'x', clientToken: 'c' });
+      store.set('answers', { e1: { variantKey: 'k', at: 1 } });
+      const before = dispatched('intempt:event').length;
+
       sdk.logOut();
-      expect(tracker().refresh).toHaveBeenCalledTimes(1);
+
+      const events = dispatched('intempt:event').slice(before);
+      expect(events).toHaveLength(1);
+      expect(events[0]!.detail.event).toMatchObject({
+        name: 'Log Out',
+        payload: [{ profileId: 'profile-1', sessionId: 'session-1' }],
+      });
       expect(dispatched('intempt:logOut')[0]!.detail).toEqual({
         eventName: 'Log Out',
       });
+      expect(tracker().forgetVisitor).toHaveBeenCalledTimes(1);
+      expect(store.get('ids')).toBeNull();
+      expect(store.get('session')).toBeNull();
+      expect(store.get('answers')).toBeNull();
     });
 
-    it('does not emit an intempt:event, so nothing is queued for it', () => {
-      // `logOut` is a local state reset plus a notification; it deliberately has
-      // no wire payload.
-      const before = dispatched('intempt:event').length;
+    it('does nothing while opted out', () => {
+      sdk.optOut();
       sdk.logOut();
-      expect(dispatched('intempt:event')).toHaveLength(before);
+      expect(dispatched('intempt:logOut')).toEqual([]);
+      expect(tracker().forgetVisitor).not.toHaveBeenCalled();
     });
   });
 

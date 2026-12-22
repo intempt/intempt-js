@@ -785,3 +785,50 @@ describe('the connect burst does not refetch the config (P4)', () => {
     h.stop();
   });
 });
+
+describe('dropped ids restart the session (P16)', () => {
+  it('closes the old socket and handshakes with the new profile', async () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'old', sessionId: 's' });
+    const sockets: Array<ReturnType<typeof fakeSocket>> = [];
+    const profiles: string[] = [];
+    const handle = startSession({
+      api: 'https://api.test',
+      clientToken: SHORT,
+      store,
+      fetchImpl: (async (_url: string, init: RequestInit) => {
+        profiles.push(
+          JSON.parse(String(init.body)).identification.profileId as string,
+        );
+        return new Response(
+          JSON.stringify({
+            token: 'sess',
+            expiresAt: new Date(NOW + 600_000).toISOString(),
+            segments: [],
+            assignments: [],
+            stream: { url: 'wss://api.test/ws', token: 'jwt' },
+          }),
+        );
+      }) as unknown as typeof fetch,
+      now: () => NOW,
+      makeSocket: () => {
+        const socket = fakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      setTimer: () => 1,
+      clearTimer: () => {},
+    });
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    await tick();
+
+    store.remove('ids');
+    expect(sockets[0]!.closed).toBe(true);
+    store.set('ids', { profileId: 'new', sessionId: 's2' });
+    await tick();
+
+    expect(profiles).toEqual(['old', 'new']);
+    expect(sockets).toHaveLength(2);
+    handle.stop();
+  });
+});
