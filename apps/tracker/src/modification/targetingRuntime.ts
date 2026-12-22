@@ -133,6 +133,10 @@ export function setRuntimePayload(
   state(store).payload = payload;
 }
 
+export function hasRuntimePayload(store: Store): boolean {
+  return state(store).payload !== null;
+}
+
 function payloadHas(
   store: Store,
   match: (experience: PayloadExperience) => boolean,

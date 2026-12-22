@@ -9,7 +9,13 @@ import {
 } from './assignments.ts';
 import { createFetchStream } from './fetchStream.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
-import { applyFrequencySeeds, reconcile } from './targetingRuntime.ts';
+import {
+  applyFrequencySeeds,
+  hasListedExperience,
+  hasListedFlag,
+  hasRuntimePayload,
+  reconcile,
+} from './targetingRuntime.ts';
 import type { ProductIdSource } from './productId.ts';
 import {
   BACKOFF_MAX_MS,
@@ -58,6 +64,7 @@ export const AUTH_BACKOFF_MAX_MS = 300_000;
 export const AUTH_STRIKE_LIMIT = 3;
 export const WS_RETRY_START_MS = 5_000;
 export const WS_RETRY_MAX_MS = 300_000;
+const WS_BURST_MS = 5_000;
 
 function parse<T>(e: MessageEvent): T | null {
   try {
@@ -67,12 +74,31 @@ function parse<T>(e: MessageEvent): T | null {
   }
 }
 
+interface PushData {
+  arms?: Assignment[];
+  assignments?: Assignment[];
+  flags?: object;
+}
+
+type PushSlot = 'state' | 'flags';
+
+/** Whether the loaded config already lists everything the push names. */
+function allListed(store: Store, data: PushData): boolean {
+  return (
+    hasRuntimePayload(store) &&
+    (data.arms ?? data.assignments ?? []).every((a) =>
+      hasListedExperience(store, a.experienceId),
+    ) &&
+    Object.keys(data.flags ?? {}).every((k) => hasListedFlag(store, k))
+  );
+}
+
 /** contracts.md C-5.3 events. `arms` is read as the C-5.2 assignment shape (Lane 5 assumption). */
 export function attachStream(
   stream: StreamLike,
   store: Store,
   now: () => number = Date.now,
-  onSignal?: () => void,
+  onSignal?: (slot: PushSlot, data: PushData) => void,
 ): void {
   stream.addEventListener('segments', (e) => {
     const d = parse<{
@@ -92,13 +118,13 @@ export function attachStream(
       needsReconcile = false;
     }
     if (needsReconcile) reconcile(store, now());
-    onSignal?.();
+    onSignal?.('state', d);
   });
   stream.addEventListener('flags', (e) => {
     const d = parse<{ flags?: Parameters<typeof applyFlags>[1] }>(e);
     if (d && d.flags && typeof d.flags === 'object') {
       applyFlags(store, d.flags);
-      onSignal?.();
+      onSignal?.('flags', d);
     }
   });
   stream.addEventListener('assignments', (e) => {
@@ -118,7 +144,7 @@ export function attachStream(
       needsReconcile = false;
     }
     if (needsReconcile) reconcile(store, now());
-    onSignal?.();
+    onSignal?.('state', d);
   });
 }
 
@@ -222,6 +248,23 @@ export function startSession(deps: SessionDeps): SessionHandle {
       });
   };
 
+  // The connect burst of the page's first transport only repeats what the config fetch just read.
+  let burstSource: object | null = null;
+  let burstUntil = 0;
+  const burstSeen = new Set<PushSlot>();
+  const claimBurst = (source: object, forMs: number) => {
+    if (burstSource) return;
+    burstSource = source;
+    burstUntil = now() + forMs;
+  };
+  const onPush = (source: object | null, slot: PushSlot, data: PushData) => {
+    if (source === burstSource && !burstSeen.has(slot) && now() <= burstUntil) {
+      burstSeen.add(slot);
+      if (allListed(deps.store, data)) return;
+    }
+    requestConfigRefresh();
+  };
+
   const announceFallback = () => {
     if (sse) return;
     sse = true;
@@ -302,8 +345,12 @@ export function startSession(deps: SessionDeps): SessionHandle {
       log.warn('stream unavailable; polling', error);
       return schedule(POLL_MS);
     }
-    attachStream(stream, deps.store, deps.now, requestConfigRefresh);
     const current = stream;
+    // SSE opens with a push of the visitor's state, however long the server takes to send it.
+    claimBurst(current, Infinity);
+    attachStream(current, deps.store, deps.now, (slot, data) =>
+      onPush(current, slot, data),
+    );
     for (const type of ['segments', 'assignments']) {
       current.addEventListener(type, () => {
         backoff = BACKOFF_START_MS;
@@ -319,11 +366,15 @@ export function startSession(deps: SessionDeps): SessionHandle {
     scheduleExpiry(cur);
   };
 
-  const onState = (type: string, payload: Record<string, unknown>) => {
+  const onState = (
+    type: string,
+    payload: Record<string, unknown>,
+    source: object | null = null,
+  ) => {
     if (type !== 'state') return;
     publish({ kind: 'state', payload });
     applyState(deps.store, payload as StatePayload, now(), killedIds, cursor);
-    requestConfigRefresh();
+    onPush(source, 'state', payload as PushData);
   };
 
   const onSource = (type: string, payload: Record<string, unknown>) => {
@@ -373,7 +424,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     const creds = res.stream!;
     const client = createCentrifugoClient({
       handlers: {
-        onState,
+        onState: (type, payload) => onState(type, payload, client),
         onSource,
         onAuthError: () => {
           if (stopped) return;
@@ -402,6 +453,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
           authStrikes = 0;
           wsRetryAttempt = 0;
           wsRetryRecovering = false;
+          // WS pushes nothing on connect: only a state right after it can be the burst.
+          claimBurst(client, WS_BURST_MS);
           if (timer === null && session && ws?.connected) {
             scheduleExpiry(session);
           }
@@ -527,6 +580,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
       role = r;
       if (r === 'follower') closeWs();
       if (r === 'leader') {
+        // A promoted tab connects long after its config fetch: nothing it receives is initial.
+        burstSource = tab;
         clearScheduled();
         closeTransports();
         sse = false;
