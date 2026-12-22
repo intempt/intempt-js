@@ -154,7 +154,7 @@ export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
       // K1 (INT-8032 T6.2): with no experiences, flags or page patterns there is
       // nothing for modification to do — stay idle until the next reload/init.
       // Page patterns still start choose (product-view tracking); choose skips
-      // the handshake/SSE session itself when there are no experiences or flags.
+      // the handshake and stream session itself when there are no experiences or flags.
       if (
         payload.experiences.length === 0 &&
         (payload.flags?.length ?? 0) === 0 &&
