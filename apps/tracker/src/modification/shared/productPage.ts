@@ -68,12 +68,9 @@ function matchRegex(
  * name could mean any of them and a guess would report a wrong product.
  */
 function hasSoleFinalSegment(pattern: string): boolean {
-  const parts = pattern.split('[^/]+');
-  return (
-    !pattern.includes('(?<') &&
-    parts.length === 2 &&
-    /^\)?(\/\?)?\$$/.test(parts[1])
-  );
+  // What follows the first segment must be the end: a second segment or a static tail fails it.
+  const tail = pattern.split('[^/]+')[1] ?? '';
+  return !pattern.includes('(?<') && /^\)?(\/\?)?\$$/.test(tail);
 }
 
 function escapeRegex(s: string): string {
