@@ -80,3 +80,32 @@ describe('extractProductId: pattern edges', () => {
     ).toBeNull();
   });
 });
+
+describe('extractProductId: path:<name> without a named group', () => {
+  it.each([
+    '^/products/[^/]+$',
+    '^/products/[^/]+/?$',
+    '^/products/([^/]+)$',
+    '^/products/(?:[^/]+)/?$',
+  ])('%s reads the last segment', (pattern) => {
+    expect(
+      extractProductId(
+        [p(pattern, 'path:slug')],
+        at(
+          pattern.includes('/?')
+            ? '/products/blue%20shirt/'
+            : '/products/blue%20shirt',
+        ),
+      ),
+    ).toBe('blue shirt');
+  });
+
+  it.each([
+    ['^/products/[^/]+/reviews$', '/products/abc/reviews'],
+    ['^/c/[^/]+/[^/]+$', '/c/shoes/abc'],
+    ['^/c/(?<kind>[^/]+)/[^/]+$', '/c/shoes/abc'],
+    ['^/products/.+$', '/products/abc'],
+  ])('%s does not guess for another name', (pattern, path) => {
+    expect(extractProductId([p(pattern, 'path:slug')], at(path))).toBeNull();
+  });
+});
