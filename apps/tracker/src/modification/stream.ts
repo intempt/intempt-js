@@ -65,6 +65,7 @@ export const AUTH_BACKOFF_MAX_MS = 300_000;
 export const AUTH_STRIKE_LIMIT = 3;
 export const WS_RETRY_START_MS = 5_000;
 export const WS_RETRY_MAX_MS = 300_000;
+const WS_BURST_MS = 5_000;
 
 function parse<T>(e: MessageEvent): T | null {
   try {
@@ -256,10 +257,15 @@ export function startSession(deps: SessionDeps): SessionHandle {
 
   // The connect burst of the page's first transport only repeats what the config fetch just read.
   let burstSource: object | null = null;
+  let burstUntil = 0;
   const burstSeen = new Set<PushSlot>();
+  const claimBurst = (source: object, forMs: number) => {
+    if (burstSource) return;
+    burstSource = source;
+    burstUntil = now() + forMs;
+  };
   const onPush = (source: object | null, slot: PushSlot, data: PushData) => {
-    burstSource ??= source;
-    if (source && source === burstSource && !burstSeen.has(slot)) {
+    if (source === burstSource && !burstSeen.has(slot) && now() <= burstUntil) {
       burstSeen.add(slot);
       if (allListed(deps.store, data)) return;
     }
@@ -347,6 +353,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
       return schedule(POLL_MS);
     }
     const current = stream;
+    // SSE opens with a push of the visitor's state, however long the server takes to send it.
+    claimBurst(current, Infinity);
     attachStream(current, deps.store, deps.now, (slot, data) =>
       onPush(current, slot, data),
     );
@@ -452,6 +460,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
           authStrikes = 0;
           wsRetryAttempt = 0;
           wsRetryRecovering = false;
+          // WS pushes nothing on connect: only a state right after it can be the burst.
+          claimBurst(client, WS_BURST_MS);
           if (timer === null && session && ws?.connected) {
             scheduleExpiry(session);
           }

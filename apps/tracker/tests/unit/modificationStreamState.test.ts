@@ -657,6 +657,7 @@ describe('the connect burst does not refetch the config (P4)', () => {
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
   async function start(transport: 'ws' | 'sse') {
+    let clock = NOW;
     const store = newStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     setRuntimePayload(store, loaded);
@@ -679,7 +680,7 @@ describe('the connect burst does not refetch the config (P4)', () => {
               : {}),
           }),
         )) as unknown as typeof fetch,
-      now: () => NOW,
+      now: () => clock,
       makeSocket: () => sock,
       makeStream: () => ({
         readyState: 1,
@@ -708,6 +709,10 @@ describe('the connect burst does not refetch the config (P4)', () => {
     return {
       refreshConfig,
       stop: () => handle.stop(),
+      later: (ms: number) => {
+        clock += ms;
+      },
+      dropWs: () => sock.emit({ disconnect: { code: 3501 } }),
       state: (payload: Record<string, unknown>) =>
         sock.emit({
           push: {
@@ -736,6 +741,25 @@ describe('the connect burst does not refetch the config (P4)', () => {
   it('WS: a first push naming an unlisted experience refetches', async () => {
     const h = await start('ws');
     h.state({ assignments: [a('e2', 'k1', 'v1')] });
+    await tick();
+    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+
+  it('WS: a first push long after the connect is a change and refetches', async () => {
+    const h = await start('ws');
+    h.later(60_000);
+    h.state({ assignments: [a('e1', null, null)] });
+    await tick();
+    expect(h.refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+
+  it('a silent WS that falls back to SSE later refetches', async () => {
+    const h = await start('ws');
+    h.later(60_000);
+    h.dropWs();
+    h.event('segments', { segments: [], arms: [a('e1', null, null)] });
     await tick();
     expect(h.refreshConfig).toHaveBeenCalledTimes(1);
     h.stop();
