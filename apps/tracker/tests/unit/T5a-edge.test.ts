@@ -90,7 +90,7 @@ function clientSetup() {
   const sockets: FS[] = [];
   const handlers = {
     onState: vi.fn(),
-    onProject: vi.fn(),
+    onSource: vi.fn(),
     onAuthError: vi.fn(),
     onConnectFailed: vi.fn(),
     onReconnect: vi.fn(),
@@ -279,10 +279,10 @@ describe('T5a tester edge: client lifecycle', () => {
     s.emit({ push: { channel: 'sdk:x' } });
     s.emit({ push: { pub: { data: { type: 'state', payload: {} } } } });
     expect(t.handlers.onState).not.toHaveBeenCalled();
-    expect(t.handlers.onProject).not.toHaveBeenCalled();
-    p('sdk-p:x', { type: 'kill', payload: { experienceIds: [1] } });
+    expect(t.handlers.onSource).not.toHaveBeenCalled();
+    p('sdk-s:x', { type: 'kill', payload: { experienceIds: [1] } });
     p('sdk:x', { type: 'state', payload: { ts: 1 } });
-    expect(t.handlers.onProject).toHaveBeenCalledTimes(1);
+    expect(t.handlers.onSource).toHaveBeenCalledTimes(1);
     expect(t.handlers.onState).toHaveBeenCalledTimes(1);
   });
 
@@ -326,7 +326,7 @@ describe('T5a tester edge: client lifecycle', () => {
     const delays: number[] = [];
     const handlers = {
       onState: vi.fn(),
-      onProject: vi.fn(),
+      onSource: vi.fn(),
       onAuthError: vi.fn(),
       onConnectFailed: vi.fn(),
       onReconnect: vi.fn(),
