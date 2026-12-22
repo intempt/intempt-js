@@ -35,6 +35,9 @@ export const AUTH_BACKOFF_MAX_MS = 300_000;
 export const AUTH_STRIKE_LIMIT = 3;
 export const WS_RETRY_START_MS = 5_000;
 export const WS_RETRY_MAX_MS = 300_000;
+// Only a socket up this long resets the WS retry step and the auth strikes. A bare ack must
+// not: an ack -> terminal close loop would otherwise restart at 0-5 s on every handshake.
+export const WS_RETRY_STABLE_MS = WS_RETRY_START_MS * 12;
 
 /**
  * The gateway passes audience-service's `expiresAt` through as epoch SECONDS (string or number);
@@ -89,6 +92,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
   let mintedAt: number | null = null;
   let authStrikes = 0;
   let wsRetryAttempt = 0;
+  let wsUpSince: number | null = null;
   let refused = false;
   let socketProfileId: string | null = null;
   // Each cycle takes a generation; a cycle superseded by a product change drops its answer.
@@ -152,7 +156,13 @@ export function startSession(deps: SessionDeps): SessionHandle {
     }, ms);
   };
 
+  // Runs before scheduleWsRetry on every terminal close, so the stable check lives here.
   const closeWs = () => {
+    if (wsUpSince !== null && now() - wsUpSince >= WS_RETRY_STABLE_MS) {
+      wsRetryAttempt = 0;
+      authStrikes = 0;
+    }
+    wsUpSince = null;
     ws?.close();
     ws = null;
   };
@@ -238,8 +248,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
             return;
           }
           authStrikes += 1;
+          // Past the limit the strikes stay up, so each further refusal grows the WS retry.
           if (authStrikes >= AUTH_STRIKE_LIMIT) {
-            authStrikes = 0;
             scheduleWsRetry();
             return;
           }
@@ -258,8 +268,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
         },
         onConnected: () => {
           if (stopped) return;
-          authStrikes = 0;
-          wsRetryAttempt = 0;
+          wsUpSince = now();
           if (timer === null && session && ws?.connected) {
             scheduleExpiry(session);
           }
