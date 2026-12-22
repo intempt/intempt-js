@@ -84,6 +84,7 @@ afterEach(() => {
   clearStoredConsent();
   vi.unstubAllGlobals();
   delete (window as unknown as Record<string, unknown>).intempt;
+  delete window.__intemptPreview;
 });
 
 describe('choose init and consent (P6)', () => {
@@ -102,6 +103,35 @@ describe('choose init and consent (P6)', () => {
       expect(await shownWithStoredArm()).toEqual(['control']);
     },
   );
+
+  it('a loaded tracker answering opted out shows control', async () => {
+    (window as unknown as { intempt: unknown }).intempt = {
+      isUserOptIn: () => false,
+    };
+    expect(await shownWithStoredArm()).toEqual(['control']);
+  });
+
+  it('an opted-out browser still previews', async () => {
+    persistDoNotTrack(true);
+    window.__intemptPreview = { experienceId: 'e1', variantKey: 'k1' };
+    expect(await shownWithStoredArm()).toEqual(['k1']);
+  });
+
+  it('previewing another experience renders no stored arm', async () => {
+    persistDoNotTrack(true);
+    window.__intemptPreview = { experienceId: 'e9', variantKey: 'k1' };
+    getSharedStore().set('assignments', {
+      e1: {
+        experienceId: 'e1',
+        variantId: 'v1',
+        variantKey: 'k1',
+        control: false,
+        stored: false,
+        at: 1,
+      },
+    });
+    expect(await shownWithStoredArm()).toEqual(['control']);
+  });
 
   it('a consenting visitor with no tracker loaded yet still renders', async () => {
     expect(await shownWithStoredArm()).toEqual(['k1']);

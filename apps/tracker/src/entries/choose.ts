@@ -13,6 +13,7 @@ import {
 import { SDK_VERSION } from '../shared/version.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
+import { readPreview } from '../modification/shared/preview.ts';
 import { startRelease, variant } from '../modification/variant.ts';
 import { startVariantBodyApply } from '../modification/variantBody.ts';
 import {
@@ -60,14 +61,14 @@ function exposeVariant(): void {
 }
 
 /**
- * The stored opt-out and DNT/GPC are read directly: the tracker may not be loaded yet, and a
- * missing answer must not read as opted out. A loaded tracker's yes wins (`ignore_dnt`).
+ * A loaded tracker's answer wins (it knows `ignore_dnt`). Before it loads, the stored opt-out and
+ * DNT/GPC are read directly: a missing answer must not read as opted out.
  */
 function isOptedOut(): boolean {
-  return (
-    core()?.isUserOptIn?.() !== true &&
-    (readOptOut() || shouldSuppressForBrowserSignal())
-  );
+  const optedIn = core()?.isUserOptIn?.();
+  return optedIn === undefined
+    ? readOptOut() || shouldSuppressForBrowserSignal()
+    : !optedIn;
 }
 
 const log = createLogger('Modification');
@@ -124,22 +125,27 @@ export async function init({
     holdElements();
     defineVariantElement();
     if (isOptedOut()) {
-      session?.stop();
-      stopWiring?.();
       // Slots read the stored answers themselves; reconcile rebuilds them after an opt-in.
       for (const key of [
         'answers',
         'answerOrder',
         'arms',
         'variantBodies',
+        'assignments',
+        'pendingAssignments',
       ] as const) {
         store.remove(key);
       }
-      setSegmentGated(false);
-      store.releaseRole('modification');
-      releaseHeldElements();
-      exposeVariant();
-      return;
+      // A preview is the author's own request and sends nothing: render that experience only.
+      if (!readPreview()?.experienceId) {
+        session?.stop();
+        stopWiring?.();
+        setSegmentGated(false);
+        store.releaseRole('modification');
+        releaseHeldElements();
+        exposeVariant();
+        return;
+      }
     }
     const resolvedCdnHost = resolveCdnHost(cdnHost, EnvConfig.getCdnLink());
     const load = () =>
