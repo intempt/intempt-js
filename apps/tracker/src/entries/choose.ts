@@ -35,6 +35,8 @@ import { EnvConfig } from '../shared/envConfig.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
 import { isLocalHost } from '../shared/localhostGuard.ts';
+import { readOptOut } from '../shared/consentState.ts';
+import { shouldSuppressForBrowserSignal } from '../shared/privacy/doNotTrackSignals.ts';
 import {
   createProductViewTracker,
   startExposureSender,
@@ -55,6 +57,17 @@ const PAGE_EVENT = 'intempt:page';
 function exposeVariant(): void {
   const c = core();
   if (c && typeof c.variant !== 'function') c.variant = variant;
+}
+
+/**
+ * The stored opt-out and DNT/GPC are read directly: the tracker may not be loaded yet, and a
+ * missing answer must not read as opted out. A loaded tracker's yes wins (`ignore_dnt`).
+ */
+function isOptedOut(): boolean {
+  return (
+    core()?.isUserOptIn?.() !== true &&
+    (readOptOut() || shouldSuppressForBrowserSignal())
+  );
 }
 
 const log = createLogger('Modification');
@@ -110,6 +123,24 @@ export async function init({
     // Defined before the config fetch: slots already in the page must wait for the first reconcile.
     holdElements();
     defineVariantElement();
+    if (isOptedOut()) {
+      session?.stop();
+      stopWiring?.();
+      // Slots read the stored answers themselves; reconcile rebuilds them after an opt-in.
+      for (const key of [
+        'answers',
+        'answerOrder',
+        'arms',
+        'variantBodies',
+      ] as const) {
+        store.remove(key);
+      }
+      setSegmentGated(false);
+      store.releaseRole('modification');
+      releaseHeldElements();
+      exposeVariant();
+      return;
+    }
     const resolvedCdnHost = resolveCdnHost(cdnHost, EnvConfig.getCdnLink());
     const load = () =>
       loadDomainPayload({
