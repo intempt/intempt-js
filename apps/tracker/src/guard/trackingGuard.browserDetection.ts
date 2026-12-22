@@ -68,7 +68,6 @@ export function isLegitimateBrowser(userAgent: string): boolean {
 
     // Other legitimate browsers
     'konqueror',
-    'applewebkit/', // WebKit browsers
   ];
 
   // Check if it contains browser patterns
