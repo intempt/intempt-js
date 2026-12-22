@@ -398,8 +398,10 @@ describe('startSession', () => {
     t.productId.set('p2');
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
-    expect(t.sockets).toHaveLength(1);
-    expect(t.sockets[0]!.closed).toBe(false);
+    // The product change closes the p1 socket and opens one new socket for p2 (cycle: closeWs, then openWs).
+    expect(t.sockets).toHaveLength(2);
+    expect(t.sockets[0]!.closed).toBe(true);
+    expect(t.sockets[1]!.closed).toBe(false);
     const init = (f.mock.calls[1] as unknown as [string, RequestInit])[1];
     expect(JSON.parse(init.body as string).productId).toBe('p2');
     expect(t.store.get('pendingAssignments')).toBeNull();
@@ -417,9 +419,14 @@ describe('startSession', () => {
     startSession(t.deps);
     t.productId.set('p2');
     await new Promise((r) => setTimeout(r, 30));
+    // The p1 cycle is superseded, so one socket exists: the p2 one, open and not closed.
     expect(t.sockets).toHaveLength(1);
+    expect(t.sockets[0]!.closed).toBe(false);
     expect(JSON.parse(bodies.at(-1)!).productId).toBe('p2');
-    expect(t.timers).toHaveLength(1);
+    // Live timers only (t.timers keeps cleared ones): the WS connect timer armed in openSocket
+    // (5 000) and the expiry armed by openWs. No timer from the superseded cycle.
+    expect(t.active()).toHaveLength(2);
+    expect(t.active().some((x) => x.ms === 5_000)).toBe(true);
   });
 
   it('another tab writing productId to the shared store does not re-handshake this page', async () => {

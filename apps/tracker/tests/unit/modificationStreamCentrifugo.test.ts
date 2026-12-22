@@ -279,12 +279,15 @@ describe('startSession with the Centrifugo stream', () => {
     const h = startSession(t.deps);
     await flush();
     expect(makeSocket).toHaveBeenCalledTimes(1);
+    expect(f).toHaveBeenCalledTimes(1);
+    // First WS retry step: random 0.5 x 5 000 = 2 500.
     const retry = t.active().find((x) => x.ms !== 570_000);
-    expect(retry).toBeDefined();
-    t.fire(retry!.ms);
+    expect(retry?.ms).toBe(2_500);
+    t.fire(2_500);
     await flush();
     expect(makeSocket).toHaveBeenCalledTimes(2);
-    expect(f).toHaveBeenCalledTimes(1);
+    // The WS retry is a full handshake (scheduleWsRetry -> schedule -> cycle), so f counts two.
+    expect(f).toHaveBeenCalledTimes(2);
     h.stop();
   });
 
