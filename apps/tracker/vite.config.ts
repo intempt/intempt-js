@@ -55,7 +55,21 @@ const rollupByTarget = {
 
 if (!rollupByTarget) throw new Error(`unknown BUILD_TARGET "${target}"`);
 
-export default defineConfig({
+// Run as an output plugin: Vite's esbuild pass renames identifiers again, which undid the mangle
+// (bigger bundles, `reservedWords` not applied) when terser ran before it.
+const mangle = (mode: string) =>
+  terser({
+    mangle: {
+      reserved: reservedWords,
+    },
+    format: {
+      comments: false,
+      // build:staging and build:dev pass `--minify false`; keep their output readable.
+      beautify: mode === 'staging' || mode === 'development',
+    },
+  });
+
+export default defineConfig(({ mode }) => ({
   define: {
     __SDK_VERSION__: JSON.stringify(version),
   },
@@ -75,16 +89,9 @@ export default defineConfig({
     minify: 'terser', // Switch to terser for better control
     rollupOptions: {
       ...rollupByTarget,
-      plugins: [
-        terser({
-          mangle: {
-            reserved: reservedWords,
-          },
-          format: {
-            comments: false,
-          },
-        }),
-      ],
+      output: [rollupByTarget.output]
+        .flat()
+        .map((output) => ({ ...output, plugins: [mangle(mode)] })),
     },
   },
-});
+}));
