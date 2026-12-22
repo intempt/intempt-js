@@ -168,6 +168,8 @@ export interface Store {
   readonly active: boolean;
   get<K extends StoreKey>(key: K): StoreKeys[K] | null;
   set<K extends StoreKey>(key: K, value: StoreKeys[K]): void;
+  /** Written since this page loaded (any bundle or tab), not only left in storage by a previous view. */
+  writtenThisLoad(key: StoreKey): boolean;
   remove(key: StoreKey): void;
   subscribe<K extends StoreKey>(
     key: K,
@@ -234,7 +236,10 @@ export function createStore(options: StoreOptions = {}): Store {
     }
   };
 
+  const written = new Set<string>();
+
   const notify = (name: string, value: unknown) => {
+    if (value !== null) written.add(name);
     listeners.get(name)?.forEach((cb) => {
       try {
         cb(value);
@@ -329,6 +334,9 @@ export function createStore(options: StoreOptions = {}): Store {
         return;
       }
       publish(key, null);
+    },
+    writtenThisLoad(key) {
+      return written.has(key);
     },
     subscribe(key, cb) {
       let set = listeners.get(key);
