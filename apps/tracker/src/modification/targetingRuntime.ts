@@ -84,8 +84,12 @@ function notify(s: TargetingPageState): void {
  * A plain anchor hash is the same view; a hash route is not. Compared on use: a `locationchange`
  * listener added here would run after the ones that already reconcile.
  */
+export function currentView(): string {
+  return globalThis.location?.href.replace(/#(?![/!]).*/, '') ?? '';
+}
+
 function forgetPreviousView(s: TargetingPageState): void {
-  const view = globalThis.location?.href.replace(/#(?![/!]).*/, '') ?? '';
+  const view = currentView();
   if (s.renderedView === view) return;
   s.renderedView = view;
   s.rendered.clear();
@@ -735,22 +739,25 @@ export function markRendered(
   store: Store,
   experienceId: string,
   variantKey: string,
-): void {
+): boolean {
   const s = state(store);
   const payload = s.payload;
-  if (!payload) return;
+  if (!payload) return false;
   const exp = findExperience(payload, experienceId);
-  if (!exp) return;
+  if (!exp) return false;
   const armId = store.get('arms')?.[String(experienceId)];
   const variant =
     (armId
       ? exp.variants.find((v) => String(v.id) === String(armId))
       : undefined) ?? exp.variants.find((v) => v.key === variantKey);
   forgetPreviousView(s);
+  let gated = false;
   const spend = (key: string, mode: DisplayMode): void => {
     s.rendered.add(key);
+    gated ||= Boolean(mode) && mode !== 'always';
     markDisplayed(store, key, mode);
   };
   spend(`ed:${String(exp.id)}`, exp.display);
   if (variant) spend(`vd:${String(variant.id)}`, variant.display);
+  return gated;
 }

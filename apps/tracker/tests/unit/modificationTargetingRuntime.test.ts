@@ -333,6 +333,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
     expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
 
+    window.history.replaceState({}, '', '/next');
     window.dispatchEvent(new Event('locationchange'));
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(store.get('answers')).toEqual({});
@@ -1765,6 +1766,26 @@ describe('a frequency gate does not drop what this view rendered (P1)', () => {
     window.history.replaceState({}, '', url);
     reconcile(store);
     expect(store.get('arms')?.e1).toBe('v-e1');
+  });
+
+  it('a same-URL replaceState re-renders a once arm without a second exposure', () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    const block = vi.fn(() => vi.fn());
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    variant('e1', 'k1', block);
+    stopRelease = startRelease(store);
+    reconcile(store);
+    vi.advanceTimersByTime(3000);
+    expect(exposures).toHaveLength(1);
+
+    window.history.replaceState({}, '', '/');
+    window.dispatchEvent(new Event('locationchange'));
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(block).toHaveBeenCalledTimes(2);
+    expect(exposures).toHaveLength(1);
   });
 
   it('a killed arm is still removed, and returns on restore in the same view', () => {
