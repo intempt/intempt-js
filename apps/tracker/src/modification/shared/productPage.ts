@@ -62,6 +62,20 @@ function matchRegex(
   return out;
 }
 
+/**
+ * Whether `path:<any name>` can only mean the last segment: no named group, exactly one dynamic
+ * segment (`[^/]+`, grouped or not) and it ends the regex, with or without `/?`. With more, the
+ * name could mean any of them and a guess would report a wrong product.
+ */
+function hasSoleFinalSegment(pattern: string): boolean {
+  const parts = pattern.split('[^/]+');
+  return (
+    !pattern.includes('(?<') &&
+    parts.length === 2 &&
+    /^\)?(\/\?)?\$$/.test(parts[1])
+  );
+}
+
 function escapeRegex(s: string): string {
   return s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -88,8 +102,10 @@ export function extractProductId(
     const arg = colon < 0 ? '' : from.slice(colon + 1);
 
     let id: string | null | undefined = null;
-    if (kind === 'path') id = params[arg];
-    else if (kind === 'query') id = new URLSearchParams(loc.search).get(arg);
+    if (kind === 'path') {
+      id =
+        params[arg] ?? (hasSoleFinalSegment(p.pattern) ? params.id : undefined);
+    } else if (kind === 'query') id = new URLSearchParams(loc.search).get(arg);
     else if (kind === 'selector' && doc) {
       try {
         const el = doc.querySelector(arg);
