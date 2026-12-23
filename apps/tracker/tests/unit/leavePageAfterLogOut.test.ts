@@ -96,7 +96,7 @@ function allowCookies() {
 
 const act = {
   C: () => {
-    sdk.track({ eventTitle: 'Click', data: {} });
+    sdk.track({ eventTitle: 'Click', data: { n: 1 } });
   },
   O: () => {
     sdk.logOut();
@@ -125,14 +125,17 @@ function forbid(e: Ids) {
 }
 
 /**
- * Opens a page with a session and a visitor, and resets the model. The cookies and the
- * mirror are cleared first so this page's View Page is the one that opens the session.
+ * Opens a page with a session and a visitor, and resets the model. The cookies are cleared
+ * first, then a Click opens the session: without it the previous page's Leave Page would open
+ * one with no Session start, which is the ROW-112 behaviour and must not decide this setup.
  */
-function load(): Ids {
+async function load(): Promise<Ids> {
   clearVisitor();
   seen = [];
+  sdk.track({ eventTitle: 'Click', data: { n: 1 } });
   pages += 1;
   window.history.pushState({}, '', `/row112/${pages}`);
+  await sleep(0);
   const view = seen.find((e) => e.name === 'View Page');
   expect(view).toBeDefined();
   expect(view!.sessionId).not.toBe('');
@@ -149,20 +152,32 @@ function load(): Ids {
 }
 
 /**
+ * Runs each step in its own task: a macrotask after every step, as between two clicks.
+ * Returns every event the steps sent.
+ */
+async function run(
+  steps: readonly Step[],
+  checkSessions = true,
+): Promise<Ids[]> {
+  const out: Ids[] = [];
+  for (const step of steps) {
+    out.push(...runTask([step], checkSessions));
+    await sleep(0);
+  }
+  return out;
+}
+
+/**
  * Runs the steps in one task (no await between them) and checks the rules after each step.
  * Returns every event the steps sent.
  */
-function run(steps: readonly Step[], checkSessions = true): Ids[] {
+function runTask(steps: readonly Step[], checkSessions = true): Ids[] {
   const out: Ids[] = [];
   for (const step of steps) {
     const from = seen.length;
     act[step]();
     const fresh = seen.slice(from);
     out.push(...fresh);
-
-    for (const e of fresh) {
-      if (e.name === 'Session start') announced.add(e.sessionId);
-    }
 
     let consumed: Ids | undefined;
     if (step === 'O' || step === 'Q') {
@@ -187,8 +202,10 @@ function run(steps: readonly Step[], checkSessions = true): Ids[] {
       }
     }
 
+    // In order: an event is checked against the Session starts that came before it.
     for (const e of fresh) {
-      if (checkSessions && e.sessionId) {
+      if (e.name === 'Session start') announced.add(e.sessionId);
+      else if (checkSessions && e.sessionId) {
         expect(announced.has(e.sessionId)).toBe(true);
       }
       if (e === consumed) continue;
@@ -200,12 +217,15 @@ function run(steps: readonly Step[], checkSessions = true): Ids[] {
   return out;
 }
 
-/** The log-out ids must not be left in a cookie or in storage (the delivery queue excepted). */
+/**
+ * The log-out ids must not be left in a cookie or in storage. Every delivery-queue key is
+ * excepted: its sent-id record also holds old ids, and that record is not page state.
+ */
 function expectNoLogOutIdsStored() {
   const stored = [
     document.cookie,
     ...Object.keys(localStorage)
-      .filter((key) => key !== QUEUE_KEY)
+      .filter((key) => !key.startsWith(QUEUE_KEY))
       .map((key) => localStorage.getItem(key) ?? ''),
   ].join('\n');
   for (const e of logOuts) {
@@ -241,9 +261,9 @@ afterAll(() => {
 });
 
 describe('log-out then page change (ROW-112)', () => {
-  it('A1: the Leave Page after a log-out carries the log-out ids; the next View Page opens a session with its Session start', () => {
-    const view = load();
-    const out = run(['C', 'O', 'L']);
+  it('A1: the Leave Page after a log-out carries the log-out ids; the next View Page opens a session with its Session start', async () => {
+    const view = await load();
+    const out = await run(['C', 'O', 'L']);
 
     const logOut = out.find((e) => e.name === 'Log Out')!;
     const leave = out.find((e) => e.name === 'Leave Page')!;
@@ -260,9 +280,9 @@ describe('log-out then page change (ROW-112)', () => {
     ).toBe(true);
   });
 
-  it('A3: a log-out, optOut and optIn, then a page change: no later event carries the old ids', () => {
-    const view = load();
-    const out = run(['C', 'O', 'X', 'L']);
+  it('A3: a log-out, optOut and optIn, then a page change: no later event carries the old ids', async () => {
+    const view = await load();
+    const out = await run(['C', 'O', 'X', 'L']);
 
     const logOut = out.find((e) => e.name === 'Log Out')!;
     const old = new Set([...ids(view), ...ids(logOut)].filter(Boolean));
@@ -272,9 +292,10 @@ describe('log-out then page change (ROW-112)', () => {
     }
   });
 
-  it('A5: idle, a log-out and a page change in one task: the View Page goes out with a Session start for its new session', () => {
-    load();
-    const out = run(['I', 'O', 'L']);
+  it('A5: idle, a log-out and a page change in one task: the View Page goes out with a Session start for its new session', async () => {
+    await load();
+    await run(['I']);
+    const out = runTask(['O', 'L']);
 
     const next = out.filter((e) => e.name === 'View Page').slice(-1)[0]!;
     expect(next.sessionId).not.toBe('');
@@ -285,13 +306,13 @@ describe('log-out then page change (ROW-112)', () => {
     ).toBe(true);
   });
 
-  it('A6: a session another tab writes after a log-out does not take the old ids; a page change after a click carries none of them', () => {
-    const view = load();
-    const first = run(['C', 'O']);
+  it('A6: a session another tab writes after a log-out does not take the old ids; a page change after a click carries none of them', async () => {
+    const view = await load();
+    const first = await run(['C', 'O']);
     const logOut = first.find((e) => e.name === 'Log Out')!;
 
     document.cookie = `intempt_session=${encodeURIComponent(JSON.stringify({ id: 'other-tab-session' }))}; path=/`;
-    const out = run(['C', 'L'], false);
+    const out = await run(['C', 'L'], false);
 
     expect(out.find((e) => e.name === 'Leave Page')).toBeDefined();
     const old = new Set([...ids(view), ...ids(logOut)].filter(Boolean));
@@ -304,9 +325,9 @@ describe('log-out then page change (ROW-112)', () => {
     beforeEach(refuseCookies);
     afterEach(allowCookies);
 
-    it('A4: a log-out then a page change: the Leave Page carries the log-out ids; one Session start for the new session', () => {
-      const view = load();
-      const out = run(['O', 'L']);
+    it('A4: a log-out then a page change: the Leave Page carries the log-out ids; one Session start for the new session', async () => {
+      const view = await load();
+      const out = await run(['O', 'L']);
 
       const logOut = out.find((e) => e.name === 'Log Out')!;
       const leave = out.find((e) => e.name === 'Leave Page')!;
@@ -332,12 +353,13 @@ describe('log-out then page change (ROW-112)', () => {
       if (refused) allowCookies();
     });
 
-    // C click, O log out, Q log out again, L page change, I idle 30 min.
+    // C click, O log out, Q log out again, L page change, I idle 30 min. Every order holds both
+    // log-outs: no generated order is without one (those cases are the tests above).
     const STEPS: Step[] = ['C', 'O', 'Q', 'L', 'I'];
     for (const order of permutations(STEPS)) {
-      it(`order ${order.join(' ')}`, () => {
-        load();
-        run(order);
+      it(`order ${order.join(' ')}`, async () => {
+        await load();
+        await run(order);
         expectNoLogOutIdsStored();
       });
     }

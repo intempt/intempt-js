@@ -18,6 +18,20 @@ function clearCookies() {
   });
 }
 
+// Records the Leave Page events the page tracker dispatches until stop() is called.
+function collectLeavePages() {
+  const events: CustomEvent[] = [];
+  const onPage = (e: Event) => {
+    const detail = (e as CustomEvent).detail;
+    if (detail?.eventName === 'Leave Page') events.push(e as CustomEvent);
+  };
+  document.addEventListener('intempt:page', onPage);
+  return {
+    events,
+    stop: () => document.removeEventListener('intempt:page', onPage),
+  };
+}
+
 // Expires the cookie only; the in-memory mirror keeps the id, as after the browser drops it.
 function expireCookieOnly(name: string) {
   document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
@@ -92,22 +106,34 @@ describe('Leave Page with the session cookie gone (ROW-112)', () => {
 
   it('S4: a corrupt page cookie with no mirror does not throw on end(); the Leave Page goes out with an empty page id', () => {
     const page = new PageTrackerModule();
-    const left: CustomEvent[] = [];
-    const onPage = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (detail?.eventName === 'Leave Page') left.push(e as CustomEvent);
-    };
-    document.addEventListener('intempt:page', onPage);
+    const leaves = collectLeavePages();
     try {
       page.start();
       removeCookie('page_session');
       document.cookie = 'page_session={not json; path=/';
 
       expect(() => page.end()).not.toThrow();
-      expect(left).toHaveLength(1);
-      expect(left[0]!.detail.pageId).toBe('');
+      expect(leaves.events).toHaveLength(1);
+      expect(leaves.events[0]!.detail.pageId).toBe('');
     } finally {
-      document.removeEventListener('intempt:page', onPage);
+      leaves.stop();
+      removeCookie('page_session');
+    }
+  });
+
+  it('S5: after forget() the Leave Page has an empty page id, and end() writes no page cookie', () => {
+    const page = new PageTrackerModule();
+    const leaves = collectLeavePages();
+    try {
+      page.start();
+      page.forget();
+      page.end();
+
+      expect(leaves.events).toHaveLength(1);
+      expect(leaves.events[0]!.detail.pageId).toBe('');
+      expect(getCookie('page_session')).toBeNull();
+    } finally {
+      leaves.stop();
       removeCookie('page_session');
     }
   });
