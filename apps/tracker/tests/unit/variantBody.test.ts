@@ -656,6 +656,27 @@ describe('variant body read + live apply', () => {
     expect(store.get('variantBodies')?.e1?.body).toBeNull();
   });
 
+  it('a productScoped body is kept off the shared store but still read and applied in this tab', async () => {
+    pageWithParent();
+    const body = insertionBody('<b id="product-body">product</b>');
+    handshake([
+      assignment('e1', 'k1', {
+        body,
+        selectorName: 'hero',
+        productScoped: true,
+      }),
+    ]);
+    reconcile(store);
+
+    expect(store.get('assignments')?.e1?.body).toBeUndefined();
+    expect(store.get('variantBodies')?.e1?.body).toBeNull();
+    expect(await readVariantBody(store, 'e1')).toEqual(body);
+    expect(applyVariantNow(store, 'e1')).toBe('applied');
+    expect(document.getElementById('product-body')?.textContent).toBe(
+      'product',
+    );
+  });
+
   it('enforces the total body cap across one assignment set', () => {
     const big = { text: 'x'.repeat(60 * 1024) };
     const assignments = Array.from({ length: 9 }, (_, i) =>
