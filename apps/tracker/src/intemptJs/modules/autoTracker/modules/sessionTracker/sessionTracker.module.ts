@@ -93,6 +93,9 @@ export class SessionTrackerModule extends PlatformParser {
 
   forget(): void {
     removeCookie(this.intemptSession, window.location.hostname);
+    // Without this, a View Page in the same task as a log-out hits the guard that the last
+    // Session start set, and its session is never announced.
+    this._creating = false;
   }
 
   get cookieKeys() {
@@ -207,6 +210,9 @@ export class SessionTrackerModule extends PlatformParser {
       this.setSessionCookie(kept);
       return;
     }
+
+    // A Leave Page must not mint an id with no Session start: the next View Page would reuse it.
+    if (!sessionCookie && isLeavePage) return;
 
     // No cookie exists - create new session (unless it's Leave Page)
     if (!sessionCookie && !isLeavePage) {

@@ -187,10 +187,26 @@ export class PageTrackerModule {
       fullUrl: this._lastStartUrl || window.location.href,
       title: document.title,
       windowWidth: window.innerWidth,
-      pageId: this.getId(),
+      pageId: this.peekId(),
       duration: new Date().getTime() - startTime,
       previousPage,
     });
+  }
+
+  // Reads the id without minting one: a Leave Page must not create the page it is leaving.
+  // Corrupt cookie or mirror gives '' and the Leave Page is dropped.
+  private peekId(): string {
+    const cookie = getCookie(this.pageSession) as PageSessionCookie;
+    if (cookie) {
+      const parsed = this._safeParse<{ id?: string }>(cookie[this.pageSession]);
+      if (parsed?.id) return parsed.id;
+    }
+    try {
+      const local = localIntemptPageSessionCookie() as { id?: string } | null;
+      return local?.id ?? '';
+    } catch {
+      return '';
+    }
   }
 
   getId(): string {
