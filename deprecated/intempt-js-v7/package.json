@@ -50,7 +50,7 @@
     "@types/web": "^0.0.142",
     "fake-indexeddb": "^6.2.5",
     "jsdom": "^30.0.1",
-    "terser": "^5.44.1",
+    "terser": "^5.51.4",
     "typescript": "^5.4.4",
     "vite": "^6.4.3",
     "vitest": "^4.1.12"
