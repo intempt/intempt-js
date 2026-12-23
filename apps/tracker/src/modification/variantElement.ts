@@ -46,9 +46,13 @@ export function defineVariantElement(): void {
       private firstConnectAt: number | null = null;
       private releaseTimer: ReturnType<typeof setTimeout> | null = null;
       // Set by a navigation on a released slot for the answer that navigation promotes; cleared
-      // after its dispatch, so a later answer in the same view stays on control.
+      // after its dispatch; a later answer in the same view is then judged against releasedAs below.
       private reopen = false;
       private hold: Hold | null = null;
+      // What the slot released with: the served answer (serialized, store.get parses on each call)
+      // and whether a gate held it. A later answer that differs replaces control; the same answer
+      // does not, so a slot on control does not flicker.
+      private releasedAs: { answer: string; gated: boolean } | null = null;
 
       connectedCallback() {
         const id = this.getAttribute('experience-id');
@@ -60,10 +64,16 @@ export function defineVariantElement(): void {
             (child as HTMLElement).hidden = true;
           }
         };
+        const answerKey = (): string =>
+          JSON.stringify(store.get('answers')?.[id] ?? null);
         const release = (): void => {
           this.clearRelease();
           if (this.phase !== 'pending') return;
           this.phase = 'released';
+          this.releasedAs = {
+            answer: answerKey(),
+            gated: gatePendingFor(store, id),
+          };
           silenceExposure(id);
           showMatching(this, null);
         };
@@ -71,14 +81,21 @@ export function defineVariantElement(): void {
         const render = (): void => {
           // The navigation listener can run before the pending answer is promoted (variant.ts),
           // so the answer that lands after it is the one that reopens the slot.
+          // A gate that held the slot at release, or an answer that differs from the released one,
+          // is a live answer that replaces control; the same answer stays on control.
+          const released = this.releasedAs;
           if (
             this.phase === 'released' &&
-            this.reopen &&
             hasAnswer(id, store) &&
-            !gatePendingFor(store, id)
+            !gatePendingFor(store, id) &&
+            (this.reopen ||
+              released === null ||
+              released.gated ||
+              answerKey() !== released.answer)
           ) {
             this.phase = 'rendered';
             this.reopen = false;
+            this.releasedAs = null;
           }
           if (this.phase === 'released') {
             showMatching(this, null);

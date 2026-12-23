@@ -21,6 +21,7 @@ import {
   variant,
 } from '../../src/modification/variant.ts';
 import { resetExposureDedupe } from '../../src/modification/exposure.ts';
+import { productBodyFor } from '../../src/modification/productBody.ts';
 import {
   EXPOSURE_EVENT,
   listen,
@@ -609,7 +610,7 @@ describe('variant body read + live apply', () => {
     expect(document.getElementById('product-body')?.textContent).toBe(
       'product',
     );
-    expect(store.get('assignments')?.e1?.body).toEqual(
+    expect(productBodyFor('e1', store.get('assignments')?.e1)).toEqual(
       insertionBody('<b id="product-body">product</b>'),
     );
 
@@ -631,7 +632,7 @@ describe('variant body read + live apply', () => {
       'product',
     );
     expect(document.getElementById('product-free')).toBeNull();
-    expect(store.get('assignments')?.e1?.body).toEqual(
+    expect(productBodyFor('e1', store.get('assignments')?.e1)).toEqual(
       insertionBody('<b id="product-body">product</b>'),
     );
 
@@ -653,6 +654,48 @@ describe('variant body read + live apply', () => {
     expect(document.getElementById('product-body')).toBeNull();
     expect(document.getElementById('next-free')).toBeNull();
     expect(store.get('variantBodies')?.e1?.body).toBeNull();
+  });
+
+  it('a productScoped body is kept off the shared store but still read and applied in this tab', async () => {
+    pageWithParent();
+    const body = insertionBody('<b id="product-body">product</b>');
+    handshake([
+      assignment('e1', 'k1', {
+        body,
+        selectorName: 'hero',
+        productScoped: true,
+      }),
+    ]);
+    reconcile(store);
+
+    expect(store.get('assignments')?.e1?.body).toBeUndefined();
+    expect(store.get('variantBodies')?.e1?.body).toBeNull();
+    expect(await readVariantBody(store, 'e1')).toEqual(body);
+    expect(applyVariantNow(store, 'e1')).toBe('applied');
+    expect(document.getElementById('product-body')?.textContent).toBe(
+      'product',
+    );
+  });
+
+  it('a product-scoped preview of an arm other than the served one shows no body', async () => {
+    pageWithParent();
+    handshake([
+      assignment('e1', 'k1', {
+        body: insertionBody('<b id="product-body">product</b>'),
+        selectorName: 'hero',
+        productScoped: true,
+      }),
+    ]);
+    window.__intemptPreview = { experienceId: 'e1', variantKey: 'k2' };
+    try {
+      reconcile(store);
+      expect(await readVariantBody(store, 'e1', 'fallback')).toBe('fallback');
+      expect(applyVariantNow(store, 'e1')).toBe('unavailable');
+      expect(document.getElementById('product-body')).toBeNull();
+      expect(exposures).toHaveLength(0);
+    } finally {
+      delete window.__intemptPreview;
+    }
   });
 
   it('enforces the total body cap across one assignment set', () => {

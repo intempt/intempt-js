@@ -6,6 +6,7 @@ import {
   resolveCdnHost,
 } from '../modification/shared/configUrl.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
+import { clearProductBodies } from '../modification/productBody.ts';
 import {
   payloadIsSegmentGated,
   setSegmentGated,
@@ -22,6 +23,7 @@ import {
   markElementsReady,
   releaseHeldElements,
 } from '../modification/variantElement.ts';
+import { controlOnly } from '../modification/hideStub.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { trackProductId } from '../modification/productId.ts';
 import {
@@ -101,6 +103,8 @@ export async function init({
 }): Promise<void> {
   try {
     if (isCrawlerPage() || isLocalHost()) {
+      // This path returns before defineVariantElement(), so without this rule every child paints.
+      controlOnly();
       releaseHeldElements();
       return;
     }
@@ -136,6 +140,7 @@ export async function init({
       ] as const) {
         store.remove(key);
       }
+      clearProductBodies();
       // A preview is the author's own request and sends nothing: render that experience only.
       if (!readPreview()?.experienceId) {
         session?.stop();

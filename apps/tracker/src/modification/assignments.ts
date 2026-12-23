@@ -5,6 +5,7 @@ import {
   type Store,
   type StoreKeys,
 } from './shared/store.ts';
+import { bodyOfRecord, productBodyFor, storeRecords } from './productBody.ts';
 import {
   applyFrequencySeeds,
   hasListedExperience,
@@ -14,7 +15,6 @@ import {
 } from './targetingRuntime.ts';
 import {
   MAX_TOTAL_VARIANT_BODY_BYTES,
-  isVariantBodyObject,
   normalizeVariantBody,
   variantBodyBytes,
   type VariantBody,
@@ -134,14 +134,14 @@ function mapAssignments(
     const raw = toRaw(a, now);
     const previous = options.existing?.[raw.experienceId];
     if (options.preserveProductScoped && a.productScoped === true) {
+      const held = productBodyFor(raw.experienceId, raw);
       if (
         previous &&
         previous.variantId === raw.variantId &&
         previous.variantKey === raw.variantKey &&
-        previous.body &&
-        isVariantBodyObject(previous.body)
+        held
       ) {
-        raw.body = previous.body;
+        raw.body = held;
       } else {
         // A product-free push body must not be applied to a product-scoped arm; wait for the
         // page's own handshake (plan.md 368 / 369.2).
@@ -157,8 +157,9 @@ function mapAssignments(
       previous.variantId === raw.variantId &&
       previous.variantKey === raw.variantKey
     ) {
-      if (raw.body === undefined && isVariantBodyObject(previous.body)) {
-        raw.body = previous.body;
+      const held = bodyOfRecord(raw.experienceId, previous);
+      if (raw.body === undefined && held) {
+        raw.body = held;
         if (previous.productScoped) raw.productScoped = true;
       }
       if (raw.selectorName === undefined) {
@@ -201,7 +202,8 @@ export function applyHandshake(
   options: ApplyHandshakeOptions = {},
 ): void {
   if (options.stage === true) {
-    store.set(
+    storeRecords(
+      store,
       'pendingAssignments',
       mapAssignments(listedAssignments(store, res.assignments), now),
     );
@@ -219,7 +221,8 @@ export function applyHandshake(
   store.remove('pendingAssignmentsFull');
   store.remove('pendingFrequency');
   store.remove('pendingTimezone');
-  store.set(
+  storeRecords(
+    store,
     'assignments',
     mapAssignments(listedAssignments(store, res.assignments), now, {
       existing: store.get('assignments') ?? {},
@@ -260,7 +263,7 @@ export function mergeAssignments(
     const item = toRaw(a, now);
     raw[item.experienceId] = item;
   }
-  store.set('assignments', raw);
+  storeRecords(store, 'assignments', raw);
   reconcile(store, now);
 }
 
@@ -275,7 +278,7 @@ export function stageAssignments(
     const item = toRaw(a, now);
     pending[item.experienceId] = item;
   }
-  store.set('pendingAssignments', pending);
+  storeRecords(store, 'pendingAssignments', pending);
 }
 
 /**
@@ -292,7 +295,8 @@ export function replaceStagedAssignments(
 ): void {
   const existing =
     store.get('assignments') ?? store.get('pendingAssignments') ?? {};
-  store.set(
+  storeRecords(
+    store,
     'pendingAssignments',
     mapAssignments(listedAssignments(store, assignments), now, {
       preserveProductScoped: true,
@@ -323,7 +327,7 @@ export function applyAssignmentSetLive(
       if (killedIds.has(id)) next[id] = controlAssignment(next[id], now);
     }
   }
-  store.set('assignments', next);
+  storeRecords(store, 'assignments', next);
   store.remove('pendingAssignments');
   store.remove('pendingAssignmentsFull');
   reconcile(store, now, killedIds);

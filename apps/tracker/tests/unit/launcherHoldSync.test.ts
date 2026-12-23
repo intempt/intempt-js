@@ -80,7 +80,7 @@ describe('launcher exits and the 1 s cap release slots to control', () => {
     runLauncher(CONFIG, deps({ startTracker: () => false, loadChoose }));
     expect(customElements.get('intempt-variant')).toBeUndefined();
     expect(loadChoose).not.toHaveBeenCalled();
-    expect(shownKids(slot)).toEqual([true, true]);
+    expect(shownKids(slot)).toEqual([true, false]);
   });
 
   it('2. a missing config shows control, and choose never initialises', async () => {

@@ -86,6 +86,8 @@ export interface SessionDeps extends HandshakeDeps {
   tabLeader?: TabLeaderFactory;
   /** Refetch the CDN payload on a live change signal (plan 402 rule/targeting/body edits). */
   refreshConfig?: () => void | Promise<void>;
+  /** Test seam: the default listens to the window's `online` event. */
+  subscribeOnline?: (cb: () => void) => () => void;
 }
 
 export interface SessionHandle {
@@ -93,6 +95,13 @@ export interface SessionHandle {
 }
 
 type SessionToken = { token: string; expiresAt: string | number };
+
+// Without a window (node, SSR) there is no network event: the poll remains the only retry.
+const listenOnline = (cb: () => void): (() => void) => {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('online', cb);
+  return () => window.removeEventListener('online', cb);
+};
 
 /**
  * Handshake, then the stream. A 401, an error or the token's expiry closes the stream and
@@ -452,6 +461,16 @@ export function startSession(deps: SessionDeps): SessionHandle {
     }
   });
 
+  // The poll is 60 s: a handshake that failed while offline would wait that long, so the network
+  // coming back retries now. The jitter keeps the tabs from handshaking together.
+  const onOnline = () => {
+    if (stopped || ws || (role === 'follower' && handshaken)) return;
+    // Drops a cycle still in flight, which would otherwise replace this timer with POLL_MS.
+    generation += 1;
+    schedule(Math.floor(random() * WS_RETRY_START_MS));
+  };
+  const offOnline = (deps.subscribeOnline ?? listenOnline)(onOnline);
+
   const onRelay = (msg: RelayMessage) => {
     if (stopped || role !== 'follower') return;
     if (msg.kind === 'state') return onState('state', msg.payload);
@@ -486,6 +505,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       refreshConfigQueued = false;
       offProduct?.();
       offIds();
+      offOnline();
       clearScheduled();
       closeWs();
       clearKilled();

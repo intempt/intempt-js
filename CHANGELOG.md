@@ -1,5 +1,14 @@
 # Changelog
 
+## 8.1.1 — 2026-12-23
+
+### Fixed
+
+- A late live answer replaces control on an open `<intempt-variant>` (fix plan row 95).
+- Product body is held per tab, not in shared storage, and a product preview of another arm shows no body (fix plan row 97).
+- Crawlers and localhost see control only, and a stand-down page shows control only (fix plan row 99).
+- The stream reconnects on the `online` event, not only after 60 s (fix plan row 102).
+
 ## 8.1.0 — 2026-12-23
 
 ### Changed (behaviour)

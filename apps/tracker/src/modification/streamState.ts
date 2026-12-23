@@ -1,3 +1,4 @@
+import { storeRecords } from './productBody.ts';
 import {
   applyAssignmentSetLive,
   applyFlags,
@@ -121,8 +122,8 @@ export function applyKill(
     }
     if (hit) matched.push(id);
   }
-  if (rawChanged) store.set('assignments', raw);
-  if (pendingChanged) store.set('pendingAssignments', pending);
+  if (rawChanged) storeRecords(store, 'assignments', raw);
+  if (pendingChanged) storeRecords(store, 'pendingAssignments', pending);
   if (flagsChanged) store.set('flags', flags);
   if (matched.length === 0) return;
   for (const id of matched) {
