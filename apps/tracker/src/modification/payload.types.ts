@@ -50,6 +50,4 @@ export interface DomainPayload {
   pagePatterns?: PagePattern[];
   /** C-35.4: live flags, keys and types only; values come from the handshake/stream. */
   flags?: { kind: 'flag'; key: string; valueType: string }[];
-  /** Index version per loaded experience id; lets a refresh skip unchanged files. Not part of C-5.1. */
-  experienceVersions?: Record<string, string>;
 }

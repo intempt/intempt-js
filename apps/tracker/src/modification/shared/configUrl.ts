@@ -167,6 +167,22 @@ export async function fetchJsonConfig(url: string): Promise<unknown> {
 }
 
 /**
+ * The version each loaded experience was fetched at. Kept as a non-enumerable field under a registry
+ * symbol: the launcher and choose files are separate bundles, so a module-level map would not be
+ * shared between them, and the payload's own keys (C-5.1) stay exactly as they were.
+ */
+const LOADED_VERSIONS = Symbol.for('intempt.experienceVersions');
+
+function loadedVersionsOf(
+  payload: DomainPayload | null | undefined,
+): Record<string, string> | undefined {
+  if (!payload) return undefined;
+  return (
+    payload as unknown as Record<symbol, Record<string, string> | undefined>
+  )[LOADED_VERSIONS];
+}
+
+/**
  * The experience already held from the previous payload, when the index still lists the version
  * it was loaded at. Only a version the index carries can prove a file unchanged.
  */
@@ -175,7 +191,7 @@ function previousExperience(
   ref: ConfigExperienceRef,
 ): PayloadExperience | null {
   if (!previous || !ref.version) return null;
-  if (previous.experienceVersions?.[ref.id] !== ref.version) return null;
+  if (loadedVersionsOf(previous)?.[ref.id] !== ref.version) return null;
   return previous.experiences.find((e) => e.id === ref.id) ?? null;
 }
 
@@ -267,7 +283,7 @@ export async function loadDomainPayload({
     generatedAt: index.generatedAt ?? '',
     experiences,
   };
-  if (Object.keys(versions).length > 0) payload.experienceVersions = versions;
+  Object.defineProperty(payload, LOADED_VERSIONS, { value: versions });
   const sourcePatterns = index.source?.pagePatterns;
   const pagePatterns = Array.isArray(sourcePatterns)
     ? sourcePatterns
