@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from 'vitest';
 
 vi.mock('../../src/shared/localhostGuard.ts', () => ({
   isLocalHost: () => false,
@@ -24,6 +32,10 @@ import {
   resetSharedStore,
 } from '../../src/modification/shared/store.ts';
 import { EnvConfig } from '../../src/shared/envConfig.ts';
+import {
+  fetchJsonConfig,
+  loadDomainPayload,
+} from '../../src/modification/shared/configUrl.ts';
 
 const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_HOST = 'https://cdn.example.com/';
@@ -205,5 +217,167 @@ describe('choose init refreshConfig wiring (live CDN payload refresh, plan 402)'
 
     expect(store.get('flagDefs')?.['new-nav']).toBe('boolean');
     expect(store.get('flagTargets')?.['new-nav']?.id).toBe('f1');
+  });
+});
+
+describe('config refresh fetches only changed experience files (FIX-CFG-1347)', () => {
+  const fileUrl = (id: string, version?: string) =>
+    `${CDN_HOST}${SHORT}/experiences/${id}.json${version ? `?v=${version}` : ''}`;
+  const versioned = (refs: { id: string; version?: string }[]) => ({
+    v: 1,
+    sourceId: 's',
+    orgTimezone: 'UTC',
+    generatedAt: 'g',
+    experiences: refs,
+  });
+  const fileFetches = (): string[] =>
+    (globalThis.fetch as unknown as Mock).mock.calls
+      .map((call) => String(call[0]))
+      .filter(
+        (url) => url.includes('/experiences/') && !url.endsWith('/index.json'),
+      );
+
+  let files: Record<string, unknown>;
+  let currentIndex: unknown;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    delete (window as unknown as Record<string, unknown>)[ROLE_REGISTRY_KEY];
+    resetSharedStore();
+    resetTargetingRuntime();
+    window.history.replaceState({}, '', '/');
+    sessionDeps = null;
+    EnvConfig.initFromValues({
+      VITE_CDN_LINK: 'https://cdn.example.com/v1/x.js',
+    });
+    files = {};
+    currentIndex = versioned([]);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        if (u.includes('/experiences/index.json')) return json(currentIndex);
+        const match = /\/experiences\/([^/?]+)\.json/.exec(u);
+        if (match) {
+          const file = files[match[1]!];
+          return file ? json(file) : json(null, 404);
+        }
+        return json({});
+      }),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetSharedStore();
+    resetTargetingRuntime();
+    window.localStorage.clear();
+  });
+
+  const startWith = async (
+    refs: { id: string; version?: string }[],
+    served: Record<string, unknown>,
+  ) => {
+    currentIndex = versioned(refs);
+    files = served;
+    const store = getSharedStore();
+    store.claimRole('tracker', '1.0.0');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    await init({ token: SHORT, cdnHost: CDN_HOST });
+    return store;
+  };
+
+  it('a push with unchanged versions fetches no experience file', async () => {
+    await startWith(
+      [
+        { id: 'e1', version: '1' },
+        { id: 'e2', version: '1' },
+      ],
+      { e1: experience('e1'), e2: experience('e2') },
+    );
+    const afterLoad = fileFetches().length;
+
+    await sessionDeps!.refreshConfig!();
+    await sessionDeps!.refreshConfig!();
+
+    expect(fileFetches().length - afterLoad).toBe(0);
+    expect(getLoadedPayload()?.experiences.map((e) => e.id)).toEqual([
+      'e1',
+      'e2',
+    ]);
+  });
+
+  it('a push with one changed version fetches exactly that file', async () => {
+    await startWith(
+      [
+        { id: 'e1', version: '1' },
+        { id: 'e2', version: '1' },
+      ],
+      { e1: experience('e1'), e2: experience('e2') },
+    );
+    currentIndex = versioned([
+      { id: 'e1', version: '1' },
+      { id: 'e2', version: '2' },
+    ]);
+    files = {
+      e1: experience('e1'),
+      e2: experience('e2', { urlConditions: ['/b'] }),
+    };
+    const afterLoad = fileFetches().length;
+
+    await sessionDeps!.refreshConfig!();
+
+    expect(fileFetches().slice(afterLoad)).toEqual([fileUrl('e2', '2')]);
+    expect(
+      getLoadedPayload()?.experiences.find((e) => e.id === 'e2')?.urlConditions,
+    ).toEqual(['/b']);
+  });
+
+  it('a file that failed on load is fetched on the next push; an unchanged one is not', async () => {
+    await startWith(
+      [
+        { id: 'e1', version: '1' },
+        { id: 'e2', version: '1' },
+      ],
+      { e1: experience('e1') },
+    );
+    expect(getLoadedPayload()?.experiences.map((e) => e.id)).toEqual(['e1']);
+    files = { e1: experience('e1'), e2: experience('e2') };
+    const afterLoad = fileFetches().length;
+
+    await sessionDeps!.refreshConfig!();
+
+    expect(fileFetches().slice(afterLoad)).toEqual([fileUrl('e2', '1')]);
+    expect(getLoadedPayload()?.experiences.map((e) => e.id)).toEqual([
+      'e1',
+      'e2',
+    ]);
+  });
+
+  it('the first push after a launcher-loaded payload fetches only the changed file', async () => {
+    currentIndex = versioned([
+      { id: 'e1', version: '1' },
+      { id: 'e2', version: '1' },
+    ]);
+    files = { e1: experience('e1'), e2: experience('e2') };
+    const launched = await loadDomainPayload({
+      token: SHORT,
+      cdnHost: CDN_HOST,
+      fetchConfig: fetchJsonConfig,
+    });
+    expect(launched).not.toBeNull();
+    const store = getSharedStore();
+    store.claimRole('tracker', '1.0.0');
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    await init({ token: SHORT, cdnHost: CDN_HOST, payload: launched! });
+    currentIndex = versioned([
+      { id: 'e1', version: '1' },
+      { id: 'e2', version: '2' },
+    ]);
+    const afterInit = fileFetches().length;
+
+    await sessionDeps!.refreshConfig!();
+
+    expect(fileFetches().slice(afterInit)).toEqual([fileUrl('e2', '2')]);
   });
 });
