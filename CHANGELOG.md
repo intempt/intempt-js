@@ -1,5 +1,12 @@
 # Changelog
 
+## 8.1.2 — 2026-12-24
+
+### Fixed
+
+- With cookies refused, a page keeps one session for its whole life instead of opening a new one on every interaction (fix plan row 106).
+- After `logOut()`, the open page's Leave Page carries the ids of the visitor who left, and a Leave Page never opens a session, so the next page gets its own Session start (fix plan row 112).
+
 ## 8.1.1 — 2026-12-23
 
 ### Fixed
