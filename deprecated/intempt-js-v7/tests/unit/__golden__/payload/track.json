@@ -1,0 +1,21 @@
+{
+  "track": [
+    {
+      "name": "Signup Clicked",
+      "type": "track",
+      "payload": [
+        {
+          "eventId": "<eventId>",
+          "timestamp": "<timestamp>",
+          "sessionId": "<sessionId>",
+          "pageId": "<pageId>",
+          "profileId": "<profileId>",
+          "data": {
+            "plan": "pro",
+            "seats": 3
+          }
+        }
+      ]
+    }
+  ]
+}
