@@ -26,13 +26,6 @@ import {
  * the whole path: page tracker -> auto tracker -> batcher -> transport.
  */
 
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: class {
-    constructor(public config: unknown) {}
-    init = async () => undefined;
-  },
-}));
-
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 
 type Call = { url: string; init: RequestInit };

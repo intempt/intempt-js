@@ -1,15 +1,15 @@
 {
   "name": "intemptjs",
-  "version": "7.0.0",
-  "description": "Intempt JS SDK — event tracking, identity, and DOM-level experience delivery for the browser.",
+  "version": "7.0.2",
+  "description": "Intempt JS SDK (deprecated v7) — event tracking and identity for the browser. Kept for customers still loading the old CDN bundle.",
   "keywords": [
     "intempt",
     "analytics",
     "event-tracking",
-    "personalization",
-    "experiences",
+    "identity",
     "browser",
-    "sdk"
+    "sdk",
+    "deprecated"
   ],
   "homepage": "https://github.com/intempt/intempt-js#readme",
   "bugs": {

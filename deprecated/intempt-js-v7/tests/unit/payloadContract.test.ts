@@ -186,14 +186,6 @@ const CONFIG = {
  */
 let sourceSeq = 0;
 
-/** The choices engine issues network requests and is irrelevant to the wire format. */
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: class {
-    constructor(public config: unknown) {}
-    init = async () => undefined;
-  },
-}));
-
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 
 type Call = { url: string; init: RequestInit };

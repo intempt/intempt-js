@@ -22,8 +22,6 @@ import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
 import { localStorageCache } from '../shared/storageHandler.ts';
 import { ConsentModel } from './models/consent.model.ts';
-import { ChoicesModule } from './modules/choices/choices.module.ts';
-import { FlagsModule } from './modules/flags/flags.module.ts';
 import { ProductModel } from './models/product.model.ts';
 import {
   IntemptEventListenerName,
@@ -35,6 +33,7 @@ import { resolveIngestBaseUrl } from '../shared/privacy/dataResidency.ts';
 import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
+import { storeProductId } from './modules/productDetection/productDetection.ts';
 
 const log = createLogger('Intempt');
 
@@ -72,22 +71,17 @@ export class IntemptJs extends IntemptJsGuard {
    */
   private readonly _api: string;
   private readonly _autoTracker!: AutoTrackerModule;
-  private readonly _choices!: ChoicesModule;
-  private readonly _flags!: FlagsModule;
   private readonly _config: IntemptConfig;
   private _deliveryFailureListener?: IntemptConfig['onDeliveryFailure'] | null;
-  private _flagErrorListener?: IntemptConfig['onFlagError'] | null;
 
   constructor(config: IntemptConfig) {
     super();
     this._deliveryFailureListener = config.onDeliveryFailure;
-    this._flagErrorListener = config.onFlagError;
     // The modules copy the config when they are built, so a listener registered later through
-    // onDeliveryFailure()/onFlagError() would never reach them. They get these forwarders instead.
+    // onDeliveryFailure() would never reach them. They get this forwarder instead.
     this._config = {
       ...config,
       onDeliveryFailure: (failure) => this._deliveryFailureListener?.(failure),
-      onFlagError: (error) => this._flagErrorListener?.(error),
     };
     Object.defineProperty(this, 'allowBots', {
       value: config.allowBots === true,
@@ -132,33 +126,8 @@ export class IntemptJs extends IntemptJsGuard {
 
     this._autoTracker.init();
 
-    this._choices = new ChoicesModule({
-      ...config,
-      profileId: this._autoTracker.getProfileId(),
-      sessionId: this._autoTracker.getSessionId(),
-      apiBaseUrl: this._api,
-    });
-
-    // A choose-web call sends the profile and session ids and records an exposure, so an
-    // opted-out visitor makes none (INT-7457). A later `optIn()` takes effect on the next page
-    // load rather than re-running init here: by then the page has already painted.
-    this._flags = new FlagsModule({
-      baseUrl: this._api,
-      organization: config.organization,
-      project: config.project,
-      sourceId: config.sourceId,
-      writeKey: config.writeKey,
-      profileId: () => this._autoTracker.getProfileId(),
-      sessionId: () => this._autoTracker.getSessionId(),
-      optedIn: () => this.isUserOptIn(),
-      onError: (error) => this._config.onFlagError?.(error),
-    });
-
-    // Side by side, never chained (ruling 13): the flags load adds no wait to the page.
-    if (this.isUserOptIn()) {
-      void this._choices.init();
-      this._flags.load();
-    }
+    // Same opted-in gate as the choose-web call had: an opted-out visitor's stored id is left alone.
+    if (this.isUserOptIn()) void storeProductId(config);
   }
 
   /**
@@ -174,12 +143,10 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * Register the listener for flag calls that fell back to their default because the request
-   * failed (INT-7454). Same rules as {@link IntemptJs.onDeliveryFailure}.
+   * No-op (INT-9178): flag reads are gone, so no flag call fails and the listener is never called.
+   * Kept so a page that registers one does not throw.
    */
-  onFlagError(listener: ((error: FlagError) => void) | null): void {
-    this._flagErrorListener = listener;
-  }
+  onFlagError(_listener: ((error: FlagError) => void) | null): void {}
 
   /**
    * Current state of the delivery pipeline: queue depth, flush latency, events
@@ -208,7 +175,6 @@ export class IntemptJs extends IntemptJsGuard {
    * */
   optOut() {
     this._autoTracker.doNotTrack = true;
-    this._flags.pause();
   }
 
   /**
@@ -514,17 +480,9 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * The flag's value for `key`, or `defaultValue` when it was not served, not loaded or the load
-   * failed. Flags only (D20): an experiment or personalization reaches the page through choose-web.
-   *
-   * Answered from memory (PLAN.md §7 ruling 13): the page loads every served flag with one
-   * `/flags/all` beside choose-web, so a read makes no request of its own. A read before that load
-   * answered waits for it (at most 2 s). A context naming another person loads that person once.
-   *
-   * The first read of each served flag per page view records the exposure (`/flags/expose`),
-   * unless `options.disableExposure`. Never throws: `variationDetail` says why the default came
-   * back. Two forms: `(key, defaultValue)` for the page's own visitor, and the cross-SDK
-   * `(key, context, defaultValue, options?)`.
+   * Always `defaultValue`: flag reads were removed from this SDK (INT-9178), so no request is made
+   * and no exposure is recorded. Kept so a page that calls it keeps working. Two forms:
+   * `(key, defaultValue)` for the page's own visitor, and `(key, context, defaultValue, options?)`.
    */
   variation<T>(key: string, defaultValue: T): Promise<T>;
   variation<T>(
@@ -533,13 +491,11 @@ export class IntemptJs extends IntemptJsGuard {
     defaultValue: T,
     options?: FlagReadOptions,
   ): Promise<T>;
-  async variation<T>(key: string, ...rest: unknown[]): Promise<T> {
-    const [context, defaultValue, options] = flagArgs<T>(rest);
-    return (await this._flags.detail(key, context, defaultValue, options))
-      .value;
+  async variation<T>(_key: string, ...rest: unknown[]): Promise<T> {
+    return flagArgs<T>(rest)[1];
   }
 
-  /** `variation` plus why: reason, served variation, and the error or error code of a default. */
+  /** `variation` plus why. Always the default, with the reason an unserved flag gets. */
   variationDetail<T>(key: string, defaultValue: T): Promise<FlagDetail<T>>;
   variationDetail<T>(
     key: string,
@@ -548,20 +504,16 @@ export class IntemptJs extends IntemptJsGuard {
     options?: FlagReadOptions,
   ): Promise<FlagDetail<T>>;
   async variationDetail<T>(
-    key: string,
+    _key: string,
     ...rest: unknown[]
   ): Promise<FlagDetail<T>> {
-    const [context, defaultValue, options] = flagArgs<T>(rest);
-    return this._flags.detail(key, context, defaultValue, options);
+    const value = flagArgs<T>(rest)[1];
+    return { value, reason: 'error', errorCode: 'FLAG_NOT_FOUND' };
   }
 
-  /**
-   * Every flag served to this visitor, from the page's `/flags/all`. Records nothing until a key
-   * is read; reading a key records its exposure once, as `variation` does. `Object.keys` and `in`
-   * record nothing; a spread or `JSON.stringify` reads, and so exposes, every key.
-   */
-  async allFlags(context?: FlagContext): Promise<Record<string, unknown>> {
-    return this._flags.all(context);
+  /** Always `{}`: see `variation`. */
+  async allFlags(_context?: FlagContext): Promise<Record<string, unknown>> {
+    return {};
   }
 
   // The typed reads are `variation` with a typed default: a served value of another type answers
@@ -619,13 +571,8 @@ export class IntemptJs extends IntemptJsGuard {
     return this.variation(key, context, defaultValue, options);
   }
 
-  /**
-   * Resolves when the page's `/flags/all` load answered (at most 2 s), or after `timeoutMs`,
-   * whichever is first. Never rejects: a failed load still resolves, and reads answer defaults.
-   */
-  async waitForInitialization(timeoutMs?: number): Promise<void> {
-    return this._flags.ready(timeoutMs);
-  }
+  /** Resolves at once: there is no flag load to wait for (INT-9178). */
+  async waitForInitialization(_timeoutMs?: number): Promise<void> {}
 
   async recommendation(params: RecommendationParams) {
     if (!this.isUserOptIn()) return null;

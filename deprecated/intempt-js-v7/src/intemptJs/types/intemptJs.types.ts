@@ -47,8 +47,7 @@ export type IntemptConfig = {
    */
   onDeliveryFailure?: (failure: DeliveryFailure) => void;
   /**
-   * Called when a flag call fell back to its default because the request failed (INT-7454). The
-   * default is still returned; a hook that throws is caught and logged.
+   * Accepted for compatibility and never called: flag reads were removed (INT-9178).
    */
   onFlagError?: (error: FlagError) => void;
   organization: string;
@@ -145,34 +144,6 @@ export type IntemptConfig = {
    * become an unhandled error on your page.
    */
   onDiagnostic?: DiagnosticSink;
-};
-
-export type IntemptVariables = {
-  orgName: string;
-  project: string;
-  sourceId: string;
-  profileId: string;
-  sessionId: string;
-  device: string;
-  username: string | null;
-  password: string | null;
-  url: string;
-};
-
-/**
- * The INIT payload handed to the web editor's `mount(target, payload)`. Mirrors
- * the web-editor's own `EditorPayload` (web-editor `src/types.ts`), field for
- * field — the loader builds exactly this object and drops anything else.
- */
-export type EditorPayload = {
-  organization: string;
-  project: string;
-  /** Opaque here: the web editor round-trips it untouched. */
-  experience: unknown;
-  variantId: string;
-  token: string;
-  /** web-editor `ViewMode`: `'control'` or `'preview'` today. */
-  view: string;
 };
 
 export type ConsentAction = 'accept' | 'reject';
@@ -299,9 +270,4 @@ export type RecordParams = {
   accountAttributes?: AttributeBag;
   userAttributes?: AttributeBag;
   data?: AttributeBag;
-};
-
-export type AuthConfig = {
-  username: string;
-  password: string;
 };

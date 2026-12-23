@@ -1,35 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * INT-3767 — the web editor must load even where tracking is blocked.
- *
  * `src/main.ts` is the bundle's entry point: an IIFE that decides, once per page
- * load, whether this is a normal tracked page or a page the web editor opened
- * for authoring (`?openerOrigin=...&channel=...`). The order used to be
- *
- *     blocked = await shouldBlockTracking(...)   // localhost, crawler UA, ...
- *     if (blocked) return
- *     cameFromOpener ? WEB_EDITOR.init() : SDK.init()
- *
- * so the editor sat BEHIND the tracking guard. The editor is an authoring tool,
- * not tracking — and the single most likely place to open it is a dev or staging
- * site on `localhost`, which is exactly what `block-localhost` blocks. The editor
- * therefore failed to load on the machines it is used from. The opener branch is
- * now decided first and returns before the guard is consulted.
+ * load, whether this SDK starts. The web editor is gone (INT-9178-R3), so the
+ * `?openerOrigin=...&channel=...` query is ignored: such a page goes through the
+ * tracking guard like any other page, and nothing editor-related loads.
  *
  * The whole module is side effects at import time, so each case re-imports it
- * fresh under a different query string. The three collaborators are mocked
- * because what is under test is purely the ORDER of the two decisions.
+ * fresh under a different query string. The SDK and the guard are mocked because
+ * what is under test is the bootstrap decision, not what they do.
  */
 
 const mocks = vi.hoisted(() => ({
-  webEditorInit: vi.fn(),
   sdkInit: vi.fn(),
   shouldBlockTracking: vi.fn(),
-}));
-
-vi.mock('../../src/loaders/webEditorLoader.ts', () => ({
-  WEB_EDITOR: { init: mocks.webEditorInit },
 }));
 
 vi.mock('../../src/loaders/sdkLoader.ts', () => ({
@@ -49,11 +33,11 @@ async function bootWith(search: string) {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+const EDITOR_ORIGIN = 'https://editor.example.com';
 const OPENER_QUERY =
-  '/?openerOrigin=https%3A%2F%2Feditor.example.com&channel=nonce-1';
+  `/?openerOrigin=${encodeURIComponent(EDITOR_ORIGIN)}&channel=nonce-1`;
 
 beforeEach(() => {
-  mocks.webEditorInit.mockClear();
   mocks.sdkInit.mockClear();
   mocks.shouldBlockTracking.mockReset();
   mocks.shouldBlockTracking.mockResolvedValue(false);
@@ -61,39 +45,69 @@ beforeEach(() => {
 
 afterEach(() => {
   window.history.replaceState({}, '', '/');
+  vi.unstubAllGlobals();
 });
 
-describe('main.ts bootstrap order (INT-3767)', () => {
-  it('starts the web editor without consulting the tracking guard', async () => {
-    // THE MUTANT: move the opener branch back below the guard and
-    // `shouldBlockTracking` is called — which is the defect, because on
-    // localhost it answers "blocked" and the editor never mounts.
+describe('main.ts bootstrap with the editor query (INT-9178-R3)', () => {
+  it('loads no editor: no message listener, no host element, no CSS fetch', async () => {
+    const addListener = vi.spyOn(window, 'addEventListener');
+    const fetchSpy = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => '',
+    }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    await bootWith(OPENER_QUERY);
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: EDITOR_ORIGIN,
+        data: {
+          type: 'INIT',
+          channel: 'nonce-1',
+          payload: {
+            organization: 'org',
+            project: 'proj',
+            experience: {},
+            variantId: 'v1',
+            token: 't',
+            view: 'control',
+          },
+        },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(addListener.mock.calls.map((c) => c[0])).not.toContain('message');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(document.getElementById('intempt-root-host')).toBeNull();
+  });
+
+  it('treats the page like any other: the guard decides and the SDK starts', async () => {
+    await bootWith(OPENER_QUERY);
+
+    expect(mocks.shouldBlockTracking).toHaveBeenCalledTimes(1);
+    expect(mocks.sdkInit).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start the SDK when the guard blocks the page', async () => {
     mocks.shouldBlockTracking.mockResolvedValue(true);
 
     await bootWith(OPENER_QUERY);
 
-    expect(mocks.webEditorInit).toHaveBeenCalledTimes(1);
-    expect(mocks.shouldBlockTracking).not.toHaveBeenCalled();
-    // Authoring is not tracking: the SDK stays out of the editor's page.
+    expect(mocks.shouldBlockTracking).toHaveBeenCalledTimes(1);
     expect(mocks.sdkInit).not.toHaveBeenCalled();
   });
+});
 
-  it('starts the web editor even when the guard would allow tracking', async () => {
-    // The early return is unconditional on the guard's answer in BOTH
-    // directions — an opener page never initialises the tracking SDK.
-    await bootWith(OPENER_QUERY);
-
-    expect(mocks.webEditorInit).toHaveBeenCalledTimes(1);
-    expect(mocks.sdkInit).not.toHaveBeenCalled();
-  });
-
+describe('main.ts bootstrap on an ordinary page', () => {
   it('does not initialise the SDK on an ordinary page the guard blocks', async () => {
     mocks.shouldBlockTracking.mockResolvedValue(true);
 
     await bootWith('/');
 
     expect(mocks.sdkInit).not.toHaveBeenCalled();
-    expect(mocks.webEditorInit).not.toHaveBeenCalled();
   });
 
   it('initialises the SDK on an ordinary page the guard allows', async () => {
@@ -101,19 +115,5 @@ describe('main.ts bootstrap order (INT-3767)', () => {
 
     expect(mocks.shouldBlockTracking).toHaveBeenCalledTimes(1);
     expect(mocks.sdkInit).toHaveBeenCalledTimes(1);
-    expect(mocks.webEditorInit).not.toHaveBeenCalled();
-  });
-
-  it('treats a half-specified opener query as an ordinary page', async () => {
-    // `cameFromOpener` needs BOTH parameters. One alone is not an editor
-    // handshake, so the guard still decides — this pins that the early return
-    // did not widen into "any openerOrigin skips the guard".
-    mocks.shouldBlockTracking.mockResolvedValue(true);
-
-    await bootWith('/?openerOrigin=https%3A%2F%2Feditor.example.com');
-
-    expect(mocks.webEditorInit).not.toHaveBeenCalled();
-    expect(mocks.shouldBlockTracking).toHaveBeenCalledTimes(1);
-    expect(mocks.sdkInit).not.toHaveBeenCalled();
   });
 });

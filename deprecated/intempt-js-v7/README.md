@@ -4,7 +4,7 @@ The v7 browser SDK, kept only for customers still loading it.
 
 - Served at: `https://cdn.intempt.com/v1/intempt.min.js` (staging: the staging CDN, same path).
 - Critical fixes only. Feature work goes to the current SDK, not here.
-- Source: the repo root of commit `c18d3f75706a6af6440b00a49599935de5e87475`. `src/` is byte-identical to it.
+- Source: commit `c18d3f75706a6af6440b00a49599935de5e87475`, imported unchanged, then cut down to tracking (INT-9178). Flags and experiences are removed; `variation()` and the other flag methods return their defaults and send nothing.
 
 ## Build
 

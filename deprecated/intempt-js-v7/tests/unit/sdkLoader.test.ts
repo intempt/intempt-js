@@ -40,21 +40,12 @@ class MockAutoTracker {
   }
 }
 
-class MockChoices {
-  init = vi.fn(async () => undefined);
-  constructor(public config: Record<string, unknown>) {}
-}
-
 vi.mock(
   '../../src/intemptJs/modules/autoTracker/autoTracker.module.ts',
   () => ({
     AutoTrackerModule: MockAutoTracker,
   }),
 );
-
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: MockChoices,
-}));
 
 const { SDK } = await import('../../src/loaders/sdkLoader.ts');
 
@@ -434,6 +425,47 @@ describe('sdkLoader — building IntemptConfig from the script URL', () => {
       expect(seen.some((d) => d.event?.name === 'queued-event')).toBe(true);
       // The queue array is drained in place after replay.
       expect(queue).toHaveLength(0);
+    });
+
+    it('replays flag calls queued by a page as no-ops that send nothing, and the calls after them still run (INT-9178)', async () => {
+      const fetchSpy = vi.fn(async (_url: unknown, _init?: unknown) => ({
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+        text: async () => '',
+      }));
+      vi.stubGlobal('fetch', fetchSpy);
+      const queue: { method: string; args: any[] }[] = [
+        { method: 'variation', args: ['checkout', 'dflt'] },
+        { method: 'allFlags', args: [] },
+        { method: 'onFlagError', args: [() => undefined] },
+        { method: 'waitForInitialization', args: [] },
+        {
+          method: 'track',
+          args: [{ eventTitle: 'after-flags', data: { x: 1 } }],
+        },
+      ];
+      (window as any).intempt = { _queue: queue };
+
+      appendScript(REQUIRED_QUERY);
+
+      const seen: any[] = [];
+      const listener = (ev: Event) => seen.push((ev as CustomEvent).detail);
+      document.addEventListener('intempt:event', listener);
+      try {
+        SDK.init();
+        await vi.runAllTimersAsync();
+      } finally {
+        document.removeEventListener('intempt:event', listener);
+        vi.unstubAllGlobals();
+      }
+
+      expect(queue).toHaveLength(0);
+      expect(seen.some((d) => d.event?.name === 'after-flags')).toBe(true);
+      const flagCalls = fetchSpy.mock.calls.filter(([url]) =>
+        /choose-web|\/flags\//.test(String(url)),
+      );
+      expect(flagCalls).toEqual([]);
     });
 
     it('does not attempt to replay when there was no stub (window.intempt was never set)', async () => {

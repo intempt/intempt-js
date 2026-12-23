@@ -38,16 +38,16 @@ afterEach(() => {
 });
 
 describe('listeners registered on a live instance', () => {
-  it('onFlagError(listener) receives a failed flag request', async () => {
+  it('onFlagError(listener) is accepted, and a flag read never calls it (INT-9178)', async () => {
     vi.stubGlobal('fetch', respond(401));
     const client = sdk();
-    const errors: unknown[] = [];
-    client.onFlagError((e) => errors.push(e));
+    const onError = vi.fn();
+    client.onFlagError(onError);
 
     await expect(client.variation('checkout', CTX, 'dflt')).resolves.toBe(
       'dflt',
     );
-    expect(errors).toEqual([{ key: 'checkout', kind: 'auth', status: 401 }]);
+    expect(onError).not.toHaveBeenCalled();
   });
 
   it('onDeliveryFailure(listener) receives a consent record the server rejected', async () => {
@@ -72,19 +72,8 @@ describe('listeners registered on a live instance', () => {
     });
   });
 
-  it('a later registration replaces the earlier one, and null removes it', async () => {
-    vi.stubGlobal('fetch', respond(500));
+  it('onFlagError(null) does not throw', () => {
     const client = sdk();
-    const first = vi.fn();
-    const second = vi.fn();
-
-    client.onFlagError(first);
-    client.onFlagError(second);
-    await client.variation('a', CTX, 1);
-    client.onFlagError(null);
-    await client.variation('a', CTX, 1);
-
-    expect(first).not.toHaveBeenCalled();
-    expect(second).toHaveBeenCalledTimes(1);
+    expect(() => client.onFlagError(null)).not.toThrow();
   });
 });

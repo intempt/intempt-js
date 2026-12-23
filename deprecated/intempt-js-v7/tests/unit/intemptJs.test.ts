@@ -32,9 +32,7 @@ import {
 const autoTrackerInstances: MockAutoTracker[] = [];
 
 class MockAutoTracker {
-  /** Seeds `doNotTrack` as the real tracker does from its persisted state, before the SDK reads it. */
-  static startOptedOut = false;
-  doNotTrack = MockAutoTracker.startOptedOut;
+  doNotTrack = false;
   init = vi.fn();
   refresh = vi.fn();
   getProfileId = vi.fn(() => 'profile-1');
@@ -49,25 +47,12 @@ class MockAutoTracker {
   }
 }
 
-const choicesInstances: MockChoices[] = [];
-
-class MockChoices {
-  init = vi.fn(async () => undefined);
-  constructor(public config: Record<string, unknown>) {
-    choicesInstances.push(this);
-  }
-}
-
 vi.mock(
   '../../src/intemptJs/modules/autoTracker/autoTracker.module.ts',
   () => ({
     AutoTrackerModule: MockAutoTracker,
   }),
 );
-
-vi.mock('../../src/intemptJs/modules/choices/choices.module.ts', () => ({
-  ChoicesModule: MockChoices,
-}));
 
 const { IntemptJs } = await import('../../src/intemptJs/intemptJs.ts');
 const { SDK_VERSION } = await import('../../src/shared/version.ts');
@@ -120,7 +105,6 @@ describe('IntemptJs — the public API class', () => {
 
   beforeEach(() => {
     autoTrackerInstances.length = 0;
-    choicesInstances.length = 0;
     capture = captureDispatches(ALL_EVENT_NAMES);
     sdk = new IntemptJs({ ...CONFIG });
   });
@@ -156,34 +140,6 @@ describe('IntemptJs — the public API class', () => {
         sourceId: 'src-1',
       });
       expect(instance).toBeDefined();
-    });
-
-    it('seeds the choices engine with the resolved profile and session ids', () => {
-      // The choices engine personalises with these ids. If they were read before
-      // the auto-tracker resolved them, every visitor would request experiences
-      // as an anonymous/blank profile and personalisation would silently degrade
-      // to control for everyone.
-      expect(choicesInstances).toHaveLength(1);
-      expect(choicesInstances[0]!.config).toMatchObject({
-        profileId: 'profile-1',
-        sessionId: 'session-1',
-        sourceId: 'src-1',
-      });
-      expect(choicesInstances[0]!.init).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not ask choose-web for experiences while the visitor is opted out (INT-7457)', () => {
-      // A choose-web call carries the profile and session ids and records an exposure, so it is
-      // tracking. A persisted opt-out or a DNT/GPC signal is already resolved by the time the
-      // auto-tracker is built, so the constructor can honour it.
-      MockAutoTracker.startOptedOut = true;
-      try {
-        new IntemptJs({ ...CONFIG });
-      } finally {
-        MockAutoTracker.startOptedOut = false;
-      }
-      expect(choicesInstances).toHaveLength(2);
-      expect(choicesInstances[1]!.init).not.toHaveBeenCalled();
     });
 
     it('throws out of the constructor on an empty config field, so no half-built instance escapes', () => {
