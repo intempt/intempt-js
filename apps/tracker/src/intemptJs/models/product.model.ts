@@ -12,6 +12,7 @@ export class ProductModel implements ModelProduct {
     params: {
       eventTitle: string;
       products: ProductParams[];
+      trackedBy?: 'shopify-auto';
     } & IntemptIdsParams,
   ) {
     this.name = params.eventTitle;
@@ -23,6 +24,8 @@ export class ProductModel implements ModelProduct {
         sessionId: params.sessionId!,
         pageId: params.pageId!,
         data: product,
+        // Only auto-tracked items carry the tag; coded items keep their payload unchanged.
+        ...(params.trackedBy ? { trackedBy: params.trackedBy } : {}),
       })),
     );
   }

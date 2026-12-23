@@ -178,4 +178,5 @@ export type ProductModelPayload = {
   profileId: string;
   pageId: string;
   data: { productId: string; quantity?: number };
+  trackedBy?: 'shopify-auto';
 };
