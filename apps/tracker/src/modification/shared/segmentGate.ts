@@ -53,8 +53,10 @@ export function onSegmentGateChange(cb: (gated: boolean) => void): () => void {
  * (npm-only pages included) keeps the 5 s batch.
  */
 export function payloadIsSegmentGated(payload: DomainPayload): boolean {
+  // segmentIds is read on its own: the server omits segmentId for a pair, so segmentId alone reads as absent.
   return payload.experiences.some(
     (experience) =>
+      (experience.segmentIds?.length ?? 0) > 0 ||
       experience.segmentId !== ALL_SEGMENTS ||
       experience.variants.some((v) => v.segmentId !== ALL_SEGMENTS),
   );

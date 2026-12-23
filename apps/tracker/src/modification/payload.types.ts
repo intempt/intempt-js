@@ -25,7 +25,11 @@ export interface PayloadVariant extends TargetingFields {
   priority?: number | null;
 }
 
-export interface PayloadExperience extends TargetingFields {
+export interface PayloadExperience extends Omit<TargetingFields, 'segmentId'> {
+  /** Absent when the experience names segmentIds: the server then omits it on the wire (DomainPayloadBuilder.java:55). */
+  segmentId?: number;
+  /** Set when a rule names a segment pair (DomainPayload.java:22, ExperienceConfigStore.java:136-139). Non-empty gates the page. */
+  segmentIds?: number[] | null;
   id: string;
   type: string;
   priority: number | null;
