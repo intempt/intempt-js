@@ -85,7 +85,7 @@ describe('product bodies are held per tab (JS-97)', () => {
     expect(productBodyFor('e1', record('e1', 'k1'))).toEqual(BODY_A);
   });
 
-  it('another tab writing product B to shared storage does not change this tab body for product A', () => {
+  it('a write of product B on the shared key keeps this tab body for product A', () => {
     const store = fakeStore();
     storeRecords(store as unknown as Store, 'assignments', {
       e1: record('e1', 'k1', { body: BODY_A }),
@@ -132,15 +132,26 @@ describe('product bodies are held per tab (JS-97)', () => {
     ).toEqual(BODY_B);
   });
 
-  it('a staged body moves to the current map only for the promoted arm', () => {
+  it('a staged body of another arm is dropped on promotion and never comes back', () => {
     const store = fakeStore();
     storeRecords(store as unknown as Store, 'pendingAssignments', {
       e1: record('e1', 'k1', { body: BODY_A }),
     });
     expect(productBodyFor('e1', record('e1', 'k1'))).toBeNull();
 
+    // promotePending consumes the pending set once: an unmatched staged body is stale.
     promoteStagedBody('e1', record('e1', 'k2'));
     expect(productBodyFor('e1', record('e1', 'k1'))).toBeNull();
+
+    promoteStagedBody('e1', record('e1', 'k1'));
+    expect(productBodyFor('e1', record('e1', 'k1'))).toBeNull();
+  });
+
+  it('a freshly staged body moves to the current map when its own arm is promoted', () => {
+    const store = fakeStore();
+    storeRecords(store as unknown as Store, 'pendingAssignments', {
+      e1: record('e1', 'k1', { body: BODY_A }),
+    });
 
     promoteStagedBody('e1', record('e1', 'k1'));
     expect(productBodyFor('e1', record('e1', 'k1'))).toEqual(BODY_A);
