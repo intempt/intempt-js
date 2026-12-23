@@ -52,6 +52,11 @@ export function setCookie({
   return { [name]: value };
 }
 
+/** Expires the cookie and its in-memory mirror; `domain` must be the one it was set with. */
+export function removeCookie(name: string, domain?: string): void {
+  setCookie({ name, value: '', path: '/', expiration: -1, domain });
+}
+
 export function getCookie(name: string) {
   const cookies = document.cookie.split(';');
 

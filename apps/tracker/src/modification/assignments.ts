@@ -41,7 +41,8 @@ export type { FrequencySeed } from './shared/store.ts';
 export interface HandshakeResponse {
   token: string;
   expiresAt: string | number;
-  segments: number[];
+  /** Always empty on the wire, kept there for 7.0.x; never read. */
+  segments?: number[];
   assignments: Assignment[];
   /** Project timezone (decision 134); payload orgTimezone is only a fallback. */
   timezone?: string;
@@ -200,7 +201,6 @@ export function applyHandshake(
   options: ApplyHandshakeOptions = {},
 ): void {
   if (options.stage === true) {
-    store.set('pendingSegments', { ids: res.segments, at: now });
     store.set(
       'pendingAssignments',
       mapAssignments(listedAssignments(store, res.assignments), now),
@@ -215,12 +215,10 @@ export function applyHandshake(
     applyFlags(store, dropKilledFlags(res.flags, options.killedIds));
     return;
   }
-  store.remove('pendingSegments');
   store.remove('pendingAssignments');
   store.remove('pendingAssignmentsFull');
   store.remove('pendingFrequency');
   store.remove('pendingTimezone');
-  store.set('segments', { ids: res.segments, at: now });
   store.set(
     'assignments',
     mapAssignments(listedAssignments(store, res.assignments), now, {
@@ -330,14 +328,6 @@ export function applyAssignmentSetLive(
   store.remove('pendingAssignmentsFull');
   reconcile(store, now, killedIds);
   return next;
-}
-
-export function applySegments(
-  store: Store,
-  ids: number[],
-  now: number = Date.now(),
-): void {
-  store.set('segments', { ids, at: now });
 }
 
 export function getAssignment(

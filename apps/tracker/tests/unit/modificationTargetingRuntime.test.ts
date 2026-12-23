@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { modificationDevice } from '../../src/modification/device.ts';
 import {
+  applyAssignmentSetLive,
   applyHandshake,
   applyFlags,
   replaceStagedAssignments,
@@ -44,6 +45,7 @@ import {
   gatePendingFor,
   hasListedExperience,
   hasListedFlag,
+  markRendered,
   onHandshakeApplied,
   promotePending,
   reconcile,
@@ -332,6 +334,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
     expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
 
+    window.history.replaceState({}, '', '/next');
     window.dispatchEvent(new Event('locationchange'));
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(store.get('answers')).toEqual({});
@@ -770,11 +773,9 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     seedFromStoredAnswers(store);
     expect(store.get('assignments')?.e1?.variantKey).toBe('k1');
     store.set('pendingAssignments', { e2: raw('e2') });
-    store.set('pendingSegments', { ids: [4], at: 9 });
     store.set('pendingTimezone', 'Asia/Tbilisi');
     expect(promotePending(store)).toBe(true);
     expect(store.get('assignments')?.e2?.variantKey).toBe('k1');
-    expect(store.get('segments')).toEqual({ ids: [4], at: 9 });
     expect(store.get('timezone')).toBe('Asia/Tbilisi');
   });
 
@@ -903,7 +904,6 @@ describe('SDK targeting runtime (plan split targeting)', () => {
   it.each([
     ['device', { device: 'mobile' as const }],
     ['URL', { urlConditions: ['/cart$'] }],
-    ['segment', { segmentId: 7 }],
     ['date range', { dateRange: { start: 1, end: 2 } }],
   ])(
     'shows control when a frequency-gated once experience fails %s targeting',
@@ -979,6 +979,31 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposeRendered('e1', 'block', store)).toBe(false);
     expect(displayWrites).toBe(1);
     expect(store.get('display')?.['ed:e1']).toEqual({ once: true });
+  });
+});
+
+describe("segment targeting is the server's call (F72)", () => {
+  const segmentOnly = () =>
+    exp('e1', {
+      segmentId: 7,
+      variants: [variantOf('v-e1', 'k1', { segmentId: 7 })],
+    });
+
+  it('renders an assigned segment-targeted arm with no segment ids', () => {
+    const store = newStore();
+    setRuntimePayload(store, payload([segmentOnly()]));
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(store.get('arms')).toEqual({ e1: 'v-e1' });
+  });
+
+  it('removes it once the server set no longer lists it', () => {
+    const store = newStore();
+    setRuntimePayload(store, payload([segmentOnly()]));
+    handshake(store, [a('e1')]);
+    applyAssignmentSetLive(store, []);
+    expect(store.get('answers')?.e1).toBeUndefined();
+    expect(store.get('arms')).toEqual({});
   });
 });
 
@@ -1677,5 +1702,120 @@ describe('CDN payload guard and live payload refresh (plan 400 / 402)', () => {
       declared: 'string',
     });
     expect(store.get('flagTargets')?.['new-nav']?.key).toBe('new-nav');
+  });
+});
+
+describe('a frequency gate does not drop what this view rendered (P1)', () => {
+  const twoArms = [variantOf('v-e1', 'k1'), variantOf('v2-e1', 'k2')];
+  const second = a('e1', 'k2', 'v2-e1');
+
+  function rendered(
+    over: Partial<PayloadExperience> = { display: 'once' },
+    assignment: Assignment = a('e1'),
+  ): Store {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    setRuntimePayload(store, payload([exp('e1', over)]));
+    handshake(store, [assignment]);
+    markRendered(store, 'e1', assignment.variantKey!);
+    return store;
+  }
+
+  it.each(['once', 'once_per_visit'] as const)(
+    'a %s arm stays after a state push',
+    (display) => {
+      const store = rendered({ display });
+      reconcile(store);
+      expect(store.get('arms')?.e1).toBe('v-e1');
+    },
+  );
+
+  it('a variant-level once arm stays after a state push', () => {
+    const store = rendered({
+      variants: [variantOf('v-e1', 'k1', { display: 'once' })],
+    });
+    reconcile(store);
+    expect(store.get('arms')?.e1).toBe('v-e1');
+  });
+
+  it('a re-assignment still applies live, and back again', () => {
+    const store = rendered({ display: 'once', variants: twoArms });
+    handshake(store, [second]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k2');
+    markRendered(store, 'e1', 'k2');
+    handshake(store, [a('e1')]);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+  });
+
+  it('a re-assignment to a variant spent on an earlier view shows control', () => {
+    const variants = [
+      variantOf('v-e1', 'k1'),
+      variantOf('v2-e1', 'k2', { display: 'once' }),
+    ];
+    const store = rendered({ variants });
+    store.set('display', { 'vd:v2-e1': { once: true } });
+    handshake(store, [second]);
+    expect(store.get('answers')?.e1).toBeUndefined();
+  });
+
+  it('an edited body of the rendered arm applies live', () => {
+    const store = rendered();
+    const body = { html: '<p>edited</p>' };
+    handshake(store, [{ ...a('e1'), body }]);
+    expect(store.get('variantBodies')?.e1?.body).toEqual(body);
+  });
+
+  it.each(['/next', '/?page=2', '/#/next', '/#!next'])(
+    'after a navigation to %s a once experience shows control',
+    (url) => {
+      const store = rendered();
+      window.history.replaceState({}, '', url);
+      reconcile(store);
+      expect(store.get('answers')).toEqual({});
+    },
+  );
+
+  it('returning to the first URL does not revive the arm', () => {
+    const store = rendered();
+    window.history.replaceState({}, '', '/next');
+    reconcile(store);
+    window.history.replaceState({}, '', '/');
+    reconcile(store);
+    expect(store.get('answers')).toEqual({});
+  });
+
+  it.each(['/', '/#section'])('%s is the same view: the arm stays', (url) => {
+    const store = rendered();
+    window.history.replaceState({}, '', url);
+    reconcile(store);
+    expect(store.get('arms')?.e1).toBe('v-e1');
+  });
+
+  it('a same-URL replaceState re-renders a once arm without a second exposure', () => {
+    const store = newStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('orgTimezone', 'UTC');
+    store.set('assignments', { e1: raw('e1') });
+    const block = vi.fn(() => vi.fn());
+    setRuntimePayload(store, payload([exp('e1', { display: 'once' })]));
+    variant('e1', 'k1', block);
+    stopRelease = startRelease(store);
+    reconcile(store);
+    vi.advanceTimersByTime(3000);
+    expect(exposures).toHaveLength(1);
+
+    window.history.replaceState({}, '', '/');
+    window.dispatchEvent(new Event('locationchange'));
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
+    expect(block).toHaveBeenCalledTimes(2);
+    expect(exposures).toHaveLength(1);
+  });
+
+  it('a killed arm is still removed, and returns on restore in the same view', () => {
+    const store = rendered();
+    reconcile(store, 100, new Set(['e1']));
+    expect(store.get('answers')?.e1?.variantKey).toBeNull();
+    reconcile(store);
+    expect(store.get('answers')?.e1?.variantKey).toBe('k1');
   });
 });

@@ -125,6 +125,16 @@ export function loadDoNotTrack(): boolean {
   return loadStoredConsent() === true;
 }
 
+/**
+ * `loadDoNotTrack` without the cookie upgrade, for the choose bundle: the upgrade's cookie writer
+ * would pull the public-suffix code into it, and the tracker on the page upgrades anyway.
+ */
+export function readOptOut(): boolean {
+  const cookie = readConsentCookie(DO_NOT_TRACK_COOKIE);
+  if (cookie === COOKIE_OPTED_OUT) return true;
+  return cookie !== COOKIE_OPTED_IN && readLocalStorageFlag() === true;
+}
+
 export function persistDoNotTrack(value: boolean): void {
   // Written on opt-IN as well as opt-out: an explicit opt-in must be able to
   // clear a stored opt-out, otherwise consent becomes a one-way door.

@@ -166,28 +166,76 @@ export async function fetchJsonConfig(url: string): Promise<unknown> {
   return res.json().catch(() => null);
 }
 
-/** Fetches and validates every referenced experience file in parallel; a bad one is skipped. */
+/**
+ * The version each loaded experience was fetched at. Kept as a non-enumerable field under a registry
+ * symbol: the launcher and choose files are separate bundles, so a module-level map would not be
+ * shared between them, and the payload's own keys (C-5.1) stay exactly as they were.
+ */
+const LOADED_VERSIONS = Symbol.for('intempt.experienceVersions');
+
+function loadedVersionsOf(
+  payload: DomainPayload | null | undefined,
+): Record<string, string> | undefined {
+  if (!payload) return undefined;
+  return (
+    payload as unknown as Record<symbol, Record<string, string> | undefined>
+  )[LOADED_VERSIONS];
+}
+
+/**
+ * The experience already held from the previous payload, when the index still lists the version
+ * it was loaded at. Only a version the index carries can prove a file unchanged.
+ */
+function previousExperience(
+  previous: DomainPayload | null | undefined,
+  ref: ConfigExperienceRef,
+): PayloadExperience | null {
+  if (!previous || !ref.version) return null;
+  if (loadedVersionsOf(previous)?.[ref.id] !== ref.version) return null;
+  return previous.experiences.find((e) => e.id === ref.id) ?? null;
+}
+
+type Resolved = { ref: ConfigExperienceRef; experience: PayloadExperience };
+
+/**
+ * Fetches and validates every referenced experience file in parallel; a bad one is skipped. A file
+ * whose version is unchanged since `previous` is reused, not fetched again.
+ */
 async function resolveExperienceFiles(
   token: string,
   refs: ConfigExperienceRef[],
   cdnHost: string | undefined,
   fetchConfig: ConfigFetcher,
-): Promise<PayloadExperience[]> {
+  previous: DomainPayload | null | undefined,
+): Promise<{
+  experiences: PayloadExperience[];
+  versions: Record<string, string>;
+}> {
   const resolved = await Promise.all(
     refs.map(async (ref) => {
+      const kept = previousExperience(previous, ref);
+      if (kept) return { ref, experience: kept };
       const url = experienceUrl(token, ref.id, cdnHost, ref.version);
       if (!url) return null;
       try {
         const file = await fetchConfig(url);
-        return isPayloadExperience(file) && file.id === ref.id ? file : null;
+        return isPayloadExperience(file) && file.id === ref.id
+          ? { ref, experience: file }
+          : null;
       } catch {
         return null;
       }
     }),
   );
-  return resolved.filter(
-    (experience): experience is PayloadExperience => experience !== null,
-  );
+  const loaded = resolved.filter((entry): entry is Resolved => entry !== null);
+  const versions: Record<string, string> = {};
+  for (const { ref } of loaded) {
+    if (ref.version) versions[ref.id] = ref.version;
+  }
+  return {
+    experiences: loaded.map((entry) => entry.experience),
+    versions,
+  };
 }
 
 /**
@@ -201,10 +249,13 @@ export async function loadDomainPayload({
   token,
   cdnHost,
   fetchConfig,
+  previous,
 }: {
   token: string;
   cdnHost?: string;
   fetchConfig: ConfigFetcher;
+  /** The payload a refresh starts from: its experience files are reused when their version is unchanged. */
+  previous?: DomainPayload | null;
 }): Promise<DomainPayload | null> {
   const indexUrl = configIndexUrl(token, cdnHost);
   if (!indexUrl) return null;
@@ -217,11 +268,12 @@ export async function loadDomainPayload({
   }
   if (!isConfigIndex(index)) return null;
 
-  const experiences = await resolveExperienceFiles(
+  const { experiences, versions } = await resolveExperienceFiles(
     token,
     index.experiences,
     cdnHost,
     fetchConfig,
+    previous,
   );
 
   const payload: DomainPayload = {
@@ -231,6 +283,7 @@ export async function loadDomainPayload({
     generatedAt: index.generatedAt ?? '',
     experiences,
   };
+  Object.defineProperty(payload, LOADED_VERSIONS, { value: versions });
   const sourcePatterns = index.source?.pagePatterns;
   const pagePatterns = Array.isArray(sourcePatterns)
     ? sourcePatterns

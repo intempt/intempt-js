@@ -9,7 +9,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { extractProductId } from './shared/productPage.ts';
 import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
-import { stageAssignments } from './assignments.ts';
+import { getAssignment, stageAssignments } from './assignments.ts';
 
 const log = createLogger('ModificationBridge');
 
@@ -34,19 +34,57 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   // dropping it (CJS-EXPOSE2). Bounded so a visit that never handshakes cannot grow it.
   const held: ExposureDetail[] = [];
   const HELD_MAX = 50;
+  // A session the previous view left behind would report against an old handshake, so wait for
+  // one written by this load (own handshake, or the leader tab's). A reused or follower session
+  // may never be rewritten: after the wait the stored one is used.
+  let awaitingSession = true;
   const send = (detail: ExposureDetail): boolean => {
     const ids = deps.store.get('ids');
     const session = deps.store.get('session');
     if (!ids || !session) return false;
+    if (awaitingSession && !deps.store.writtenThisLoad('session')) return false;
     batcher.add(detail, session.clientToken, session.token, ids);
     return true;
   };
+  // A held arm the visitor no longer has is dropped: its block re-renders with the current arm and
+  // exposes that one itself. Flags carry no arm.
+  const armIsCurrent = (detail: ExposureDetail): boolean => {
+    if (detail.kind === 'flag') return true;
+    const current = getAssignment(deps.store, detail.experienceId);
+    return (
+      (detail.variantKey || null) === (current?.variantKey || null) &&
+      (detail.variantId || null) === (current?.variantId || null)
+    );
+  };
   const drain = (): void => {
     if (held.length === 0 || !deps.isOptedIn()) return;
-    while (held.length > 0 && send(held[0] as ExposureDetail)) held.shift();
+    while (held.length > 0) {
+      const detail = held[0] as ExposureDetail;
+      if (!armIsCurrent(detail)) {
+        held.shift();
+        continue;
+      }
+      if (!send(detail)) break;
+      held.shift();
+    }
   };
-  const stopSession = deps.store.subscribe('session', drain);
-  const stopIds = deps.store.subscribe('ids', drain);
+  // handshake.ts writes the session before the assignments, in one synchronous block: draining
+  // on the session write would compare against the previous arm. Wait for that block to finish.
+  let stopped = false;
+  const stopSession = deps.store.subscribe('session', () =>
+    queueMicrotask(() => {
+      if (!stopped) drain();
+    }),
+  );
+  const stopIds = deps.store.subscribe('ids', (ids) => {
+    // logOut: what is held belongs to the old visitor.
+    if (!ids) held.length = 0;
+    drain();
+  });
+  const sessionWait = setTimeout(() => {
+    awaitingSession = false;
+    drain();
+  }, SESSION_WAIT_MS);
   const onExposure = (detail: ExposureDetail): void => {
     if (!deps.isOptedIn()) return;
     if (send(detail)) return;
@@ -59,6 +97,8 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, onExposure);
   claimPendingExposures().forEach(onExposure);
   return () => {
+    stopped = true;
+    clearTimeout(sessionWait);
     releasePendingClaim();
     stopListening();
     stopSession();
@@ -104,6 +144,7 @@ function adoptStoredArms(
   if (adopted.length > 0) stageAssignments(store, adopted);
 }
 
+const SESSION_WAIT_MS = 5000;
 const EXPOSE_BATCH_MAX = 100;
 const EXPOSE_FLUSH_MS = 50;
 

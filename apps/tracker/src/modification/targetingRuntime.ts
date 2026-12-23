@@ -39,6 +39,9 @@ interface TargetingPageState {
   lastNow: number;
   /** Experiences whose served arm does not apply on this page: they render control with no exposure. */
   notApplicable: Set<string>;
+  /** Gate keys spent by what this view rendered; their frequency gate must not drop it. */
+  rendered: Set<string>;
+  renderedView: string;
 }
 
 const states = new WeakMap<Store, TargetingPageState>();
@@ -58,6 +61,8 @@ function state(store: Store): TargetingPageState {
       waiters: new Set(),
       lastNow: Date.now(),
       notApplicable: new Set(),
+      rendered: new Set(),
+      renderedView: '',
     };
     states.set(store, s);
     liveStates.add(s);
@@ -73,6 +78,21 @@ function notify(s: TargetingPageState): void {
       // a waiter must never break the store update
     }
   }
+}
+
+/**
+ * A plain anchor hash is the same view; a hash route is not. Compared on use: a `locationchange`
+ * listener added here would run after the ones that already reconcile.
+ */
+export function currentView(): string {
+  return globalThis.location?.href.replace(/#(?![/!]).*/, '') ?? '';
+}
+
+function forgetPreviousView(s: TargetingPageState): void {
+  const view = currentView();
+  if (s.renderedView === view) return;
+  s.renderedView = view;
+  s.rendered.clear();
 }
 
 function clearTimer(timer: ReturnType<typeof setTimeout> | null): null {
@@ -111,6 +131,10 @@ export function setRuntimePayload(
   payload: DomainPayload | null,
 ): void {
   state(store).payload = payload;
+}
+
+export function hasRuntimePayload(store: Store): boolean {
+  return state(store).payload !== null;
 }
 
 function payloadHas(
@@ -300,12 +324,6 @@ export function promotePending(store: Store): boolean {
     store.remove('pendingAssignmentsFull');
     changed = true;
   }
-  const segments = store.get('pendingSegments');
-  if (segments) {
-    store.set('segments', segments);
-    store.remove('pendingSegments');
-    changed = true;
-  }
   const s = state(store);
   const frequency = store.get('pendingFrequency');
   if (frequency) {
@@ -346,7 +364,6 @@ export function buildContext(
     device: modificationDevice(),
     now,
     timezone,
-    segmentIds: store.get('segments')?.ids ?? [],
   };
 }
 
@@ -468,6 +485,7 @@ export function reconcile(
   const s = state(store);
   s.lastNow = nowMs;
   s.notApplicable.clear();
+  forgetPreviousView(s);
   const payload = s.payload;
   const now = new Date(nowMs);
   const rawMap = store.get('assignments') ?? {};
@@ -556,7 +574,12 @@ export function reconcile(
           ensureFrequencyTimer(store, s);
           continue;
         }
-        if (modes.some(([key, mode]) => !shouldDisplay(store, key, mode))) {
+        if (
+          modes.some(
+            ([key, mode]) =>
+              !s.rendered.has(key) && !shouldDisplay(store, key, mode),
+          )
+        ) {
           continue;
         }
       }
@@ -713,18 +736,25 @@ export function markRendered(
   store: Store,
   experienceId: string,
   variantKey: string,
-): void {
+): boolean {
   const s = state(store);
   const payload = s.payload;
-  if (!payload) return;
+  if (!payload) return false;
   const exp = findExperience(payload, experienceId);
-  if (!exp) return;
+  if (!exp) return false;
   const armId = store.get('arms')?.[String(experienceId)];
   const variant =
     (armId
       ? exp.variants.find((v) => String(v.id) === String(armId))
       : undefined) ?? exp.variants.find((v) => v.key === variantKey);
-  markDisplayed(store, `ed:${String(exp.id)}`, exp.display);
-  if (variant)
-    markDisplayed(store, `vd:${String(variant.id)}`, variant.display);
+  forgetPreviousView(s);
+  let gated = false;
+  const spend = (key: string, mode: DisplayMode): void => {
+    s.rendered.add(key);
+    gated ||= Boolean(mode) && mode !== 'always';
+    markDisplayed(store, key, mode);
+  };
+  spend(`ed:${String(exp.id)}`, exp.display);
+  if (variant) spend(`vd:${String(variant.id)}`, variant.display);
+  return gated;
 }

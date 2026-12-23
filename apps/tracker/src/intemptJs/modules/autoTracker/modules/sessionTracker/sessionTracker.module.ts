@@ -5,6 +5,7 @@ import {
 import {
   getCookie,
   localIntemptSessionCookie,
+  removeCookie,
   setCookie,
 } from '../../../../../shared/storageHandler.ts';
 import { SessionCookie } from '../../../../types/autoTracker.types.ts';
@@ -77,6 +78,10 @@ export class SessionTrackerModule extends PlatformParser {
   refresh() {
     this.initReferrerCookie();
     this.setSessionCookie();
+  }
+
+  forget(): void {
+    removeCookie(this.intemptSession, window.location.hostname);
   }
 
   get cookieKeys() {

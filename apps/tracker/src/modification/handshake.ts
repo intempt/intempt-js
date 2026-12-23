@@ -121,6 +121,8 @@ export async function handshake(
     stage?: boolean;
     productId?: string | null;
     killedIds?: ReadonlySet<string>;
+    /** False once the caller has moved on (logOut, a newer cycle): the answer is then not stored. */
+    isCurrent?: () => boolean;
   } = {},
 ): Promise<HandshakeResult> {
   const doFetch = deps.fetchImpl ?? fetch;
@@ -175,12 +177,13 @@ export async function handshake(
   if (
     !parsed ||
     typeof parsed.token !== 'string' ||
-    !Array.isArray(parsed.segments) ||
     !Array.isArray(parsed.assignments)
   ) {
     setFlagsRequestError({ kind: 'parse' });
     return { status: 'failed' };
   }
+  // The caller ignores the result of a superseded handshake, so it only must not write.
+  if (options.isCurrent?.() === false) return { status: 'bot' };
   try {
     const response = parsed as HandshakeResponse;
     if (!validStream(response.stream)) delete response.stream;

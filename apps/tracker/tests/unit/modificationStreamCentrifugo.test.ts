@@ -24,7 +24,15 @@ const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 const NOW = 1_000_000;
 const URL0 = 'wss://api.test/v1/connection/websocket';
 
+const sessions: Array<{ stop(): void }> = [];
+function start(deps: Parameters<typeof startSession>[0]) {
+  const h = startSession(deps);
+  sessions.push(h);
+  return h;
+}
+
 afterEach(() => {
+  for (const s of sessions.splice(0)) s.stop();
   resetLogger();
   resetTargetingRuntime();
   resetExposureDedupe();
@@ -184,12 +192,26 @@ function connect(
   sock.emit({ id: 1, connect: connectReply });
 }
 
+/** A state marker: the full set each push carries, so the store shows which push won. */
+const mark = (n: number) => [
+  {
+    experienceId: `m${n}`,
+    variantKey: 'k',
+    variantId: `v${n}`,
+    control: false,
+    stored: false,
+  },
+];
+const marked = (n: number, at: number) => ({
+  [`m${n}`]: { variantKey: 'k', at },
+});
+
 describe('startSession with the Centrifugo stream', () => {
   it('opens the WebSocket from the handshake stream field and opens no SSE', async () => {
     const res = reply();
     const f = vi.fn(async () => new Response(JSON.stringify(res)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(1);
     expect(t.sockets[0]!.url).toBe(URL0);
@@ -223,7 +245,7 @@ describe('startSession with the Centrifugo stream', () => {
     delete (res as { stream?: unknown }).stream;
     const f = vi.fn(async () => new Response(JSON.stringify(res)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(0);
     expect(t.active().some((x) => x.ms === 570_000)).toBe(true);
@@ -242,7 +264,7 @@ describe('startSession with the Centrifugo stream', () => {
     const res = reply({ stream });
     const f = vi.fn(async () => new Response(JSON.stringify(res)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(0);
     expect(t.active().some((x) => x.ms === 570_000)).toBe(true);
@@ -258,7 +280,7 @@ describe('startSession with the Centrifugo stream', () => {
     });
     const f = vi.fn(async () => new Response(JSON.stringify(res)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(1);
     expect(t.sockets[0]!.url).toBe(
@@ -276,7 +298,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockImplementation(() => fakeSocket());
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch, { makeSocket });
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(makeSocket).toHaveBeenCalledTimes(1);
     expect(f).toHaveBeenCalledTimes(1);
@@ -294,7 +316,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('connect not acknowledged within 5 s closes the socket and retries the WebSocket, no SSE', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     sock.open();
@@ -311,7 +333,7 @@ describe('startSession with the Centrifugo stream', () => {
     for (const mode of ['error', 'close'] as const) {
       const f = vi.fn(async () => new Response(JSON.stringify(reply())));
       const t = base(f as unknown as typeof fetch);
-      const h = startSession(t.deps);
+      const h = start(t.deps);
       await flush();
       const sock = t.sockets[0]!;
       sock.open();
@@ -340,7 +362,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(first)))
       .mockResolvedValueOnce(new Response(JSON.stringify(second)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -368,7 +390,7 @@ describe('startSession with the Centrifugo stream', () => {
         ),
       );
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const s1 = t.sockets[0]!;
     connect(s1);
@@ -389,7 +411,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('repeated 4401 on fresh tokens: 3 strikes -> WS retry with a growing delay, no SSE', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const waits: number[] = [];
     for (let strike = 1; strike <= 3; strike++) {
@@ -420,7 +442,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('6 refusals in a row: the 4th to 6th go straight to the WS retry with a growing delay', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const waits: number[] = [];
     for (let i = 0; i < 6; i += 1) {
@@ -446,7 +468,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('4501 refusal: next handshake opens no socket; session expiry still scheduled', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const s1 = t.sockets[0]!;
     connect(s1);
@@ -464,7 +486,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('4403 on first connect: advance the timer, assert a second handshake and a second socket; the next refusal waits longer', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     t.sockets[0]!.closeWith(4403);
     await flush();
@@ -491,7 +513,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(first)))
       .mockResolvedValueOnce(new Response(JSON.stringify(second)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -541,7 +563,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(second)));
     const t = base(f as unknown as typeof fetch);
     t.store.claimRole('tracker', '1.0.0');
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -580,7 +602,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(first)))
       .mockResolvedValueOnce(new Response(JSON.stringify(second)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -619,7 +641,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('failed WS retry keeps retrying the WebSocket with backoff once Centrifugo is back, no SSE', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -664,7 +686,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('retry backoff doubles with full jitter up to the 300 s cap and resets once a socket stayed up 60 s', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -717,7 +739,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('ack then terminal close 3503 repeated: the WS retry delay grows; a socket up 60 s starts again at the first step', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     // Each ack is immediately followed by 3503: a bare ack must not reset the WS retry step.
     for (const delay of [2_500, 5_000, 10_000]) {
@@ -748,7 +770,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(nearExpiry)))
       .mockImplementation(async () => new Response(JSON.stringify(farExpiry)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -789,7 +811,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(second)));
     const t = base(f as unknown as typeof fetch);
     t.productId.set('p1');
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -838,7 +860,7 @@ describe('startSession with the Centrifugo stream', () => {
         ),
       );
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -851,7 +873,6 @@ describe('startSession with the Centrifugo stream', () => {
     expect(t.sockets).toHaveLength(1);
     // New profileId: the socket closes and reopens with the newest stream token.
     t.store.set('ids', { profileId: 'p2', sessionId: 's' });
-    t.fire(570_000);
     await flush();
     expect(f).toHaveBeenCalledTimes(3);
     expect(sock.closed).toBe(true);
@@ -873,7 +894,7 @@ describe('startSession with the Centrifugo stream', () => {
     );
     const t = base(f as unknown as typeof fetch);
     t.store.claimRole('tracker', '1.0.0');
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -898,7 +919,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(reply())))
       .mockResolvedValueOnce(new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock, 'jwt-1', { ping: 25 });
@@ -934,7 +955,7 @@ describe('startSession with the Centrifugo stream', () => {
         async () => new Response(JSON.stringify(reply())),
       ) as unknown as typeof fetch,
     );
-    const hb = startSession(idle.deps);
+    const hb = start(idle.deps);
     await flush();
     connect(idle.sockets[0]!);
     expect(idle.active().some((x) => x.ms === 60_000)).toBe(true);
@@ -945,7 +966,7 @@ describe('startSession with the Centrifugo stream', () => {
         async () => new Response(JSON.stringify(reply())),
       ) as unknown as typeof fetch,
     );
-    const hc = startSession(terminal.deps);
+    const hc = start(terminal.deps);
     await flush();
     const st = terminal.sockets[0]!;
     connect(st);
@@ -965,7 +986,7 @@ describe('startSession with the Centrifugo stream', () => {
         async () => new Response(JSON.stringify(reply())),
       ) as unknown as typeof fetch,
     );
-    const hd = startSession(terminalClose.deps);
+    const hd = start(terminalClose.deps);
     await flush();
     const sc = terminalClose.sockets[0]!;
     connect(sc);
@@ -982,7 +1003,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('stale state older than the handshake is ignored (L3)', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -995,18 +1016,15 @@ describe('startSession with the Centrifugo stream', () => {
       });
     push({
       ts: NOW - 30_001,
-      segments: [1],
+      assignments: mark(1),
       flags: { f: { value: true, experienceId: 7 } },
     });
-    expect(t.store.get('segments')?.ids).toEqual([]);
-    expect(t.store.get('pendingSegments')).toBeNull();
+    expect(t.store.get('answers')?.m1).toBeUndefined();
     expect(t.store.get('flags')?.['f']).toBeUndefined();
-    push({ ts: NOW - 30_000, segments: [2] });
-    expect(t.store.get('segments')).toEqual({ ids: [2], at: NOW });
-    expect(t.store.get('pendingSegments')).toBeNull();
-    push({ ts: NOW, segments: [3] });
-    expect(t.store.get('segments')).toEqual({ ids: [3], at: NOW });
-    expect(t.store.get('pendingSegments')).toBeNull();
+    push({ ts: NOW - 30_000, assignments: mark(2) });
+    expect(t.store.get('answers')).toEqual(marked(2, NOW));
+    push({ ts: NOW, assignments: mark(3) });
+    expect(t.store.get('answers')).toEqual(marked(3, NOW));
     h.stop();
   });
 
@@ -1014,7 +1032,7 @@ describe('startSession with the Centrifugo stream', () => {
     const refreshConfig = vi.fn(async () => {});
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch, { refreshConfig });
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -1036,7 +1054,7 @@ describe('startSession with the Centrifugo stream', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(first)))
       .mockResolvedValueOnce(new Response(JSON.stringify(second)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);
@@ -1073,7 +1091,7 @@ describe('startSession with the Centrifugo stream', () => {
       );
     });
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(AUTH_FRESH_MS).toBe(30_000);
     expect(AUTH_STRIKE_LIMIT).toBe(3);
@@ -1108,7 +1126,7 @@ describe('startSession with the Centrifugo stream', () => {
       );
     });
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const s0 = t.sockets[0]!;
     s0.open();
@@ -1132,7 +1150,7 @@ describe('startSession with the Centrifugo stream', () => {
       );
     });
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const s0 = t.sockets[0]!;
     s0.open();
@@ -1156,7 +1174,7 @@ describe('startSession with the Centrifugo stream', () => {
       );
     });
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     // Failure 1: 5 s start -> 2.5 s with fixed random 0.5.
     const s0 = t.sockets[0]!;
@@ -1208,7 +1226,7 @@ describe('startSession with the Centrifugo stream', () => {
         );
       });
       const t = base(f as unknown as typeof fetch);
-      const h = startSession(t.deps);
+      const h = start(t.deps);
       await flush();
       const s0 = t.sockets[0]!;
       s0.open();
@@ -1223,7 +1241,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('pre-ack non-auth close retries the WebSocket after backoff, no SSE', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const s0 = t.sockets[0]!;
     s0.open();
@@ -1241,7 +1259,7 @@ describe('startSession with the Centrifugo stream', () => {
   it('pre-ack non-auth disconnect frame retries the WebSocket after backoff, no SSE', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const s0 = t.sockets[0]!;
     s0.open();

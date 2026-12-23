@@ -13,6 +13,7 @@ import {
 import { SDK_VERSION } from '../shared/version.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import type { DomainPayload } from '../modification/payload.types.ts';
+import { readPreview } from '../modification/shared/preview.ts';
 import { startRelease, variant } from '../modification/variant.ts';
 import { startVariantBodyApply } from '../modification/variantBody.ts';
 import {
@@ -35,6 +36,8 @@ import { EnvConfig } from '../shared/envConfig.ts';
 import { startIdsSync } from '../modification/shared/coreIds.ts';
 import { isCrawlerPage } from '../guard/crawlerCheck.ts';
 import { isLocalHost } from '../shared/localhostGuard.ts';
+import { readOptOut } from '../shared/consentState.ts';
+import { shouldSuppressForBrowserSignal } from '../shared/privacy/doNotTrackSignals.ts';
 import {
   createProductViewTracker,
   startExposureSender,
@@ -55,6 +58,17 @@ const PAGE_EVENT = 'intempt:page';
 function exposeVariant(): void {
   const c = core();
   if (c && typeof c.variant !== 'function') c.variant = variant;
+}
+
+/**
+ * A loaded tracker's answer wins (it knows `ignore_dnt`). Before it loads, the stored opt-out and
+ * DNT/GPC are read directly: a missing answer must not read as opted out.
+ */
+function isOptedOut(): boolean {
+  const optedIn = core()?.isUserOptIn?.();
+  return optedIn === undefined
+    ? readOptOut() || shouldSuppressForBrowserSignal()
+    : !optedIn;
 }
 
 const log = createLogger('Modification');
@@ -110,12 +124,36 @@ export async function init({
     // Defined before the config fetch: slots already in the page must wait for the first reconcile.
     holdElements();
     defineVariantElement();
+    if (isOptedOut()) {
+      // Slots read the stored answers themselves; reconcile rebuilds them after an opt-in.
+      for (const key of [
+        'answers',
+        'answerOrder',
+        'arms',
+        'variantBodies',
+        'assignments',
+        'pendingAssignments',
+      ] as const) {
+        store.remove(key);
+      }
+      // A preview is the author's own request and sends nothing: render that experience only.
+      if (!readPreview()?.experienceId) {
+        session?.stop();
+        stopWiring?.();
+        setSegmentGated(false);
+        store.releaseRole('modification');
+        releaseHeldElements();
+        exposeVariant();
+        return;
+      }
+    }
     const resolvedCdnHost = resolveCdnHost(cdnHost, EnvConfig.getCdnLink());
-    const load = () =>
+    const load = (previous?: DomainPayload) =>
       loadDomainPayload({
         token,
         cdnHost: resolvedCdnHost,
         fetchConfig: fetchJsonConfig,
+        previous,
       });
     const body: unknown = payload ?? (await load());
     if (!isDomainPayload(body)) {
@@ -134,7 +172,7 @@ export async function init({
     resetTargetingRuntime(store);
     applyPayloadMetadata(store, body);
     const refreshConfig = async (): Promise<void> => {
-      const next = await load();
+      const next = await load(loaded ?? undefined);
       if (disposed || !isDomainPayload(next)) return;
       loaded = next;
       setSegmentGated(payloadIsSegmentGated(next));

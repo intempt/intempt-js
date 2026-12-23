@@ -6,6 +6,7 @@ import {
   getCookie,
   localIntemptPageSessionCookie,
   setCookie,
+  removeCookie,
 } from '../../../../../shared/storageHandler.ts';
 
 import { createLogger } from '../../../../../shared/logger/logger.ts';
@@ -43,6 +44,10 @@ export class PageTrackerModule {
 
   refresh() {
     this.setPageSession();
+  }
+
+  forget(): void {
+    removeCookie(this.pageSession);
   }
 
   private readonly safeStart = () => {

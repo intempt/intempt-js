@@ -422,6 +422,20 @@ function makeCoordinatorEnv() {
   return { locks, channelFactory };
 }
 
+/** A state marker: the full set each push carries, so the store shows which push won. */
+const mark = (n: number) => [
+  {
+    experienceId: `m${n}`,
+    variantKey: 'k',
+    variantId: `v${n}`,
+    control: false,
+    stored: false,
+  },
+];
+const marked = (n: number, at: number) => ({
+  [`m${n}`]: { variantKey: 'k', at },
+});
+
 describe('startSession leader tab', () => {
   it('only the leader opens the WebSocket; follower handshakes but opens no socket', async () => {
     const bus = makeBus();
@@ -464,33 +478,33 @@ describe('startSession leader tab', () => {
     connect(sock, 'jwt-1');
     pushState(sock, {
       ts: NOW + 1000,
-      segments: [2],
       assignments: [a('e1', 'k1', 'v1')],
       frequency: [{ displayableId: 'ed:e1', once: true }],
       flags: {
         'new-nav': { value: true, valueType: 'boolean', experienceId: 'e1' },
       },
     });
-    expect(F.store.get('segments')).toEqual({ ids: [2], at: NOW });
     expect(F.store.get('answers')?.e1?.variantKey).toBe('k1');
     expect(F.store.get('display')?.['ed:e1']).toEqual({ once: true });
-    expect(F.store.get('pendingSegments')).toBeNull();
     expect(F.store.get('pendingAssignments')).toBeNull();
     expect(F.store.get('pendingFrequency')).toBeNull();
     expect(F.store.get('flags')?.['new-nav']?.experienceId).toBe('e1');
     expect(L.store.get('answers')?.e1?.variantKey).toBe('k1');
     expect(leader.posted.some((m) => m.kind === 'state')).toBe(true);
 
-    pushState(sock, { ts: NOW + 1000, segments: [9] });
-    expect(F.store.get('segments')).toEqual({ ids: [2], at: NOW });
-    expect(L.store.get('segments')).toEqual({ ids: [2], at: NOW });
+    pushState(sock, { ts: NOW + 1000, assignments: mark(9) });
+    expect(F.store.get('answers')?.m9).toBeUndefined();
+    expect(L.store.get('answers')?.m9).toBeUndefined();
 
     const postedCount = leader.posted.length;
     sock.emit({
       push: {
         channel: 'sdk:src1:p',
         pub: {
-          data: { type: 'other', payload: { ts: NOW + 2000, segments: [7] } },
+          data: {
+            type: 'other',
+            payload: { ts: NOW + 2000, assignments: mark(7) },
+          },
         },
       },
     });
@@ -501,7 +515,7 @@ describe('startSession leader tab', () => {
       },
     });
     expect(leader.posted.length).toBe(postedCount);
-    expect(F.store.get('segments')).toEqual({ ids: [2], at: NOW });
+    expect(F.store.get('answers')?.m7).toBeUndefined();
     hL.stop();
     hF.stop();
   });
@@ -593,11 +607,8 @@ describe('startSession leader tab', () => {
     expect(exposeRendered('1', 'block', F.store)).toBe(false);
     expect(ff.mock.calls.length).toBe(callsBefore);
 
-    pushState(sock, { ts: NOW, segments: [5] });
-    expect(F.store.get('segments')).toEqual({
-      ids: [5],
-      at: NOW + 60_000,
-    });
+    pushState(sock, { ts: NOW, assignments: mark(5) });
+    expect(F.store.get('answers')).toEqual(marked(5, NOW + 60_000));
     hL.stop();
     hF.stop();
   });
@@ -642,16 +653,13 @@ describe('startSession leader tab', () => {
     const sock = L.sockets[0]!;
     connect(sock, 'jwt-1');
 
-    pushState(sock, { ts: NOW - 25_000, segments: [9] });
-    expect(L.store.get('segments')).toEqual({ ids: [9], at: NOW });
-    expect(F.store.get('segments')?.ids).toEqual([]);
+    pushState(sock, { ts: NOW - 25_000, assignments: mark(9) });
+    expect(L.store.get('answers')).toEqual(marked(9, NOW));
+    expect(F.store.get('answers')?.m9).toBeUndefined();
 
-    pushState(sock, { ts: NOW + 5000, segments: [10] });
-    expect(L.store.get('segments')).toEqual({ ids: [10], at: NOW });
-    expect(F.store.get('segments')).toEqual({
-      ids: [10],
-      at: NOW + 10_000,
-    });
+    pushState(sock, { ts: NOW + 5000, assignments: mark(10) });
+    expect(L.store.get('answers')).toEqual(marked(10, NOW));
+    expect(F.store.get('answers')).toEqual(marked(10, NOW + 10_000));
 
     const late = bus.create('follower');
     const C = makeTab(late, {
@@ -660,9 +668,9 @@ describe('startSession leader tab', () => {
     });
     const hC = startSession(C.deps as never);
     await flush();
-    pushState(sock, { ts: NOW + 1000, segments: [11] });
-    expect(L.store.get('segments')).toEqual({ ids: [10], at: NOW });
-    expect(C.store.get('segments')).toEqual({ ids: [11], at: NOW });
+    pushState(sock, { ts: NOW + 1000, assignments: mark(11) });
+    expect(L.store.get('answers')).toEqual(marked(10, NOW));
+    expect(C.store.get('answers')).toEqual(marked(11, NOW));
     hL.stop();
     hF.stop();
     hC.stop();
@@ -997,7 +1005,7 @@ describe('startSession leader tab', () => {
     await flush();
     const sock = L.sockets[0]!;
     connect(sock, 'jwt-1');
-    pushState(sock, { ts: NOW + 1000, segments: [1] });
+    pushState(sock, { ts: NOW + 1000, assignments: mark(1) });
     pushProject(sock, 'kill', { experienceIds: ['1'] });
     pushProject(sock, 'restore', { experienceIds: ['1'] });
     sock.closeWith(3503);
@@ -1163,9 +1171,9 @@ describe('TESTER T5b extras (real coordinator, async channel)', () => {
     expect(F.sockets).toHaveLength(0);
     pushProject(L.sockets[0]!, 'kill', { experienceIds: ['1'] });
     await wait();
-    pushState(L.sockets[0]!, { ts: NOW + 1000, segments: [4] });
+    pushState(L.sockets[0]!, { ts: NOW + 1000, assignments: mark(4) });
     await wait();
-    expect(F.store.get('segments')?.ids).toEqual([4]);
+    expect(Object.keys(F.store.get('answers') ?? {})).toEqual(['m4']);
     hL.stop();
     hF.stop();
   });

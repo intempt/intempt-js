@@ -1,7 +1,13 @@
 import { createLogger } from '../shared/logger/logger.ts';
-import type { HandshakeResponse } from './assignments.ts';
+import type { Store } from './shared/store.ts';
+import type { Assignment, HandshakeResponse } from './assignments.ts';
 import { handshake, waitForIds, type HandshakeDeps } from './handshake.ts';
-import { reconcile } from './targetingRuntime.ts';
+import {
+  hasListedExperience,
+  hasListedFlag,
+  hasRuntimePayload,
+  reconcile,
+} from './targetingRuntime.ts';
 import type { ProductIdSource } from './productId.ts';
 import {
   createCentrifugoClient,
@@ -35,6 +41,7 @@ export const AUTH_BACKOFF_MAX_MS = 300_000;
 export const AUTH_STRIKE_LIMIT = 3;
 export const WS_RETRY_START_MS = 5_000;
 export const WS_RETRY_MAX_MS = 300_000;
+const WS_BURST_MS = 5_000;
 // Only a socket up this long resets the WS retry step and the auth strikes. A bare ack must
 // not: an ack -> terminal close loop would otherwise restart at 0-5 s on every handshake.
 export const WS_RETRY_STABLE_MS = WS_RETRY_START_MS * 12;
@@ -46,6 +53,25 @@ export const WS_RETRY_STABLE_MS = WS_RETRY_START_MS * 12;
 function expiryMs(expiresAt: string | number): number {
   const v = String(expiresAt).trim();
   return /^\d+$/.test(v) ? Number(v) * 1000 : Date.parse(v);
+}
+
+interface PushData {
+  arms?: Assignment[];
+  assignments?: Assignment[];
+  flags?: object;
+}
+
+type PushSlot = 'state' | 'flags';
+
+/** Whether the loaded config already lists everything the push names. */
+function allListed(store: Store, data: PushData): boolean {
+  return (
+    hasRuntimePayload(store) &&
+    (data.arms ?? data.assignments ?? []).every((a) =>
+      hasListedExperience(store, a.experienceId),
+    ) &&
+    Object.keys(data.flags ?? {}).every((k) => hasListedFlag(store, k))
+  );
 }
 
 export interface SessionDeps extends HandshakeDeps {
@@ -97,6 +123,9 @@ export function startSession(deps: SessionDeps): SessionHandle {
   let socketProfileId: string | null = null;
   // Each cycle takes a generation; a cycle superseded by a product change drops its answer.
   let generation = 0;
+  // The identity the last handshake was sent for, set on send rather than on accept: an ids write
+  // that keeps it (a sessionId change, the logOut write without userId) needs no new answer.
+  let sent: { profileId: string; userId?: string } | null = null;
   let requestedProductId: string | null = null;
   const killedIds = new Set<string>();
   const cursor: StateCursor = { lastTs: null };
@@ -133,6 +162,23 @@ export function startSession(deps: SessionDeps): SessionHandle {
           requestConfigRefresh();
         }
       });
+  };
+
+  // The connect burst of the page's first transport only repeats what the config fetch just read.
+  let burstSource: object | null = null;
+  let burstUntil = 0;
+  const burstSeen = new Set<PushSlot>();
+  const claimBurst = (source: object, forMs: number) => {
+    if (burstSource) return;
+    burstSource = source;
+    burstUntil = now() + forMs;
+  };
+  const onPush = (source: object | null, slot: PushSlot, data: PushData) => {
+    if (source === burstSource && !burstSeen.has(slot) && now() <= burstUntil) {
+      burstSeen.add(slot);
+      if (allListed(deps.store, data)) return;
+    }
+    requestConfigRefresh();
   };
 
   const clearScheduled = () => {
@@ -192,11 +238,15 @@ export function startSession(deps: SessionDeps): SessionHandle {
     );
   };
 
-  const onState = (type: string, payload: Record<string, unknown>) => {
+  const onState = (
+    type: string,
+    payload: Record<string, unknown>,
+    source: object | null = null,
+  ) => {
     if (type !== 'state') return;
     publish({ kind: 'state', payload });
     applyState(deps.store, payload as StatePayload, now(), killedIds, cursor);
-    requestConfigRefresh();
+    onPush(source, 'state', payload as PushData);
   };
 
   const onSource = (type: string, payload: Record<string, unknown>) => {
@@ -235,7 +285,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
     const creds = res.stream!;
     const client = createCentrifugoClient({
       handlers: {
-        onState,
+        onState: (type, payload) => onState(type, payload, client),
         onSource,
         onAuthError: () => {
           if (stopped) return;
@@ -269,6 +319,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
         onConnected: () => {
           if (stopped) return;
           wsUpSince = now();
+          // WS pushes nothing on connect: only a state right after it can be the burst.
+          claimBurst(client, WS_BURST_MS);
           if (timer === null && session && ws?.connected) {
             scheduleExpiry(session);
           }
@@ -330,11 +382,13 @@ export function startSession(deps: SessionDeps): SessionHandle {
       closeWs();
       return schedule(POLL_MS);
     }
+    sent = ids;
     const result = await handshake(deps, ids, {
       // Plan 402: a reconnect/resync handshake updates the open page live (not next navigation).
       stage: false,
       productId: requestedProductId,
       killedIds,
+      isCurrent: () => gen === generation,
     });
     if (stopped || gen !== generation || result.status === 'bot') return;
     if (result.status === 'failed') {
@@ -354,10 +408,12 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (!ids) return schedule(POLL_MS);
     // Plan 402: every handshake (including expiry, reconnect and product change) updates the open
     // page live; no staged-for-next-navigation handshake remains on this path.
+    sent = ids;
     const result = await handshake(deps, ids, {
       stage: false,
       productId: requestedProductId,
       killedIds,
+      isCurrent: () => gen === generation,
     });
     if (stopped || gen !== generation || result.status === 'bot') return;
     if (result.status === 'failed') return schedule(POLL_MS);
@@ -368,6 +424,32 @@ export function startSession(deps: SessionDeps): SessionHandle {
     if (stopped || id === requestedProductId) return;
     clearScheduled();
     void cycle({ productChange: true });
+  });
+
+  // logOut drops the ids: close the old visitor's socket before it writes their answers back, and
+  // handshake again once the next event publishes new ones.
+  let forgotten = false;
+  const offIds = deps.store.subscribe('ids', (ids) => {
+    if (!ids) {
+      forgotten = true;
+      generation += 1;
+      session = null;
+      sent = null;
+      clearScheduled();
+      closeWs();
+    } else if (forgotten) {
+      forgotten = false;
+      void cycle();
+    } else if (
+      sent &&
+      (ids.profileId !== sent.profileId ||
+        (ids.userId && ids.userId !== sent.userId))
+    ) {
+      // A new profile reopens the socket (cycle closes it); an identified user needs an answer for them.
+      clearScheduled();
+      session = null;
+      void cycle();
+    }
   });
 
   const onRelay = (msg: RelayMessage) => {
@@ -388,6 +470,8 @@ export function startSession(deps: SessionDeps): SessionHandle {
       role = r;
       if (r === 'follower') closeWs();
       if (r === 'leader') {
+        // A promoted tab connects long after its config fetch: nothing it receives is initial.
+        burstSource = tab;
         clearScheduled();
         closeWs();
         void resync();
@@ -401,6 +485,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
       stopped = true;
       refreshConfigQueued = false;
       offProduct?.();
+      offIds();
       clearScheduled();
       closeWs();
       clearKilled();

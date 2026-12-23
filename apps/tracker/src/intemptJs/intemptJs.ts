@@ -20,6 +20,7 @@ import { GroupModel } from './models/group.model.ts';
 import { TrackModel } from './models/track.model.ts';
 import { RecordModel } from './models/record.model.ts';
 import { dispatchIntemptEvent } from '../shared/shared.utils.ts';
+
 import { ConsentModel } from './models/consent.model.ts';
 import { variant as registerVariantBlock } from '../modification/variant.ts';
 import {
@@ -44,6 +45,21 @@ import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
 import { authorizationHeader } from '../modification/shared/sourceAuth.ts';
 import { buildRouteUrl } from './modules/autoTracker/autoTracker.url.ts';
+
+/** Shared-store entries that belong to the current visitor. `ids` carries the identified user. */
+const VISITOR_KEYS = [
+  'ids',
+  'session',
+  'answers',
+  'answerOrder',
+  'arms',
+  'variantBodies',
+  'assignments',
+  'pendingAssignments',
+  'pendingAssignmentsFull',
+  'pendingFrequency',
+  'flags',
+] as const;
 
 const log = createLogger('Intempt');
 
@@ -524,11 +540,21 @@ export class IntemptJs extends IntemptJsGuard {
   logOut() {
     if (!this.isUserOptIn()) return;
 
-    this._autoTracker.refresh();
-
+    const eventData = new TrackModel({
+      eventTitle: 'Log Out',
+      data: {},
+      ...this._ids('Log Out'),
+    });
+    dispatchIntemptEvent('intempt:event', { event: eventData });
+    // Its listeners still read the old ids, so it goes out before they are dropped.
     dispatchIntemptEvent('intempt:logOut', {
       eventName: 'Log Out',
     });
+    this._autoTracker.forgetVisitor();
+
+    // Without cookies nothing overwrites these, and the next visitor would inherit them.
+    const store = getSharedStore();
+    for (const key of VISITOR_KEYS) store.remove(key);
   }
 
   /**

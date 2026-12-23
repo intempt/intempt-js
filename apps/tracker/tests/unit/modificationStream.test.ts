@@ -3,7 +3,15 @@ import { startSession } from '../../src/modification/stream.ts';
 import { resetLogger } from '../../src/shared/logger/logger.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
 
+const sessions: Array<{ stop(): void }> = [];
+function start(deps: Parameters<typeof startSession>[0]) {
+  const h = startSession(deps);
+  sessions.push(h);
+  return h;
+}
+
 afterEach(() => {
+  for (const s of sessions.splice(0)) s.stop();
   resetLogger();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -163,7 +171,7 @@ describe('startSession', () => {
   it('opens the WebSocket from the handshake stream field and no /stream request', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(1);
     expect(t.sockets[0]!.url).toBe(URL0);
@@ -176,7 +184,7 @@ describe('startSession', () => {
   it('re-handshakes at once when a 4401 arrives on a token older than 30 s', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     t.clock.t += 31_000;
     t.sockets[0]!.closeWith(4401);
@@ -200,7 +208,7 @@ describe('startSession', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify(first)))
       .mockResolvedValueOnce(new Response(JSON.stringify(second)));
     const t = base(f as unknown as typeof fetch);
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     expect(t.store.get('answers')?.e1?.variantKey).toBe('k1');
     const sock = t.sockets[0]!;
@@ -231,7 +239,7 @@ describe('startSession', () => {
         ),
     );
     const t = base(f as unknown as typeof fetch);
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(0);
     expect(t.timers).toHaveLength(0);
@@ -240,7 +248,7 @@ describe('startSession', () => {
   it('polls again when the handshake fails', async () => {
     const f = vi.fn(async () => new Response('', { status: 503 }));
     const t = base(f as unknown as typeof fetch);
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(0);
     expect(t.timers).toHaveLength(1);
@@ -249,7 +257,7 @@ describe('startSession', () => {
   it('stop closes the socket', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     h.stop();
     expect(t.sockets[0]!.closed).toBe(true);
@@ -258,7 +266,7 @@ describe('startSession', () => {
   it('a socket close after stop schedules nothing', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     const before = t.timers.length;
@@ -270,7 +278,7 @@ describe('startSession', () => {
   it('stop before the ids arrive makes no request', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
-    startSession(t.deps).stop();
+    start(t.deps).stop();
     await flush();
     expect(f).not.toHaveBeenCalled();
     expect(t.sockets).toHaveLength(0);
@@ -280,7 +288,7 @@ describe('startSession', () => {
     let release: (r: Response) => void = () => {};
     const f = vi.fn(() => new Promise<Response>((r) => (release = r)));
     const t = base(f as unknown as typeof fetch);
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
     h.stop();
@@ -296,7 +304,7 @@ describe('startSession', () => {
     const t = base(f as unknown as typeof fetch, {
       clearTimer: (id: unknown) => cleared.push(id),
     });
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     h.stop();
     // The socket's 5 s connect timer and the pending expiry timer are both live at stop.
@@ -319,7 +327,7 @@ describe('startSession', () => {
     const b = base(bot as unknown as typeof fetch, {
       clearTimer: (id: unknown) => none.push(id),
     });
-    const hb = startSession(b.deps);
+    const hb = start(b.deps);
     await flush();
     hb.stop();
     expect(none).toEqual([]);
@@ -331,7 +339,7 @@ describe('startSession', () => {
     const t = base(f as unknown as typeof fetch, {
       clearTimer: (id: unknown) => cleared.push(id),
     });
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     const connectTimer = t.timers.find((x) => x.ms === 5_000)!;
     const expiry = t.timers.find((x) => x.ms !== 5_000)!;
@@ -343,7 +351,7 @@ describe('startSession', () => {
     let optedIn = false;
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch, { isOptedIn: () => optedIn });
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     expect(f).not.toHaveBeenCalled();
     expect(t.sockets).toHaveLength(0);
@@ -358,7 +366,7 @@ describe('startSession', () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
     t.store.remove('ids');
-    startSession(t.deps);
+    start(t.deps);
     await vi.advanceTimersByTimeAsync(5000);
     expect(f).not.toHaveBeenCalled();
     expect(t.timers.map((x) => x.ms)).toEqual([60_000]);
@@ -372,7 +380,7 @@ describe('startSession', () => {
       setTimer: undefined,
       clearTimer: undefined,
     });
-    const h = startSession(t.deps);
+    const h = start(t.deps);
     await flush();
     expect(t.sockets).toHaveLength(1);
     const i = set.mock.calls.findIndex((c) => (c[1] as number) > 100_000);
@@ -386,7 +394,7 @@ describe('startSession', () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
     t.productId.set('p1');
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(JSON.parse(init.body as string).productId).toBe('p1');
@@ -396,7 +404,7 @@ describe('startSession', () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
     t.productId.set('p1');
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
 
@@ -426,7 +434,7 @@ describe('startSession', () => {
     });
     const t = base(f as unknown as typeof fetch);
     t.productId.set('p1');
-    startSession(t.deps);
+    start(t.deps);
     t.productId.set('p2');
     await new Promise((r) => setTimeout(r, 30));
     // The p1 cycle is superseded, so one socket exists: the p2 one, open and not closed.
@@ -443,7 +451,7 @@ describe('startSession', () => {
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch);
     t.productId.set('p1');
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     const key = 'intempt:v1:productId';
     const value = JSON.stringify('p2');
@@ -453,6 +461,141 @@ describe('startSession', () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(1);
     expect(t.sockets[0]!.closed).toBe(false);
+  });
+
+  // The identity the answer was made for is what re-handshakes, not the ids write itself.
+  const heldAnswer = () => {
+    let release!: (r: Response) => void;
+    const response = new Promise<Response>((r) => {
+      release = r;
+    });
+    return { response, release };
+  };
+  const bodyAt = (f: unknown, call: number) =>
+    JSON.parse(
+      (f as { mock: { calls: Array<[string, RequestInit]> } }).mock.calls[
+        call
+      ]![1].body as string,
+    );
+
+  it('identify with a new userId handshakes again with the userId (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    start(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(bodyAt(f, 1).identification.userId).toBe('u1');
+  });
+
+  it('an answer still in flight when the identity changes is dropped (C2-IDENTIFY)', async () => {
+    const held1 = heldAnswer();
+    const f = vi
+      .fn()
+      .mockReturnValueOnce(held1.response)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ...ok,
+            token: 'sess2',
+            assignments: [a('e1', 'k2', 'v2')],
+          }),
+        ),
+      );
+    const t = base(f as unknown as typeof fetch);
+    start(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    held1.release(
+      new Response(
+        JSON.stringify({
+          ...ok,
+          token: 'sess1',
+          assignments: [a('e1', 'k1', 'v1')],
+        }),
+      ),
+    );
+    await flush();
+    expect(t.store.get('answers')?.e1?.variantKey).toBe('k2');
+    expect(t.store.get('session')?.token).toBe('sess2');
+  });
+
+  it('a profileId change with no logOut re-handshakes (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    start(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p2', sessionId: 's' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(bodyAt(f, 1).identification.profileId).toBe('p2');
+  });
+
+  it('identify repeating the same identity, or a sessionId-only write, sends no handshake (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    start(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    await flush();
+    t.store.set('ids', { profileId: 'p', sessionId: 's2', userId: 'u1' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('the logOut ids write (same profile, no userId) and its removal send no handshake (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    start(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.remove('ids');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sessionId-only write while an identified handshake is held sends no second request (C2-IDENTIFY)', async () => {
+    const held1 = heldAnswer();
+    const f = vi.fn().mockReturnValueOnce(held1.response);
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    start(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p', sessionId: 's2', userId: 'u1' });
+    await flush();
+    held1.release(new Response(JSON.stringify(ok)));
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('logOut then a new visitor handshakes once for the new profile (C2-IDENTIFY)', async () => {
+    const f = vi.fn(async () => new Response(JSON.stringify(ok)));
+    const t = base(f as unknown as typeof fetch);
+    t.store.set('ids', { profileId: 'p', sessionId: 's', userId: 'u1' });
+    start(t.deps);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.remove('ids');
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    t.store.set('ids', { profileId: 'p2', sessionId: 's3' });
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(bodyAt(f, 1).identification.profileId).toBe('p2');
+    expect(bodyAt(f, 1).identification.userId).toBeUndefined();
   });
 
   it('refetches the CDN config on kill and restore pushes, coalescing overlapping refreshes', async () => {
@@ -465,7 +608,7 @@ describe('startSession', () => {
     );
     const f = vi.fn(async () => new Response(JSON.stringify(ok)));
     const t = base(f as unknown as typeof fetch, { refreshConfig });
-    startSession(t.deps);
+    start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
     connect(sock);

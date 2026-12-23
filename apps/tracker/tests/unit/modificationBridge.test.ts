@@ -115,6 +115,8 @@ describe('startExposureSender', () => {
   it('holds an exposure raised before the handshake and sends it once the session is stored (CJS-EXPOSE2)', async () => {
     const store = createStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('answers', { e1: { variantKey: 'k', at: 0 } });
+    store.set('arms', { e1: 'v' });
     const f = vi.fn(async () => new Response(null, { status: 204 }));
     stop = startExposureSender({
       store,
@@ -139,6 +141,100 @@ describe('startExposureSender', () => {
     );
     expect(body.exposures).toHaveLength(1);
     expect(body.exposures[0].experienceId).toBe('e1');
+  });
+
+  // A block released from stored answers (arm A) is held until the handshake stores the session.
+  const heldArmA = () => {
+    const store = createStore();
+    store.set('ids', { profileId: 'p', sessionId: 's' });
+    store.set('answers', { e1: { variantKey: 'A', at: 0 } });
+    store.set('arms', { e1: 'a' });
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+      now: () => 42,
+    });
+    dispatchExposure({
+      experienceId: 'e1',
+      variantKey: 'A',
+      variantId: 'a',
+      source: 'block',
+    });
+    return { store, f };
+  };
+  const exposuresSent = (f: { mock: { calls: unknown[] } }) =>
+    f.mock.calls.flatMap(
+      (c) =>
+        JSON.parse((c as [string, RequestInit])[1].body as string)
+          .exposures as { experienceId: string; variantKey: string | null }[],
+    );
+
+  it('does not send a held arm the handshake replaced in the same block (FIX-EXP-1347)', async () => {
+    const { store, f } = heldArmA();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).not.toHaveBeenCalled();
+    store.set('session', { token: 'sess', expiresAt: 'x', clientToken: SHORT });
+    store.set('answers', { e1: { variantKey: 'B', at: 1 } });
+    store.set('arms', { e1: 'b' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(exposuresSent(f)).toEqual([]);
+  });
+
+  it('sends a held arm once when the handshake keeps the same arm (FIX-EXP-1347)', async () => {
+    const { store, f } = heldArmA();
+    await vi.advanceTimersByTimeAsync(100);
+    store.set('session', { token: 'sess', expiresAt: 'x', clientToken: SHORT });
+    store.set('answers', { e1: { variantKey: 'A', at: 1 } });
+    store.set('arms', { e1: 'a' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(exposuresSent(f)).toEqual([
+      expect.objectContaining({ experienceId: 'e1', variantKey: 'A' }),
+    ]);
+  });
+
+  // Written by another store instance, as a previous view would have left it.
+  const leftByPreviousView = () => {
+    createStore().set('session', {
+      token: 'T0',
+      expiresAt: 'x',
+      clientToken: SHORT,
+    });
+    const f = setup({ handshake: false });
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+    return f;
+  };
+  const tokenOf = (f: ReturnType<typeof setup>) =>
+    (f.mock.calls[0] as unknown as [string, RequestInit])[1].headers as Record<
+      string,
+      string
+    >;
+
+  it("exposure waits for this load's token", async () => {
+    localStorage.clear();
+    const f = leftByPreviousView();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f).not.toHaveBeenCalled();
+    createStore().set('session', {
+      token: 'T1',
+      expiresAt: 'x',
+      clientToken: SHORT,
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(tokenOf(f)['X-Intempt-Session']).toBe('T1');
+  });
+
+  it('timeout falls back to the stored session', async () => {
+    localStorage.clear();
+    const f = leftByPreviousView();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(f).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(tokenOf(f)['X-Intempt-Session']).toBe('T0');
   });
 
   it('sends nothing after opt-out, even once the session exists', async () => {
@@ -253,5 +349,32 @@ describe('createProductViewTracker', () => {
     store.set('pagePatterns', patterns);
     t.onNewPage();
     expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('startExposureSender after logOut (P16)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("drops the old visitor's held exposures", async () => {
+    localStorage.clear();
+    const store = createStore();
+    store.set('ids', { profileId: 'old', sessionId: 's' });
+    const f = vi.fn(async () => new Response(null, { status: 204 }));
+    const stop = startExposureSender({
+      store,
+      api: 'https://api.test/v1',
+      isOptedIn: () => true,
+      fetchImpl: f as unknown as typeof fetch,
+    });
+    dispatchExposure({ experienceId: 'e1', variantKey: null, source: 'block' });
+
+    store.remove('ids');
+    store.set('ids', { profileId: 'new', sessionId: 's2' });
+    store.set('session', { token: 't', expiresAt: 'x', clientToken: SHORT });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(f).not.toHaveBeenCalled();
+    stop();
   });
 });

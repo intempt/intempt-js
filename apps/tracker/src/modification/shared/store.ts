@@ -116,7 +116,6 @@ export interface StoreKeys {
   contract: { v: number };
   ids: { profileId: string; sessionId: string; userId?: string };
   consent: { optIn: boolean; dnt: boolean };
-  segments: { ids: number[]; at: number };
   answers: Record<string, { variantKey: string | null; at: number }>;
   arms: Record<string, string>;
   display: Record<string, { once?: boolean; visit?: string }>;
@@ -151,7 +150,6 @@ export interface StoreKeys {
    * persisted pending) means a partial delta (bridge adopt): promotion merges.
    */
   pendingAssignmentsFull: boolean;
-  pendingSegments: { ids: number[]; at: number };
   pendingFrequency: FrequencySeed[];
   pendingTimezone: string;
   /** Project timezone from the handshake (decision 134); payload orgTimezone is only fallback. */
@@ -168,6 +166,8 @@ export interface Store {
   readonly active: boolean;
   get<K extends StoreKey>(key: K): StoreKeys[K] | null;
   set<K extends StoreKey>(key: K, value: StoreKeys[K]): void;
+  /** Written since this page loaded (any bundle or tab), not only left in storage by a previous view. */
+  writtenThisLoad(key: StoreKey): boolean;
   remove(key: StoreKey): void;
   subscribe<K extends StoreKey>(
     key: K,
@@ -234,7 +234,10 @@ export function createStore(options: StoreOptions = {}): Store {
     }
   };
 
+  const written = new Set<string>();
+
   const notify = (name: string, value: unknown) => {
+    if (value !== null) written.add(name);
     listeners.get(name)?.forEach((cb) => {
       try {
         cb(value);
@@ -329,6 +332,9 @@ export function createStore(options: StoreOptions = {}): Store {
         return;
       }
       publish(key, null);
+    },
+    writtenThisLoad(key) {
+      return written.has(key);
     },
     subscribe(key, cb) {
       let set = listeners.get(key);

@@ -117,8 +117,9 @@ export class TokenFlags {
       detail.variationId = served.variationId;
       // The read is the render: the caller is using the value now (plan.md item 95). `all()` hands
       // back a plain object, so it cannot tell which values get used and records nothing.
-      if (!options?.disableExposure && !this.exposed.has(key)) {
-        this.exposed.add(key);
+      const exposure = `${served.variationId}:${key}`;
+      if (!options?.disableExposure && !this.exposed.has(exposure)) {
+        this.exposed.add(exposure);
         dispatchExposure({
           kind: 'flag',
           flagKey: key,
