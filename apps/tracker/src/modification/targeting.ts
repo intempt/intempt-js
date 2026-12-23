@@ -138,7 +138,7 @@ export function matchesUrl(conditions: string[], url: string): boolean {
 }
 
 export function matchesTargeting(
-  t: TargetingFields,
+  t: Omit<TargetingFields, 'segmentId'>,
   ctx: TargetingContext,
 ): boolean {
   if (t.device && t.device !== 'all' && t.device !== ctx.device) return false;
