@@ -512,10 +512,11 @@ function entryBody(
   entry: EffectiveVariantBody,
 ): VariantBody | null {
   if (entry.productScoped) {
-    return productBodyFor(
-      experienceId,
-      store.get('assignments')?.[experienceId],
-    );
+    // A preview (or fall-through) can show another arm than the record's: its body is not this one.
+    const record = store.get('assignments')?.[experienceId];
+    return record?.variantKey === entry.variantKey
+      ? productBodyFor(experienceId, record)
+      : null;
   }
   return isVariantBodyObject(entry.body) ? entry.body : null;
 }

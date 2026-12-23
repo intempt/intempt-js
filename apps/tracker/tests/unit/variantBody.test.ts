@@ -677,6 +677,27 @@ describe('variant body read + live apply', () => {
     );
   });
 
+  it('a product-scoped preview of an arm other than the served one shows no body', async () => {
+    pageWithParent();
+    handshake([
+      assignment('e1', 'k1', {
+        body: insertionBody('<b id="product-body">product</b>'),
+        selectorName: 'hero',
+        productScoped: true,
+      }),
+    ]);
+    window.__intemptPreview = { experienceId: 'e1', variantKey: 'k2' };
+    try {
+      reconcile(store);
+      expect(await readVariantBody(store, 'e1', 'fallback')).toBe('fallback');
+      expect(applyVariantNow(store, 'e1')).toBe('unavailable');
+      expect(document.getElementById('product-body')).toBeNull();
+      expect(exposures).toHaveLength(0);
+    } finally {
+      delete window.__intemptPreview;
+    }
+  });
+
   it('enforces the total body cap across one assignment set', () => {
     const big = { text: 'x'.repeat(60 * 1024) };
     const assignments = Array.from({ length: 9 }, (_, i) =>
