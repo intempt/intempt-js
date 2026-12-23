@@ -149,6 +149,7 @@ describe('loadDomainPayload (index, then experience files in parallel)', () => {
       orgTimezone: 'UTC',
       generatedAt: '2026-12-10T00:00:00Z',
       experiences: [E1, E2],
+      experienceVersions: { e1: '2' },
       pagePatterns: [],
       flags: [{ kind: 'flag', key: 'f', valueType: 'boolean' }],
     });

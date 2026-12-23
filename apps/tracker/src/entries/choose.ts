@@ -148,11 +148,12 @@ export async function init({
       }
     }
     const resolvedCdnHost = resolveCdnHost(cdnHost, EnvConfig.getCdnLink());
-    const load = () =>
+    const load = (previous?: DomainPayload) =>
       loadDomainPayload({
         token,
         cdnHost: resolvedCdnHost,
         fetchConfig: fetchJsonConfig,
+        previous,
       });
     const body: unknown = payload ?? (await load());
     if (!isDomainPayload(body)) {
@@ -171,7 +172,7 @@ export async function init({
     resetTargetingRuntime(store);
     applyPayloadMetadata(store, body);
     const refreshConfig = async (): Promise<void> => {
-      const next = await load();
+      const next = await load(loaded ?? undefined);
       if (disposed || !isDomainPayload(next)) return;
       loaded = next;
       setSegmentGated(payloadIsSegmentGated(next));
