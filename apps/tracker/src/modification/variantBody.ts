@@ -1,6 +1,7 @@
 import { exposeRendered } from './exposure.ts';
 import type { EffectiveVariantBody, Store } from './shared/store.ts';
 import { hasVariantCodeOwner, onVariantOwnerChange } from './variant.ts';
+import { productBodyFor } from './productBody.ts';
 import {
   bodyHashOf,
   isVariantBodyObject,
@@ -504,13 +505,29 @@ function findEntry(
   return null;
 }
 
+/** A product-scoped entry carries no body (JS-97); its body is this tab's own, from productBody.ts. */
+function entryBody(
+  store: Store,
+  experienceId: string,
+  entry: EffectiveVariantBody,
+): VariantBody | null {
+  if (entry.productScoped) {
+    return productBodyFor(
+      experienceId,
+      store.get('assignments')?.[experienceId],
+    );
+  }
+  return isVariantBodyObject(entry.body) ? entry.body : null;
+}
+
 function bodyForEntry(
+  store: Store,
   experienceId: string,
   entry: EffectiveVariantBody,
 ): VariantBody | null {
   if (hasVariantCodeOwner(experienceId)) return null;
   if (entry.control) return null;
-  return isVariantBodyObject(entry.body) ? entry.body : null;
+  return entryBody(store, experienceId, entry);
 }
 
 function removeApplied(state: ControllerState, experienceId: string): void {
@@ -546,7 +563,7 @@ function applyEntry(
   entry: EffectiveVariantBody,
 ): boolean {
   const armKey = armKeyOf(entry);
-  const body = bodyForEntry(experienceId, entry);
+  const body = bodyForEntry(store, experienceId, entry);
   const bodyHash = bodyHashOf(body);
   const previous = state.applied.get(experienceId);
   if (
@@ -601,7 +618,7 @@ function desiredEntries(store: Store): DesiredEntry[] {
   for (const id of ids) {
     const entry = bodies[id];
     if (!entry) continue;
-    const body = bodyForEntry(id, entry);
+    const body = bodyForEntry(store, id, entry);
     if (!body) continue;
     desired.push({
       id,
@@ -724,8 +741,9 @@ export async function readVariantBody<T = unknown>(
   await waitForVariantBodies(store);
   const found = findEntry(store, nameOrId);
   if (!found || found.entry.control) return fallback;
-  if (!isVariantBodyObject(found.entry.body)) return fallback;
-  return found.entry.body;
+  const body = entryBody(store, found.id, found.entry);
+  if (!body) return fallback;
+  return body;
 }
 
 export type ApplyVariantStatus = 'applied' | 'control' | 'unavailable';
@@ -750,8 +768,9 @@ export function applyVariantNow(
     applyEntry(store, state, found.id, found.entry);
     return 'control';
   }
-  if (!isVariantBodyObject(found.entry.body)) return 'unavailable';
-  if (!Array.isArray(found.entry.body.changes)) return 'unavailable';
+  const body = entryBody(store, found.id, found.entry);
+  if (!body) return 'unavailable';
+  if (!Array.isArray(body.changes)) return 'unavailable';
   const applied = applyEntry(store, state, found.id, found.entry);
   const current = state.applied.get(found.id);
   if (applied) return 'applied';

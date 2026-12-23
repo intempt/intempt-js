@@ -21,6 +21,7 @@ import {
   variant,
 } from '../../src/modification/variant.ts';
 import { resetExposureDedupe } from '../../src/modification/exposure.ts';
+import { productBodyFor } from '../../src/modification/productBody.ts';
 import {
   EXPOSURE_EVENT,
   listen,
@@ -609,7 +610,7 @@ describe('variant body read + live apply', () => {
     expect(document.getElementById('product-body')?.textContent).toBe(
       'product',
     );
-    expect(store.get('assignments')?.e1?.body).toEqual(
+    expect(productBodyFor('e1', store.get('assignments')?.e1)).toEqual(
       insertionBody('<b id="product-body">product</b>'),
     );
 
@@ -631,7 +632,7 @@ describe('variant body read + live apply', () => {
       'product',
     );
     expect(document.getElementById('product-free')).toBeNull();
-    expect(store.get('assignments')?.e1?.body).toEqual(
+    expect(productBodyFor('e1', store.get('assignments')?.e1)).toEqual(
       insertionBody('<b id="product-body">product</b>'),
     );
 

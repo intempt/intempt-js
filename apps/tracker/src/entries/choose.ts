@@ -6,6 +6,7 @@ import {
   resolveCdnHost,
 } from '../modification/shared/configUrl.ts';
 import { getSharedStore } from '../modification/shared/store.ts';
+import { clearProductBodies } from '../modification/productBody.ts';
 import {
   payloadIsSegmentGated,
   setSegmentGated,
@@ -139,6 +140,7 @@ export async function init({
       ] as const) {
         store.remove(key);
       }
+      clearProductBodies();
       // A preview is the author's own request and sends nothing: render that experience only.
       if (!readPreview()?.experienceId) {
         session?.stop();

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handshake, waitForIds } from '../../src/modification/handshake.ts';
+import { productBodyFor } from '../../src/modification/productBody.ts';
 import {
   configureLogger,
   resetLogger,
@@ -200,9 +201,13 @@ describe('handshake', () => {
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
 
     await handshake(d, ids);
-    expect(store.get('assignments')?.e1?.body).toEqual({ name: 'Maya' });
+    // JS-97: a product body is held in this tab, not in the shared 'assignments' / 'variantBodies'.
+    expect(store.get('assignments')?.e1?.body).toBeUndefined();
+    expect(productBodyFor('e1', store.get('assignments')?.e1)).toEqual({
+      name: 'Maya',
+    });
     expect(store.get('assignments')?.e1?.selectorName).toBe('hero');
-    expect(store.get('variantBodies')?.e1?.body).toEqual({ name: 'Maya' });
+    expect(store.get('variantBodies')?.e1?.body).toBeNull();
     expect(store.get('variantBodies')?.e1?.selectorName).toBe('hero');
     expect(store.get('variantBodies')?.e1?.productScoped).toBe(true);
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');

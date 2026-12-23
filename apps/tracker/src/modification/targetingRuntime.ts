@@ -10,7 +10,12 @@ import type {
   Store,
   StoreKeys,
 } from './shared/store.ts';
-import { isVariantBodyObject, type VariantBody } from './variantBodyLimits.ts';
+import type { VariantBody } from './variantBodyLimits.ts';
+import {
+  bodyOfRecord,
+  promoteStagedBody,
+  storeRecords,
+} from './productBody.ts';
 import { modificationDevice } from './device.ts';
 import { readPreview } from './shared/preview.ts';
 import { shouldDisplay, markDisplayed } from './frequency.ts';
@@ -207,7 +212,7 @@ export function pruneToPayload(store: Store): void {
     for (const id in records) {
       if (hasListedExperience(store, id)) kept[id] = records[id]!;
     }
-    store.set(key, kept);
+    storeRecords(store, key, kept);
   }
   const flags = store.get('flags');
   if (flags) {
@@ -289,7 +294,7 @@ export function seedFromStoredAnswers(store: Store): void {
       at: answer.at,
     };
   }
-  store.set('assignments', raw);
+  storeRecords(store, 'assignments', raw);
 }
 
 /**
@@ -310,7 +315,7 @@ export function promotePending(store: Store): boolean {
         : { ...(store.get('assignments') ?? {}) };
     for (const [id, assignment] of Object.entries(pending)) {
       const experienceId = String(assignment.experienceId ?? id);
-      raw[experienceId] = {
+      const record: RawAssignment = {
         ...assignment,
         experienceId,
         variantId:
@@ -318,8 +323,10 @@ export function promotePending(store: Store): boolean {
             ? null
             : String(assignment.variantId),
       };
+      promoteStagedBody(experienceId, record);
+      raw[experienceId] = record;
     }
-    store.set('assignments', raw);
+    storeRecords(store, 'assignments', raw);
     store.remove('pendingAssignments');
     store.remove('pendingAssignmentsFull');
     changed = true;
@@ -513,10 +520,7 @@ export function reconcile(
         ? null
         : String(raw.variantId);
     if (!payload) {
-      const body =
-        raw.variantKey !== null && raw.body && isVariantBodyObject(raw.body)
-          ? raw.body
-          : null;
+      const body = raw.variantKey !== null ? bodyOfRecord(id, raw) : null;
       candidates.push({
         id,
         priority: raw.priority ?? null,
@@ -524,7 +528,7 @@ export function reconcile(
         variantId: raw.variantKey !== null ? rawVariantId : null,
         body,
         selectorName: raw.selectorName ?? null,
-        productScoped: raw.productScoped === true && body !== null,
+        productScoped: raw.productScoped === true,
       });
       continue;
     }
@@ -587,11 +591,8 @@ export function reconcile(
     // Row 61 / MAP-BODY-61-R1 4.7: one rendered body for the served arm; a served arm that does
     // not apply here resolves to control above and never carries a body.
     const body =
-      effectiveKey !== null &&
-      effectiveKey === raw.variantKey &&
-      raw.body &&
-      isVariantBodyObject(raw.body)
-        ? raw.body
+      effectiveKey !== null && effectiveKey === raw.variantKey
+        ? bodyOfRecord(id, raw)
         : null;
     candidates.push({
       id,
@@ -604,7 +605,7 @@ export function reconcile(
           : null,
       body,
       selectorName: raw.selectorName ?? null,
-      productScoped: raw.productScoped === true && body !== null,
+      productScoped: raw.productScoped === true,
     });
   }
 
@@ -614,11 +615,8 @@ export function reconcile(
     const raw = rawMap[id];
     const exp = payload ? findExperience(payload, id) : undefined;
     const previewBody =
-      raw &&
-      raw.variantKey === preview.variantKey &&
-      raw.body &&
-      isVariantBodyObject(raw.body)
-        ? raw.body
+      raw && raw.variantKey === preview.variantKey
+        ? bodyOfRecord(id, raw)
         : null;
     const forced: Candidate = {
       id,
@@ -630,7 +628,7 @@ export function reconcile(
           : String(raw.variantId),
       body: previewBody,
       selectorName: raw?.selectorName ?? null,
-      productScoped: raw?.productScoped === true && previewBody !== null,
+      productScoped: raw?.productScoped === true,
     };
     const index = candidates.findIndex((c) => c.id === id);
     if (index >= 0) candidates[index] = forced;
@@ -644,8 +642,9 @@ export function reconcile(
   for (const c of candidates) {
     answers[c.id] = c.answer;
     if (c.variantId) arms[c.id] = c.variantId;
+    // A product-scoped body is read from this tab's map (variantBody.ts entryBody), never shared.
     variantBodies[c.id] = {
-      body: c.body ?? null,
+      body: c.productScoped ? null : (c.body ?? null),
       variantKey: c.answer.variantKey,
       variantId: c.variantId,
       control: c.answer.variantKey === null,

@@ -44,6 +44,7 @@ import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
 import { authorizationHeader } from '../modification/shared/sourceAuth.ts';
+import { clearProductBodies } from '../modification/productBody.ts';
 import { buildRouteUrl } from './modules/autoTracker/autoTracker.url.ts';
 
 /** Shared-store entries that belong to the current visitor. `ids` carries the identified user. */
@@ -555,6 +556,7 @@ export class IntemptJs extends IntemptJsGuard {
     // Without cookies nothing overwrites these, and the next visitor would inherit them.
     const store = getSharedStore();
     for (const key of VISITOR_KEYS) store.remove(key);
+    clearProductBodies();
   }
 
   /**
