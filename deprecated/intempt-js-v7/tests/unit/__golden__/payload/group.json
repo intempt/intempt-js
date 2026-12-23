@@ -1,0 +1,21 @@
+{
+  "track": [
+    {
+      "name": "Joined Org",
+      "type": "group",
+      "payload": [
+        {
+          "eventId": "<eventId>",
+          "timestamp": "<timestamp>",
+          "profileId": "<profileId>",
+          "sessionId": "<sessionId>",
+          "pageId": "<pageId>",
+          "accountId": "acct-3",
+          "accountAttributes": {
+            "tier": "gold"
+          }
+        }
+      ]
+    }
+  ]
+}

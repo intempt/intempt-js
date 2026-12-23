@@ -1,0 +1,59 @@
+{
+  "name": "intemptjs",
+  "version": "7.0.2",
+  "description": "Intempt JS SDK (deprecated v7) — event tracking and identity for the browser. Kept for customers still loading the old CDN bundle.",
+  "keywords": [
+    "intempt",
+    "analytics",
+    "event-tracking",
+    "identity",
+    "browser",
+    "sdk",
+    "deprecated"
+  ],
+  "homepage": "https://github.com/intempt/intempt-js#readme",
+  "bugs": {
+    "url": "https://github.com/intempt/intempt-js/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/intempt/intempt-js.git"
+  },
+  "license": "MIT",
+  "author": "Intempt",
+  "type": "module",
+  "browser": "./dist/intempt.min.js",
+  "unpkg": "./dist/intempt.min.js",
+  "jsdelivr": "./dist/intempt.min.js",
+  "files": [
+    "dist",
+    "README.md",
+    "USAGE.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc && vite build --mode production --minify",
+    "build:staging": "tsc && vite build --mode staging --minify false",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "scan:secrets": "node scripts/scanBundleSecrets.js"
+  },
+  "overrides": {
+    "qs": "^6.16.0"
+  },
+  "devDependencies": {
+    "@rollup/plugin-terser": "^1.0.0",
+    "@types/node": "^20.12.5",
+    "@types/web": "^0.0.142",
+    "fake-indexeddb": "^6.2.5",
+    "jsdom": "^30.0.1",
+    "terser": "^5.44.1",
+    "typescript": "^5.4.4",
+    "vite": "^6.4.3",
+    "vitest": "^4.1.12"
+  },
+  "private": true
+}
