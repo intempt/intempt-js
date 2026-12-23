@@ -1,0 +1,18 @@
+{
+  "track": [
+    {
+      "name": "Identify",
+      "type": "identify",
+      "payload": [
+        {
+          "eventId": "<eventId>",
+          "timestamp": "<timestamp>",
+          "profileId": "<profileId>",
+          "sessionId": "<sessionId>",
+          "pageId": "<pageId>",
+          "userId": "user-9"
+        }
+      ]
+    }
+  ]
+}

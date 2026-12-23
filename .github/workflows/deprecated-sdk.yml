@@ -1,0 +1,146 @@
+name: Deprecated SDK (v7 CDN bundle)
+
+on:
+  pull_request:
+    paths:
+      - 'deprecated/**'
+      - '.github/workflows/deprecated-sdk.yml'
+  push:
+    paths:
+      - 'deprecated/**'
+      - '.github/workflows/deprecated-sdk.yml'
+  # The only way to publish. A push or pull request never reaches the publish job.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: deprecated/intempt-js-v7
+
+jobs:
+  check:
+    runs-on: intempt-ubuntu-github-runner
+    strategy:
+      matrix:
+        node-version: [22.x]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: deprecated/intempt-js-v7/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Build production
+        run: npm run build
+
+      - name: Check reserved words in bundle
+        run: node scripts/checkReservedWords.js
+
+      - name: Scan bundle for secrets
+        run: node scripts/scanBundleSecrets.js
+
+  publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
+    # One CDN publish at a time per target, never cancelled half way: the object and its
+    # manifest must come from the same build.
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'cdn-production' || 'cdn-staging' }}
+      cancel-in-progress: false
+    runs-on: intempt-ubuntu-github-runner
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      matrix:
+        node-version: [22.x]
+    env:
+      AWS_REGION: 'us-east-1'
+      AWS_S3_ROLE_NAME: 'IntemptJSDeployer'
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Select target
+        id: target
+        run: |
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            {
+              echo "build=build"
+              echo "role=arn:aws:iam::253548970387:role/GithubActionsIntemptJSDeployer"
+              echo "bucket=253548970387.cdn.intempt.com"
+              echo "distribution=E1E1XM6MRZKA1G"
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "build=build:staging"
+              echo "role=arn:aws:iam::763337247345:role/GithubActionsIntemptJSDeployer"
+              echo "bucket=763337247345.cdn.staging.intempt.com"
+              echo "distribution=E1M3V1CTHTDI4U"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+          cache-dependency-path: deprecated/intempt-js-v7/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run ${{ steps.target.outputs.build }}
+
+      - name: Check reserved words in bundle
+        run: node scripts/checkReservedWords.js
+
+      # Scans the same dist/intempt.min.js that publish-cdn.sh uploads, for both targets.
+      - name: Scan bundle for secrets
+        run: node scripts/scanBundleSecrets.js
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@ffc08eae7350b1061d7de219e2135c75561fb680 # master
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: ${{ steps.target.outputs.role }}
+          role-session-name: ${{ env.AWS_S3_ROLE_NAME }}
+
+      # Writes v1/intempt.min.js and v1/intempt.min.js.manifest.json only; the root legacy key is never written.
+      - name: Upload intempt.min.js and sha256 manifest
+        env:
+          BUCKET: ${{ steps.target.outputs.bucket }}
+        run: scripts/publish-cdn.sh "$BUCKET" false
+
+      - name: Keep the published bundle and manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cdn-deprecated-${{ github.sha }}
+          path: |
+            deprecated/intempt-js-v7/dist/intempt.min.js
+            deprecated/intempt-js-v7/dist-manifest/intempt.min.js.manifest.json
+          retention-days: 90
+
+      # Only the two keys this SDK serves. A /* invalidation would also flush unrelated objects.
+      - name: Invalidate the served keys
+        env:
+          DISTRIBUTION: ${{ steps.target.outputs.distribution }}
+        run: >
+          aws cloudfront create-invalidation
+          --distribution-id "$DISTRIBUTION"
+          --paths /v1/intempt.min.js /v1/intempt.min.js.manifest.json
