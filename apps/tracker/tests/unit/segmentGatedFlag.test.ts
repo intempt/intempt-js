@@ -100,6 +100,15 @@ describe('choose sets the page segment gate', () => {
     expect(isSegmentGated()).toBe(true);
   });
 
+  it('a segmentIds pair gates the page when segmentId is -1', async () => {
+    const pairOnly = {
+      ...experience(-1),
+      segmentIds: [4, 9],
+    } as unknown as ReturnType<typeof experience>;
+    await initWith(payload([pairOnly]));
+    expect(isSegmentGated()).toBe(true);
+  });
+
   it('is false when every segmentId is -1 (all visitors)', async () => {
     await initWith(payload([experience(-1, [-1, -1])]));
     expect(isSegmentGated()).toBe(false);
