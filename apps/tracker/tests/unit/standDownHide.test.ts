@@ -12,6 +12,7 @@ import {
 } from '../../src/entries/launcher.ts';
 import { init as initChoose } from '../../src/entries/choose.ts';
 import { RELEASED_ATTR } from '../../src/modification/hideContract.ts';
+import { clearHide } from '../../src/modification/hideStub.ts';
 
 const TOKEN = 'abcdefghjkmnpqrstvwxyz01';
 const CDN_HOST = 'https://cdn.example.com/';
@@ -34,6 +35,9 @@ const shownKids = (slot: Element): boolean[] =>
   );
 
 beforeEach(() => {
+  // The hide rule lives in a stylesheet that survives body and storage cleanup: without this the
+  // npm test passes on the rule the launcher test left behind.
+  clearHide();
   document.body.innerHTML = '';
   document.documentElement.removeAttribute(RELEASED_ATTR);
 });
