@@ -638,6 +638,103 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 
+  it('after the browser is back online the socket returns within 2.5 s, not at the 60 s poll; stop removes the listener', async () => {
+    const first = reply();
+    const third = reply({
+      token: 'sess3',
+      stream: { url: URL0, token: 'jwt-3' },
+    });
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(first)))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(new Response(JSON.stringify(third)));
+    const listener: { online?: () => void } = {};
+    let offCalls = 0;
+    const t = base(f as unknown as typeof fetch, {
+      subscribeOnline: (cb: () => void) => {
+        listener.online = cb;
+        return () => {
+          offCalls += 1;
+        };
+      },
+    });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    connect(sock);
+    sock.closeWith(1006);
+    t.fire(15_000);
+    await flush();
+    t.sockets[1]!.open();
+    t.fire(5_000);
+    expect(t.active().some((x) => x.ms === 500)).toBe(true);
+    t.fire(500);
+    expect(t.sockets).toHaveLength(3);
+    t.sockets[2]!.open();
+    t.fire(5_000);
+    expect(t.active().some((x) => x.ms === 1_000)).toBe(true);
+    t.fire(1_000);
+    expect(t.sockets).toHaveLength(4);
+    t.sockets[3]!.open();
+    t.fire(5_000);
+    await flush();
+    expect(t.sockets).toHaveLength(4);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(t.sockets).toHaveLength(4);
+    expect(t.active().some((x) => x.ms === 60_000)).toBe(true);
+    expect(listener.online).toBeDefined();
+    listener.online!();
+    expect(t.active().some((x) => x.ms === 60_000)).toBe(false);
+    expect(t.active().some((x) => x.ms === 2_500)).toBe(true);
+    t.fire(2_500);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(3);
+    expect(t.sockets).toHaveLength(5);
+    expect(t.sockets[4]!.url).toBe(URL0);
+    connect(t.sockets[4]!, 'jwt-3');
+    h.stop();
+    expect(offCalls).toBe(1);
+  });
+
+  it('online while the socket is live does nothing: no handshake, no timer change', async () => {
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(reply())));
+    const listener: { online?: () => void } = {};
+    const t = base(f as unknown as typeof fetch, {
+      subscribeOnline: (cb: () => void) => {
+        listener.online = cb;
+        return () => {};
+      },
+    });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    connect(sock);
+    const before = t
+      .active()
+      .map((x) => x.ms)
+      .sort((x, y) => x - y);
+    expect(listener.online).toBeDefined();
+    listener.online!();
+    await flush();
+    expect(
+      t
+        .active()
+        .map((x) => x.ms)
+        .sort((x, y) => x - y),
+    ).toEqual(before);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(t.sockets).toHaveLength(1);
+    expect(sock.closed).toBe(false);
+    h.stop();
+  });
+
   it('failed WS retry keeps retrying the WebSocket with backoff once Centrifugo is back, no SSE', async () => {
     const f = vi.fn(async () => new Response(JSON.stringify(reply())));
     const t = base(f as unknown as typeof fetch);

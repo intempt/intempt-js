@@ -1063,6 +1063,36 @@ describe('startSession leader tab', () => {
     hN.stop();
   });
 
+  it('online does nothing on a follower that already holds a handshake: no second handshake, no timer change', async () => {
+    const bus = makeBus();
+    const follower = bus.create('follower');
+    const f = seqFetch();
+    const F = makeTab(follower, { fetchImpl: f as unknown as typeof fetch });
+    const listener: { online?: () => void } = {};
+    F.deps.subscribeOnline = (cb: () => void) => {
+      listener.online = cb;
+      return () => {};
+    };
+    const h = startSession(F.deps as never);
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(F.sockets).toHaveLength(0);
+    const before = F.active()
+      .map((t) => t.ms)
+      .sort((x, y) => x - y);
+    expect(listener.online).toBeDefined();
+    listener.online!();
+    await flush();
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(F.sockets).toHaveLength(0);
+    expect(
+      F.active()
+        .map((t) => t.ms)
+        .sort((x, y) => x - y),
+    ).toEqual(before);
+    h.stop();
+  });
+
   it('stop releases coordinator and stops all timers/callbacks', async () => {
     const bus = makeBus();
     const leader = bus.create('leader');
