@@ -46,7 +46,7 @@ export function defineVariantElement(): void {
       private firstConnectAt: number | null = null;
       private releaseTimer: ReturnType<typeof setTimeout> | null = null;
       // Set by a navigation on a released slot for the answer that navigation promotes; cleared
-      // after its dispatch, so a later answer in the same view stays on control.
+      // after its dispatch; a later answer in the same view is then judged against releasedAs below.
       private reopen = false;
       private hold: Hold | null = null;
       // What the slot released with: the served answer (serialized, store.get parses on each call)

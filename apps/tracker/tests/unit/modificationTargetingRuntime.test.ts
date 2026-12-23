@@ -612,7 +612,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
   });
 
-  it('<intempt-variant> a late k1 answer in the same view stays control with no exposure', () => {
+  it('<intempt-variant> a late k1 answer in the same view replaces control once', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
@@ -626,8 +626,8 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     stopRelease = startRelease(store);
     vi.advanceTimersByTime(3000);
     handshake(store, [a('e1')]);
-    expect(children.map((c) => c.hidden)).toEqual([false, true]);
-    expect(exposures).toEqual([]);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
   });
 
   it('<intempt-variant> an SPA navigation with no answer keeps a released slot on control', () => {
@@ -648,7 +648,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toEqual([]);
   });
 
-  it('<intempt-variant> a late answer in the view after a navigation with no answer stays control', async () => {
+  it('<intempt-variant> a late answer in the view after a navigation with no answer replaces control once', async () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
@@ -664,8 +664,8 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     window.dispatchEvent(new Event('locationchange'));
     await Promise.resolve();
     handshake(store, [a('e1')]);
-    expect(children.map((c) => c.hidden)).toEqual([false, true]);
-    expect(exposures).toEqual([]);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
   });
 
   it('<intempt-variant> an SPA navigation after a rendered answer with none left shows control', () => {
