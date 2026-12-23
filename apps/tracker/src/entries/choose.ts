@@ -22,6 +22,7 @@ import {
   markElementsReady,
   releaseHeldElements,
 } from '../modification/variantElement.ts';
+import { controlOnly } from '../modification/hideStub.ts';
 import { startSession, type SessionHandle } from '../modification/stream.ts';
 import { trackProductId } from '../modification/productId.ts';
 import {
@@ -101,6 +102,8 @@ export async function init({
 }): Promise<void> {
   try {
     if (isCrawlerPage() || isLocalHost()) {
+      // This path returns before defineVariantElement(), so without this rule every child paints.
+      controlOnly();
       releaseHeldElements();
       return;
     }
