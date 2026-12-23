@@ -345,7 +345,7 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
     expect(exposures).toHaveLength(1);
   });
 
-  it('a slot released at the cap stays on control when the config arrives later', async () => {
+  it('a slot released at the cap shows the answer once when the config arrives later (decision row 95)', async () => {
     const open = gateConfig();
     seedPendingAnswer();
     const slot = mountSlot();
@@ -353,8 +353,8 @@ describe('<intempt-variant> is held until the first reconcile (UC-099-R1)', () =
     vi.advanceTimersByTime(1000);
     open();
     await done;
-    expect(hiddenPair(slot)).toEqual([false, true]);
-    expect(exposures).toEqual([]);
+    expect(hiddenPair(slot)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
   });
 
   it('a payload passed in directly renders the answer with one exposure', async () => {

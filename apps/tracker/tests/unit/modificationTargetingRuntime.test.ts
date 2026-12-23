@@ -410,7 +410,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
   });
 
-  it('<intempt-variant> RED releases to control at 1 s while the gate waits; the gate fallback at 3 s does not swap', () => {
+  it('<intempt-variant> releases to control at 1 s while the gate waits; the gate fallback at 3 s shows the answer once (decision row 95)', () => {
     const store = useSharedStore();
     store.set('ids', { profileId: 'p', sessionId: 's' });
     store.set('orgTimezone', 'UTC');
@@ -431,8 +431,8 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toEqual([]);
     vi.advanceTimersByTime(2000);
     expect(store.get('answers')?.e1?.variantKey).toBe('k1');
-    expect(children.map((c) => c.hidden)).toEqual([false, true]);
-    expect(exposures).toEqual([]);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
   });
 
   it('<intempt-variant> hides a changing slot at most 1 s', () => {
@@ -488,7 +488,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(exposures).toHaveLength(1);
   });
 
-  it('<intempt-variant> RED a late answer after the 1 s release keeps control and records no exposure', () => {
+  it('<intempt-variant> a late answer after the 1 s release replaces control and is exposed once (decision row 95)', () => {
     const store = useSharedStore();
     defineVariantElement();
     const el = document.createElement(VARIANT_ELEMENT);
@@ -499,11 +499,11 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     vi.advanceTimersByTime(1500);
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     store.set('answers', { e1: { variantKey: 'k1', at: 1 } });
-    expect(children.map((c) => c.hidden)).toEqual([false, true]);
-    expect(exposures).toEqual([]);
+    expect(children.map((c) => c.hidden)).toEqual([true, false]);
+    expect(exposures).toHaveLength(1);
   });
 
-  it('<intempt-variant> RED a late CONTROL answer after the 1 s release records no exposure', () => {
+  it('<intempt-variant> a late CONTROL answer after the 1 s release stays on control and is exposed once as control (decision row 95)', () => {
     const store = useSharedStore();
     stopRelease = startRelease(store);
     defineVariantElement();
@@ -516,7 +516,7 @@ describe('SDK targeting runtime (plan split targeting)', () => {
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
     store.set('answers', { e1: { variantKey: null, at: 1 } });
     expect(children.map((c) => c.hidden)).toEqual([false, true]);
-    expect(exposures).toEqual([]);
+    expect(exposures).toHaveLength(1);
   });
 
   it('<intempt-variant> a reconnect keeps the 1 s budget from the first connect', () => {

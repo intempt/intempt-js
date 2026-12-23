@@ -94,8 +94,9 @@ function state(): ReleaseState {
 }
 
 /**
- * An `<intempt-variant>` that gave up waiting and showed control stops exposing this experience
- * for the page view, every arm included, so late answers cannot skew the arm split.
+ * An `<intempt-variant>` that gave up waiting and showed control stops the variant() block path of
+ * this experience for the page view. Element exposure (exposure.ts) is not silenced: a late answer
+ * that replaces that control is exposed once by the element.
  */
 export function silenceExposure(experienceId: string): void {
   state().silenced.add(experienceId);

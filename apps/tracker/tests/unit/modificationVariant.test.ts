@@ -19,8 +19,11 @@ import {
 } from '../../src/modification/variant.ts';
 import {
   defineVariantElement,
+  holdElements,
+  markElementsReady,
   showMatching,
 } from '../../src/modification/variantElement.ts';
+import { HIDE_CAP_MS } from '../../src/modification/hideContract.ts';
 import {
   EXPOSURE_EVENT,
   VARIANT_EVENT,
@@ -454,5 +457,49 @@ describe('<intempt-variant> lifecycle', () => {
     window.removeEventListener('error', onError);
     expect(exposures).toEqual([]);
     expect(errors).toEqual([]);
+  });
+
+  it('a slot that timed out to control shows a late answer once, one exposure, no swap on a repeat', () => {
+    vi.useFakeTimers();
+    resetSharedStore();
+    defineVariantElement();
+    const el = document.createElement('intempt-variant');
+    el.setAttribute('experience-id', 'e7');
+    el.innerHTML = '<p variant="k1"></p><p variant="control"></p>';
+    document.body.appendChild(el);
+    expect(hidden(el)).toEqual([true, true]);
+    vi.advanceTimersByTime(HIDE_CAP_MS);
+    expect(hidden(el)).toEqual([true, false]);
+    expect(exposures).toEqual([]);
+    answer('e7', 'k1');
+    expect(hidden(el)).toEqual([false, true]);
+    expect(exposures.map((e) => e.source)).toEqual(['block']);
+    answer('e7', 'k1');
+    expect(hidden(el)).toEqual([false, true]);
+    expect(exposures).toHaveLength(1);
+    el.remove();
+  });
+
+  it('a same-arm answer with a new at replaces control when it arrives after the slot released', () => {
+    vi.useFakeTimers();
+    resetSharedStore();
+    holdElements();
+    try {
+      answer('e8', 'k1');
+      defineVariantElement();
+      const el = document.createElement('intempt-variant');
+      el.setAttribute('experience-id', 'e8');
+      el.innerHTML = '<p variant="k1"></p><p variant="control"></p>';
+      document.body.appendChild(el);
+      expect(hidden(el)).toEqual([true, true]);
+      vi.advanceTimersByTime(HIDE_CAP_MS);
+      expect(hidden(el)).toEqual([true, false]);
+      getSharedStore().set('answers', { e8: { variantKey: 'k1', at: 2 } });
+      expect(hidden(el)).toEqual([false, true]);
+      expect(exposures.map((e) => e.source)).toEqual(['block']);
+      el.remove();
+    } finally {
+      markElementsReady();
+    }
   });
 });
