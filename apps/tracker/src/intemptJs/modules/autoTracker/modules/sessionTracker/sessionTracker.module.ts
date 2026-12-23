@@ -54,6 +54,17 @@ export class SessionTrackerModule extends PlatformParser {
    * by the browser); the first creation already set the id the callers read.
    */
   private _creating = false;
+  /**
+   * True when the last session cookie write could not be read back (the browser refused
+   * it). Only then is the in-memory mirror the live session; with readable cookies an
+   * empty cookie means the session expired and must start a new one.
+   */
+  private _cookieUnreadable = false;
+  /**
+   * The id that had a Session start on this page. With the cookie refused, only this id
+   * is kept from the mirror: an id minted by Leave Page has no Session start.
+   */
+  private _startedId = '';
   private _allTrackingEvents = [
     ...this._foregroundEventNames,
     ...this._backgroundEventNames,
@@ -126,6 +137,7 @@ export class SessionTrackerModule extends PlatformParser {
       path: '/',
       expiration: this._defaultSessionTimeWithoutActivity,
     });
+    this._cookieUnreadable = !getCookie(this.intemptSession);
   }
 
   private initReferrerCookie() {
@@ -183,6 +195,19 @@ export class SessionTrackerModule extends PlatformParser {
     const isLeavePage = eventName.toLowerCase() === 'leave page';
     const sessionCookie = getCookie(this.intemptSession) as SessionCookie;
 
+    // Refused cookie: keep the mirrored id only if this page opened it with a Session start.
+    // Otherwise the next event would refresh an id that never got one.
+    const kept = this.getLocalId();
+    if (
+      !sessionCookie &&
+      this._cookieUnreadable &&
+      kept &&
+      kept === this._startedId
+    ) {
+      this.setSessionCookie(kept);
+      return;
+    }
+
     // No cookie exists - create new session (unless it's Leave Page)
     if (!sessionCookie && !isLeavePage) {
       this._onNewSession(eventName);
@@ -217,6 +242,7 @@ export class SessionTrackerModule extends PlatformParser {
     this._creating = true;
     try {
       this.setSessionCookie();
+      this._startedId = this.getLocalId();
       this._dispatchSessionStart(initializerEventName);
     } finally {
       queueMicrotask(() => (this._creating = false));
