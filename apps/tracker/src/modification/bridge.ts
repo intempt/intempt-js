@@ -9,7 +9,7 @@ import { createLogger } from '../shared/logger/logger.ts';
 import { extractProductId } from './shared/productPage.ts';
 import { modificationDevice } from './device.ts';
 import type { Store } from './shared/store.ts';
-import { stageAssignments } from './assignments.ts';
+import { getAssignment, stageAssignments } from './assignments.ts';
 
 const log = createLogger('ModificationBridge');
 
@@ -46,11 +46,36 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
     batcher.add(detail, session.clientToken, session.token, ids);
     return true;
   };
+  // A held arm the visitor no longer has is dropped: its block re-renders with the current arm and
+  // exposes that one itself. Flags carry no arm.
+  const armIsCurrent = (detail: ExposureDetail): boolean => {
+    if (detail.kind === 'flag') return true;
+    const current = getAssignment(deps.store, detail.experienceId);
+    return (
+      (detail.variantKey || null) === (current?.variantKey || null) &&
+      (detail.variantId || null) === (current?.variantId || null)
+    );
+  };
   const drain = (): void => {
     if (held.length === 0 || !deps.isOptedIn()) return;
-    while (held.length > 0 && send(held[0] as ExposureDetail)) held.shift();
+    while (held.length > 0) {
+      const detail = held[0] as ExposureDetail;
+      if (!armIsCurrent(detail)) {
+        held.shift();
+        continue;
+      }
+      if (!send(detail)) break;
+      held.shift();
+    }
   };
-  const stopSession = deps.store.subscribe('session', drain);
+  // handshake.ts writes the session before the assignments, in one synchronous block: draining
+  // on the session write would compare against the previous arm. Wait for that block to finish.
+  let stopped = false;
+  const stopSession = deps.store.subscribe('session', () =>
+    queueMicrotask(() => {
+      if (!stopped) drain();
+    }),
+  );
   const stopIds = deps.store.subscribe('ids', (ids) => {
     // logOut: what is held belongs to the old visitor.
     if (!ids) held.length = 0;
@@ -72,6 +97,7 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
   const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, onExposure);
   claimPendingExposures().forEach(onExposure);
   return () => {
+    stopped = true;
     clearTimeout(sessionWait);
     releasePendingClaim();
     stopListening();
