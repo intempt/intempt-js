@@ -1,5 +1,11 @@
 # Changelog
 
+## 8.1.4 — 2026-12-24
+
+### Fixed
+
+- A state pushed before the page finished connecting is applied: the tracker reads the last state the stream replays in its connect reply, and drops one older than its stream token (INT-7432).
+
 ## 8.1.3 — 2026-12-24
 
 ### Added
