@@ -1506,6 +1506,7 @@ describe('startSession replays the last state from the connect reply (INT-7432)'
 
   it('a replay listing only known ids triggers no config refresh', async () => {
     const refreshConfig = vi.fn(async () => {});
+    const tab = tabWith();
     const f = vi.fn(
       async () =>
         new Response(
@@ -1517,7 +1518,10 @@ describe('startSession replays the last state from the connect reply (INT-7432)'
           ),
         ),
     );
-    const t = base(f as unknown as typeof fetch, { refreshConfig });
+    const t = base(f as unknown as typeof fetch, {
+      refreshConfig,
+      tabLeader: tab.tabLeader,
+    });
     setRuntimePayload(t.store, oneExperience('m1'));
     const h = start(t.deps);
     await flush();
@@ -1528,6 +1532,7 @@ describe('startSession replays the last state from the connect reply (INT-7432)'
       connect: subsOf('sdk:1:p', replayed(NOW, mark(1))['sdk']!),
     });
     expect(t.store.get('answers')).toEqual(marked(1, NOW));
+    expect(stateRelays(tab.publish)).toHaveLength(1);
     expect(refreshConfig).not.toHaveBeenCalled();
     h.stop();
   });
