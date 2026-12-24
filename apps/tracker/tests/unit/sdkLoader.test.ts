@@ -687,8 +687,8 @@ describe('sdkLoader — building IntemptConfig from the script URL', () => {
 
   describe('the async handoff — recommendation() promises the stub is still holding', () => {
     it('settles the stub promises in FIFO order rather than by matching arguments', async () => {
-      // `recommendation()` is the one async public method, so the snippet handed the
-      // page a promise it cannot itself resolve. The loader settles those in the
+      // `recommendation()` and `search()` are async, so the snippet handed the
+      // page promises it cannot itself resolve. The loader settles those in the
       // order the calls were queued — deliberately, rather than by JSON-matching
       // arguments, which is brittle. Untested until now, and its failure mode is a
       // promise on the customer's page that never settles.
@@ -706,7 +706,7 @@ describe('sdkLoader — building IntemptConfig from the script URL', () => {
       (window as any).intempt = {
         _queue: [
           { method: 'recommendation', args: [{ id: 'a' }] },
-          { method: 'recommendation', args: [{ id: 'b' }] },
+          { method: 'search', args: [{ query: 'b' }] },
         ],
         _pendingPromises: pendingPromises,
       };

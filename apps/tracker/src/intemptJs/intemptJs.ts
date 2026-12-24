@@ -11,6 +11,8 @@ import {
   IntemptConfig,
   ProductParams,
   RecommendationParams,
+  SearchParams,
+  SearchResult,
   RecordParams,
   TrackParams,
 } from './types/intemptJs.types.ts';
@@ -755,6 +757,43 @@ export class IntemptJs extends IntemptJsGuard {
       // throw into the customer's own render code. Logged so a broken feed is
       // distinguishable from an empty one (INT-3896).
       log.warn('recommendation failed', error);
+      return null;
+    }
+  }
+
+  /**
+   * Searches the shop's products. `null` without consent and on any failure. The first page of a
+   * search is recorded as one 'Searched' event.
+   */
+  async search(params: SearchParams = {}): Promise<SearchResult | null> {
+    if (!this.isUserOptIn()) return null;
+
+    try {
+      const response = await fetch(
+        buildRouteUrl(this._api, '/catalog/search'),
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: authorizationHeader(this._config.token),
+          },
+          body: JSON.stringify(params),
+        },
+      );
+      if (!response?.ok) {
+        log.warn('search failed', { status: response?.status });
+        return null;
+      }
+      const result = (await response.json()) as SearchResult;
+      if (params.query?.trim() && !params.offset) {
+        this.track({
+          eventTitle: 'Searched',
+          data: { query: params.query.trim(), results_count: result.count },
+        });
+      }
+      return result;
+    } catch (error) {
+      log.warn('search failed', error);
       return null;
     }
   }

@@ -230,7 +230,7 @@ export function removeStubScriptTag(): void {
  * Replays queued calls from stub on the real IntemptJs instance
  * Handles both sync and async methods, resolving promises for async calls.
  *
- * Important: For async `recommendation()` calls we resolve stub promises in FIFO order.
+ * Important: For async `recommendation()` and `search()` calls we resolve stub promises in FIFO order.
  * This is robust and avoids brittle JSON.stringify matching.
  */
 export function replayQueuedCalls(
@@ -264,12 +264,15 @@ export function replayQueuedCalls(
       if (result instanceof Promise) {
         let promiseInfo: PendingStubPromise | null = null;
 
-        // Resolve stub promises for recommendation in the same order calls were queued.
-        if (pendingPromises && call.method === 'recommendation') {
+        // Resolve stub promises for recommendation and search in the same order calls were queued.
+        if (
+          pendingPromises &&
+          (call.method === 'recommendation' || call.method === 'search')
+        ) {
           if (pendingPromises.length > 0) {
             promiseInfo = pendingPromises.shift() ?? null; // FIFO
           } else {
-            log.warn('no pending promise found for recommendation call');
+            log.warn(`no pending promise found for ${call.method} call`);
           }
         }
 
