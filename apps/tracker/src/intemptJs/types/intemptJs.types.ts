@@ -257,6 +257,93 @@ export type RecommendationParams = {
   userId?: string;
 };
 
+export type SearchCondition =
+  | { all: SearchCondition[] }
+  | { any: SearchCondition[] }
+  | {
+      /** Spelled as in the catalog; it must be one the shop opened to visitors. */
+      property: string;
+      op:
+        | 'is'
+        | 'in'
+        | 'contains'
+        | 'gte'
+        | 'lte'
+        | 'has_any'
+        | 'has_all'
+        | 'empty'
+        | 'not_empty';
+      value?: string | number | boolean | (string | number)[];
+    };
+
+export type SearchParams = {
+  /** What the shopper typed. Leave it out to list the catalog. */
+  query?: string;
+  /** Products like a text, a product or a photo, instead of a query. */
+  like?: {
+    text?: string;
+    productId?: string;
+    imageUrl?: string;
+    by?: 'text' | 'photo';
+  };
+  filters?: {
+    priceMin?: number;
+    priceMax?: number;
+    inStock?: boolean;
+    category?: string[];
+    brand?: string[];
+    attributes?: Record<string, string>;
+    where?: SearchCondition;
+  };
+  sort?: 'relevance' | 'price_asc' | 'price_desc' | 'newest';
+  sortBy?: { property: string; descending?: boolean };
+  /** Further properties to count values of; category, brand and price always are. */
+  facets?: string[];
+  /** Further properties to return with each product. */
+  fields?: string[];
+  /** 1 to 50, 24 by default. */
+  limit?: number;
+  offset?: number;
+};
+
+export type SearchProduct = {
+  id: string;
+  title: string;
+  price: number | null;
+  currency: string | null;
+  compareAtPrice: number | null;
+  imageUrl: string | null;
+  url: string | null;
+  brand: string | null;
+  category: string | null;
+  inStock: boolean;
+  rating: number | null;
+  score: number;
+  properties: Record<string, unknown>;
+};
+
+export type SearchFacetValue = { value: string; count: number };
+
+export type SearchResult = {
+  products: SearchProduct[];
+  /** Products that match, counted up to 1000. */
+  count: number;
+  facets: {
+    category: SearchFacetValue[];
+    brand: SearchFacetValue[];
+    priceRange: { min: number | null; max: number | null };
+    properties: Record<
+      string,
+      {
+        values: SearchFacetValue[];
+        min: number | string | null;
+        max: number | string | null;
+      }
+    >;
+  };
+  warnings: string[];
+};
+
 export type IdentifyParams = {
   userId: string;
   eventTitle?: string;

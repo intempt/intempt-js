@@ -27,12 +27,13 @@
           'isOptedIn',
           'hasOptedOut',
           'recommendation',
+          'search',
         ];
         var stub = { _isStub: true, _queue: queue, _pendingPromises: pending };
         methods.forEach(function (m) {
           stub[m] = function () {
             var args = [].slice.call(arguments);
-            if (m === 'recommendation') {
+            if (m === 'recommendation' || m === 'search') {
               return new Promise(function (resolve, reject) {
                 pending.push({ resolve: resolve, reject: reject });
                 queue.push({ method: m, args: args });

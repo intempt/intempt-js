@@ -43,12 +43,13 @@ There's no constructor — your account settings go in the SDK URL's query param
       'isOptedIn',
       'hasOptedOut',
       'recommendation',
+      'search',
     ];
     var stub = { _isStub: true, _queue: queue, _pendingPromises: pending };
     methods.forEach(function (m) {
       stub[m] = function () {
         var args = [].slice.call(arguments);
-        if (m === 'recommendation') {
+        if (m === 'recommendation' || m === 'search') {
           return new Promise(function (resolve, reject) {
             pending.push({ resolve: resolve, reject: reject });
             queue.push({ method: m, args: args });
@@ -475,6 +476,38 @@ const items = await window.intempt.recommendation({
 
 if (items) renderRecommendations(items);
 ```
+
+### Search the shop's products
+
+`search` is asynchronous too and follows the same rules: `null` while the visitor is opted out and
+on any failure, never a rejection. The first page of a search with a `query` is recorded as one
+`Searched` event (`query`, `results_count`).
+
+```javascript
+const result = await window.intempt.search({
+  query: 'shoes',
+  filters: {
+    priceMax: 100,
+    inStock: true,
+    where: { property: 'color', op: 'in', value: ['red', 'blue'] },
+  },
+  facets: ['color'],
+  sort: 'price_asc',
+  limit: 24,
+  offset: 0,
+});
+
+if (result) renderProducts(result.products, result.facets, result.count);
+```
+
+- Visitors can use title, description, price, currency, picture, link, category and brand. A shop
+  opens further properties, such as `color`, in its catalog search settings; any other name fails.
+- `filters.where` takes `{ property, op, value }`, or `{ all: [...] }` / `{ any: [...] }` of them.
+  `op` is `is`, `in`, `contains`, `gte`, `lte`, `has_any`, `has_all`, `empty` or `not_empty`.
+- `like: { text }`, `like: { productId, by: 'text' | 'photo' }` or `like: { imageUrl }` instead of a
+  `query` orders products by how alike they are; filters still apply.
+- Search while the shopper types: wait at least 250 ms after the last key, and drop an answer that
+  is older than the last question.
 
 ---
 

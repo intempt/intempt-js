@@ -68,12 +68,13 @@ anything you queued.
       'isOptedIn',
       'hasOptedOut',
       'recommendation',
+      'search',
     ];
     var stub = { _isStub: true, _queue: queue, _pendingPromises: pending };
     methods.forEach(function (m) {
       stub[m] = function () {
         var args = [].slice.call(arguments);
-        if (m === 'recommendation') {
+        if (m === 'recommendation' || m === 'search') {
           return new Promise(function (resolve, reject) {
             pending.push({ resolve: resolve, reject: reject });
             queue.push({ method: m, args: args });
@@ -180,6 +181,7 @@ productOrdered([{ productId, quantity? }, ...])             // an array
 
 logOut()                                                    // reset profile + session
 recommendation({ id, quantity, fields, userId? })                 // async, returns a Promise
+search({ query, filters?, sort?, facets?, limit?, offset? })      // async, the shop's products; null when opted out
 VERSION                                                     // e.g. '6.1.0'
 ```
 
@@ -230,15 +232,14 @@ On Shopify, calling `productAdd`/`productView` yourself as well will double-coun
 
 Stated up front, because finding them after you integrate is worse.
 
-|                                        |                                                                                                                                                               |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **CDN install only**                   | No module build, no `import`, no published types                                                                                                              |
-| **The CDN path is mutable**            | `/v1/intempt.min.js` is overwritten in place on release, so there is no supported SRI on it: don't pin a hash. A copy served from another URL does not start. |
-| **No public ID getters**               | Profile/session/page IDs are internal. `getProfileId()` was removed.                                                                                          |
-| **Consent is origin-scoped**           | `localStorage`, so an opt-out doesn't cross subdomains                                                                                                        |
-| **`consent()` doesn't stop tracking**  | It records a decision. `optOut()` is the switch — and call `consent()` first, or it's dropped.                                                                |
-| **`recommendation()` ignores opt-out** | It calls the API regardless. Gate it yourself.                                                                                                                |
-| **The write key is in the page**       | Inherent to a browser SDK. Scope it to one source, write-only, and rotate it.                                                                                 |
+|                                       |                                                                                                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CDN install only**                  | No module build, no `import`, no published types                                                                                                              |
+| **The CDN path is mutable**           | `/v1/intempt.min.js` is overwritten in place on release, so there is no supported SRI on it: don't pin a hash. A copy served from another URL does not start. |
+| **No public ID getters**              | Profile/session/page IDs are internal. `getProfileId()` was removed.                                                                                          |
+| **Consent is origin-scoped**          | `localStorage`, so an opt-out doesn't cross subdomains                                                                                                        |
+| **`consent()` doesn't stop tracking** | It records a decision. `optOut()` is the switch — and call `consent()` first, or it's dropped.                                                                |
+| **The write key is in the page**      | Inherent to a browser SDK. Scope it to one source, write-only, and rotate it.                                                                                 |
 
 ## Forthcoming
 
