@@ -90,6 +90,12 @@ export class AutoTrackerModule {
   private readonly _transport: AutoTrackerTransport;
   private _segmentFlush: SegmentFlush | null = null;
   private _disposed: boolean = false;
+  // Memory only: the ids of a log-out, for the one Leave Page of the page still open.
+  private _departed: {
+    profileId: string;
+    sessionId: string;
+    pageId: string;
+  } | null = null;
   private readonly _autocapture: Set<AutocaptureFamily>;
 
   private readonly _onShopifyEvent = (event: Event): void => {
@@ -142,6 +148,9 @@ export class AutoTrackerModule {
   };
 
   private readonly _onPageEvent = (event: Event): void => {
+    // Taken first: a page event that is not a Leave Page must still drop the log-out ids.
+    const departed = this._departed;
+    this._departed = null;
     if (!this.isUserOptIn()) return;
     const { detail } = event as CustomEvent;
     const {
@@ -149,7 +158,7 @@ export class AutoTrackerModule {
       fullUrl,
       title,
       windowWidth,
-      pageId,
+      pageId: detailPageId,
       duration,
       previousPage,
     } = detail;
@@ -166,8 +175,10 @@ export class AutoTrackerModule {
       previousPage,
     });
 
-    const profileId = this.getProfileId();
-    const sessionId = this.getSessionId();
+    const left = eventName === 'Leave Page' ? departed : null;
+    const profileId = left ? left.profileId : this.getProfileId();
+    const sessionId = left ? left.sessionId : this.getSessionId();
+    const pageId = left ? left.pageId : detailPageId;
 
     if (!profileId || !sessionId || !pageId) return;
 
@@ -206,6 +217,9 @@ export class AutoTrackerModule {
   };
 
   private readonly _onPooledEvent = (customDomEvent: Event): void => {
+    // Every outbound event passes here, so the log-out ids reach only the Leave Page that
+    // directly follows the log-out. A consent record counts too (dropping the ids is the safe side).
+    this._departed = null;
     const { detail } = customDomEvent as CustomEvent;
     const { event } = detail;
     const { type } = event;
@@ -335,6 +349,12 @@ export class AutoTrackerModule {
    */
   forgetVisitor(): void {
     void this._transport.batcher?.flush({ unloading: true });
+    // Read before the forget calls below: the page still open sends its Leave Page with these.
+    this._departed = {
+      profileId: this.getProfileId(),
+      sessionId: this.getSessionId(),
+      pageId: this.getPageId(),
+    };
     this._profileTrackerModule.forget();
     this._sessionTrackerModule.forget();
     this._pagesTrackerModule.forget();
@@ -359,6 +379,8 @@ export class AutoTrackerModule {
 
   set doNotTrack(value: boolean) {
     this._consent.doNotTrack = value;
+    // Withdrawing consent is not a log-out: its ids must not outlive the withdrawal.
+    if (value) this._departed = null;
   }
 
   isUserOptIn(): boolean {

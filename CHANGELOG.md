@@ -1,5 +1,58 @@
 # Changelog
 
+## 8.1.2 — 2026-12-24
+
+### Fixed
+
+- With cookies refused, a page keeps one session for its whole life instead of opening a new one on every interaction (fix plan row 106).
+- After `logOut()`, the open page's Leave Page carries the ids of the visitor who left, and a Leave Page never opens a session, so the next page gets its own Session start (fix plan row 112).
+
+## 8.1.1 — 2026-12-23
+
+### Fixed
+
+- A late live answer replaces control on an open `<intempt-variant>` (fix plan row 95).
+- Product body is held per tab, not in shared storage, and a product preview of another arm shows no body (fix plan row 97).
+- Crawlers and localhost see control only, and a stand-down page shows control only (fix plan row 99).
+- The stream reconnects on the `online` event, not only after 60 s (fix plan row 102).
+
+## 8.1.0 — 2026-12-23
+
+### Changed (behaviour)
+
+- **Segment targeting is decided by the server (F72).** The SDK no longer reads segment ids
+  (`segments` on the handshake is optional and no longer tested). Once the server sends an empty
+  `segments` array, an 8.0.0 build hides every segment-targeted experience and shows the control
+  arm: **upgrade from 8.0.0 before the server stops sending segment ids.** No API change.
+- **`logOut()` sends a `Log Out` event** and drops the visitor's ids and stored answers,
+  assignments, segments and flags, so the next visitor of a shared browser does not inherit them.
+- **Opted-out visitors:** stored answers are not rendered. A preview link still renders its
+  experience and sends nothing.
+- **Smaller CDN bundles:** dead code is dropped and identifiers are mangled after Vite's esbuild pass.
+
+### Fixed
+
+- Identifying a visitor re-handshakes at once: the session is dropped and the flags of the
+  identified user apply without a reconnect (a profile or user change cancels the pending timer).
+- The identified user belongs to one profile: a new profile does not carry the previous userId.
+- Variant body styles accept the box and font shorthands (`padding`, `margin`, `border`, `font`,
+  `inset` and their sides); they were dropped silently. `background` stays out.
+- A flag exposure is reported again when its variation changes.
+- A product `path:<name>` rule without a named group reads the one dynamic segment of its regex.
+- Exposures wait up to 5 s for this load's own session before they are sent, and a held arm that
+  differs from the current assignment is dropped.
+- A frequency-gated arm stays on screen for the view that rendered it, and a gated arm re-rendered on
+  the same URL sends one exposure.
+- A superseded handshake and old exposures no longer revive the previous visitor.
+- Config refresh refetches only the experience files whose index version changed (the index is still
+  fetched on every push). The connect burst no longer triggers a refetch.
+
+### Not changed
+
+- The CDN script `cdn.intempt.com/v1/intempt.min.js` is not republished by this release. The launcher
+  and choose files (`v1/intempt-js-launcher.js`, `v1/intempt-js-choose.js`) are republished on merge
+  to main.
+
 ## 8.0.0 — 2026-12-22
 
 ### Changed (behaviour)

@@ -104,6 +104,8 @@ export function readLauncherConfig(
 export function runLauncher(cfg: LauncherConfig, deps: LauncherDeps): void {
   if (!deps.startTracker(cfg)) {
     log.debug('another tracker owns this page; launcher stands down');
+    // Crawlers and localhost never define the element: without this, every child paints.
+    controlOnly();
     return;
   }
   // Before any fetch: slots already in the page must not paint their children while the files load.
