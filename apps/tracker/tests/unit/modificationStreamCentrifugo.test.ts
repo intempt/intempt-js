@@ -14,7 +14,10 @@ import {
   isNotApplicable,
   reconcile,
   resetTargetingRuntime,
+  setRuntimePayload,
 } from '../../src/modification/targetingRuntime.ts';
+import type { DomainPayload } from '../../src/modification/payload.types.ts';
+import type { TabLeader } from '../../src/modification/tabLeader.ts';
 import {
   exposeRendered,
   resetExposureDedupe,
@@ -1401,8 +1404,48 @@ describe('startSession replays the last state from the connect reply (INT-7432)'
     );
   const tabWith = () => {
     const publish = vi.fn();
-    return { publish, tabLeader: () => ({ publish }) };
+    const leader: TabLeader = {
+      start: async () => 'standalone',
+      role: () => 'standalone',
+      onRole: () => () => {},
+      onMessage: () => () => {},
+      publish,
+      stop: () => {},
+    };
+    return { publish, tabLeader: () => leader };
   };
+  const oneExperience = (id: string): DomainPayload => ({
+    v: 1,
+    sourceId: 's',
+    orgTimezone: 'UTC',
+    generatedAt: '2026-03-10T00:00:00Z',
+    experiences: [
+      {
+        id,
+        type: 'personalization',
+        priority: null,
+        exclusionGroup: null,
+        segmentId: -1,
+        device: 'all',
+        dateRange: null,
+        timeWindow: null,
+        urlConditions: [],
+        display: 'always',
+        variants: [
+          {
+            id: `v-${id}`,
+            key: 'k',
+            split: 100,
+            segmentId: -1,
+            device: 'all',
+            timeWindow: null,
+            urlConditions: [],
+          },
+        ],
+        control: { split: 50 },
+      },
+    ],
+  });
 
   it('a replayed state reaches the store', async () => {
     const tab = tabWith();
@@ -1414,7 +1457,7 @@ describe('startSession replays the last state from the connect reply (INT-7432)'
           ),
         ),
     );
-    const t = base(f as unknown as typeof fetch, tab);
+    const t = base(f as unknown as typeof fetch, { tabLeader: tab.tabLeader });
     const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
@@ -1440,16 +1483,22 @@ describe('startSession replays the last state from the connect reply (INT-7432)'
           ),
         ),
     );
-    const t = base(f as unknown as typeof fetch, { refreshConfig, ...tab });
+    const t = base(f as unknown as typeof fetch, {
+      refreshConfig,
+      tabLeader: tab.tabLeader,
+    });
     const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
+    setRuntimePayload(t.store, oneExperience('m1'));
     sock.open();
+    const before = t.store.get('answers');
     sock.emit({
       id: 1,
       connect: subsOf('sdk:1:p', replayed(NOW - 1, mark(1))['sdk']!),
     });
-    expect(t.store.get('answers')).toBeUndefined();
+    expect(t.store.get('answers')).toEqual(before);
+    expect(t.store.get('answers')?.m1).toBeUndefined();
     expect(stateRelays(tab.publish)).toHaveLength(0);
     expect(refreshConfig).not.toHaveBeenCalled();
     h.stop();
@@ -1469,6 +1518,7 @@ describe('startSession replays the last state from the connect reply (INT-7432)'
         ),
     );
     const t = base(f as unknown as typeof fetch, { refreshConfig });
+    setRuntimePayload(t.store, oneExperience('m1'));
     const h = start(t.deps);
     await flush();
     const sock = t.sockets[0]!;
