@@ -1,5 +1,15 @@
 # Changelog
 
+## 8.1.3 — 2026-12-24
+
+### Added
+
+- Shopify auto-tracked product items carry `trackedBy: "shopify-auto"`; items sent from code are unchanged (fix plan row 116).
+
+### Fixed
+
+- An experience that names a segment pair (`segmentIds`) gates the page like one that names a single segment (fix plan row 116).
+
 ## 8.1.2 — 2026-12-24
 
 ### Fixed

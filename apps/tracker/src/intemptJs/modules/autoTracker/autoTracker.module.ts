@@ -115,6 +115,7 @@ export class AutoTrackerModule {
       profileId,
       sessionId,
       pageId,
+      trackedBy: 'shopify-auto',
     });
 
     dispatchIntemptEvent(IntemptEventListenerName.EVENT, { event: eventData });
