@@ -80,6 +80,7 @@ function setup(
     onAuthError: vi.fn(),
     onConnectFailed: vi.fn(),
     onRefused: vi.fn(),
+    onConnected: vi.fn(),
     onReconnect: vi.fn(),
   };
   const client = createCentrifugoClient({
@@ -707,5 +708,209 @@ describe('centrifugoClient', () => {
     expect(
       fallback.active().find((x) => x.ms === WS_IDLE_TIMEOUT_MS),
     ).toBeUndefined();
+  });
+
+  describe('last-state replay on the first connect ack (INT-7432)', () => {
+    const b64url = (text: string) =>
+      btoa(text).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+    const jwt = (claims: Record<string, unknown>) =>
+      `h.${b64url(JSON.stringify(claims))}.s`;
+    const IAT = 1_000;
+    const token = jwt({ iat: IAT });
+    const pub = (ts: number, extra: Record<string, unknown> = {}) => ({
+      data: { type: 'state', payload: { ts, segments: [1] } },
+      offset: 2,
+      ...extra,
+    });
+    const subs = (publications: unknown[], channel = 'sdk:11:p-1') => ({
+      [channel]: {
+        recoverable: true,
+        epoch: 'sLJZOCaB',
+        publications,
+        recovered: true,
+        positioned: true,
+        was_recovering: true,
+      },
+    });
+
+    it('replays the held state once, after onConnected', () => {
+      const t = setup();
+      t.client.connect(URL, token, 'src-1');
+      const s = t.sockets.at(-1)!;
+      s.open();
+      s.emit({
+        id: 1,
+        connect: { ping: 25, subs: subs([pub(IAT * 1000 + 5)]) },
+      });
+      expect(t.handlers.onState).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onState).toHaveBeenCalledWith('state', {
+        ts: IAT * 1000 + 5,
+        segments: [1],
+      });
+      expect(
+        t.handlers.onConnected.mock.invocationCallOrder[0]! <
+          t.handlers.onState.mock.invocationCallOrder[0]!,
+      ).toBe(true);
+    });
+
+    it('drops a replayed state older than the token iat, with no onState', () => {
+      const t = setup();
+      t.client.connect(URL, token, 'src-1');
+      const s = t.sockets.at(-1)!;
+      s.open();
+      s.emit({
+        id: 1,
+        connect: { subs: subs([pub(IAT * 1000 - 1)]) },
+      });
+      expect(t.handlers.onState).not.toHaveBeenCalled();
+      expect(t.handlers.onConnected).toHaveBeenCalledTimes(1);
+    });
+
+    it('accepts a replayed state stamped exactly at iat * 1000', () => {
+      const t = setup();
+      t.client.connect(URL, token, 'src-1');
+      const s = t.sockets.at(-1)!;
+      s.open();
+      s.emit({ id: 1, connect: { subs: subs([pub(IAT * 1000)]) } });
+      expect(t.handlers.onState).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips the replay when the token has no readable iat', () => {
+      const cases = ['jwt-1', jwt({}), jwt({ iat: '1000' }), 'h.@@@.s', 'h..s'];
+      for (const bad of cases) {
+        const t = setup();
+        t.client.connect(URL, bad, 'src-1');
+        const s = t.sockets.at(-1)!;
+        s.open();
+        s.emit({ id: 1, connect: { subs: subs([pub(9_999_999)]) } });
+        expect(t.handlers.onState, bad).not.toHaveBeenCalled();
+        expect(t.handlers.onConnected, bad).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it('a token payload in unpadded base64url with - or _ still gives its iat', () => {
+      const claims = { iat: IAT, pad: '\u00fb\u00fb\u00fb\u00fb' };
+      const encoded = b64url(JSON.stringify(claims));
+      expect(/[-_]/.test(encoded)).toBe(true);
+      const t = setup();
+      t.client.connect(URL, `h.${encoded}.s`, 'src-1');
+      const s = t.sockets.at(-1)!;
+      s.open();
+      s.emit({ id: 1, connect: { subs: subs([pub(IAT * 1000 - 1)]) } });
+      expect(t.handlers.onState).not.toHaveBeenCalled();
+      const t2 = setup();
+      t2.client.connect(URL, `h.${encoded}.s`, 'src-1');
+      const s2 = t2.sockets.at(-1)!;
+      s2.open();
+      s2.emit({ id: 1, connect: { subs: subs([pub(IAT * 1000)]) } });
+      expect(t2.handlers.onState).toHaveBeenCalledTimes(1);
+    });
+
+    it('no subs or no publications: nothing replayed', () => {
+      const t = setup();
+      t.connectAndAck(token);
+      expect(t.handlers.onState).not.toHaveBeenCalled();
+      const u = setup();
+      u.client.connect(URL, token, 'src-1');
+      const s = u.sockets.at(-1)!;
+      s.open();
+      s.emit({ id: 1, connect: { subs: subs([]) } });
+      expect(u.handlers.onState).not.toHaveBeenCalled();
+      expect(u.handlers.onConnected).toHaveBeenCalledTimes(1);
+    });
+
+    it('malformed publications are ignored and the connection stays up', () => {
+      const t = setup();
+      t.client.connect(URL, token, 'src-1');
+      const s = t.sockets.at(-1)!;
+      s.open();
+      s.emit({
+        id: 1,
+        connect: {
+          subs: subs([
+            null,
+            { data: 'x', offset: 1 },
+            { data: { type: 'state' }, offset: 1 },
+            { data: { type: 'state', payload: { ts: '5' } }, offset: 1 },
+            pub(IAT * 1000 + 1),
+          ]),
+        },
+      });
+      expect(t.handlers.onState).toHaveBeenCalledTimes(1);
+      expect(t.handlers.onState).toHaveBeenCalledWith('state', {
+        ts: IAT * 1000 + 1,
+        segments: [1],
+      });
+      expect(s.closed).toBe(false);
+      s.emit({
+        push: {
+          channel: 'sdk:11:p-1',
+          pub: { data: { type: 'state', payload: { ts: IAT * 1000 + 2 } } },
+        },
+      });
+      expect(t.handlers.onState).toHaveBeenCalledTimes(2);
+    });
+
+    it('a socket closed inside onConnected gets no replay', () => {
+      const t = setup();
+      t.handlers.onConnected.mockImplementation(() => t.client.close());
+      t.client.connect(URL, token, 'src-1');
+      const s = t.sockets.at(-1)!;
+      s.open();
+      s.emit({ id: 1, connect: { subs: subs([pub(IAT * 1000 + 1)]) } });
+      expect(t.handlers.onState).not.toHaveBeenCalled();
+    });
+
+    it('a socket replaced inside onConnected gets no replay from the old one', () => {
+      const t = setup();
+      let replaced = false;
+      t.handlers.onConnected.mockImplementation(() => {
+        if (replaced) return;
+        replaced = true;
+        t.client.connect(URL, token, 'src-1');
+      });
+      t.client.connect(URL, token, 'src-1');
+      const old = t.sockets[0]!;
+      old.open();
+      old.emit({ id: 1, connect: { subs: subs([pub(IAT * 1000 + 1)]) } });
+      expect(t.sockets).toHaveLength(2);
+      expect(t.handlers.onState).not.toHaveBeenCalled();
+    });
+
+    it('reconnect ack carrying publications: no replay, onReconnect once', () => {
+      const t = setup({ random: () => 0.5 });
+      t.connectAndAck(token);
+      const s = t.sockets[0]!;
+      s.closeWith(1006);
+      t.fire(15_000);
+      const next = t.sockets[1]!;
+      next.open();
+      next.emit({ id: 1, connect: { subs: subs([pub(IAT * 1000 + 1)]) } });
+      expect(t.handlers.onState).not.toHaveBeenCalled();
+      expect(t.handlers.onReconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('publications under sdk-s: are not replayed as state or source', () => {
+      const t = setup();
+      t.client.connect(URL, token, 'src-1');
+      const s = t.sockets.at(-1)!;
+      s.open();
+      s.emit({
+        id: 1,
+        connect: {
+          subs: subs(
+            [
+              {
+                data: { type: 'kill', payload: { experienceIds: [5] } },
+                offset: 1,
+              },
+            ],
+            'sdk-s:7',
+          ),
+        },
+      });
+      expect(t.handlers.onState).not.toHaveBeenCalled();
+      expect(t.handlers.onSource).not.toHaveBeenCalled();
+    });
   });
 });

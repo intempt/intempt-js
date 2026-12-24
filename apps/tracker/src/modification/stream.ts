@@ -328,7 +328,7 @@ export function startSession(deps: SessionDeps): SessionHandle {
         onConnected: () => {
           if (stopped) return;
           wsUpSince = now();
-          // WS pushes nothing on connect: only a state right after it can be the burst.
+          // The connect reply can replay the last state (centrifugoClient): only a state right after connect can be the burst.
           claimBurst(client, WS_BURST_MS);
           if (timer === null && session && ws?.connected) {
             scheduleExpiry(session);

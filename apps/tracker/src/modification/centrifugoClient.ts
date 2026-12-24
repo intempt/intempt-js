@@ -71,6 +71,28 @@ function obj(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// The stream token is a JWT whose iat (whole seconds, server clock) bounds how old a replayed state may be.
+function tokenIat(token: string): number | null {
+  const part = token.split('.')[1];
+  if (!part) return null;
+  try {
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const claims: unknown = JSON.parse(
+      atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)),
+    );
+    if (
+      obj(claims) &&
+      typeof claims.iat === 'number' &&
+      Number.isFinite(claims.iat)
+    ) {
+      return claims.iat;
+    }
+  } catch {
+    // unreadable token: no replay
+  }
+  return null;
+}
+
 function parseReason(reason?: string): boolean | undefined {
   if (typeof reason !== 'string') return undefined;
   try {
@@ -181,7 +203,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
         }
         if (!obj(parsed)) continue;
         any = true;
-        onFrame(parsed);
+        onFrame(parsed, s);
         if (stopped || sock !== s) return;
       }
       if (any) resetIdle();
@@ -314,7 +336,25 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     applyDisconnect(classifyDisconnect(code));
   };
 
-  const onConnectOk = (connect: Record<string, unknown>) => {
+  const replayLastState = (subs: unknown, s: ClientSocket) => {
+    if (!obj(subs)) return;
+    const iat = tokenIat(heldToken);
+    if (iat === null) return;
+    for (const channel of Object.keys(subs)) {
+      if (!channel.startsWith('sdk:')) continue;
+      const sub = subs[channel];
+      if (!obj(sub) || !Array.isArray(sub.publications)) continue;
+      for (const pub of sub.publications) {
+        if (stopped || sock !== s) return;
+        if (!obj(pub) || !obj(pub.data) || !obj(pub.data.payload)) continue;
+        const ts = pub.data.payload.ts;
+        if (typeof ts !== 'number' || ts < iat * 1000) continue;
+        onPush({ channel, pub });
+      }
+    }
+  };
+
+  const onConnectOk = (connect: Record<string, unknown>, s: ClientSocket) => {
     if (connected) return;
     connected = true;
     attempt = 0;
@@ -330,7 +370,12 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     const wasReconnect = ackIsReconnect;
     ackIsReconnect = false;
     handlers.onConnected?.();
-    if (wasReconnect) handlers.onReconnect();
+    if (wasReconnect) {
+      handlers.onReconnect();
+      return;
+    }
+    if (stopped || sock !== s) return;
+    replayLastState(connect.subs, s);
   };
 
   const onReplyError = (id: number, error: Record<string, unknown>) => {
@@ -354,7 +399,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
     else if (channel.startsWith('sdk:')) handlers.onState(type, payload);
   };
 
-  const onFrame = (f: Record<string, unknown>) => {
+  const onFrame = (f: Record<string, unknown>, s: ClientSocket) => {
     if (Object.keys(f).length === 0) {
       sock?.send('{}');
       return;
@@ -372,7 +417,7 @@ export function createCentrifugoClient(deps: CentrifugoDeps): CentrifugoClient {
       onReplyError(f.id, f.error);
       return;
     }
-    if (f.id === 1 && obj(f.connect)) onConnectOk(f.connect);
+    if (f.id === 1 && obj(f.connect)) onConnectOk(f.connect, s);
   };
 
   // The stored stream token is read when the frame is built, so every

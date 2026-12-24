@@ -14,7 +14,10 @@ import {
   isNotApplicable,
   reconcile,
   resetTargetingRuntime,
+  setRuntimePayload,
 } from '../../src/modification/targetingRuntime.ts';
+import type { DomainPayload } from '../../src/modification/payload.types.ts';
+import type { TabLeader } from '../../src/modification/tabLeader.ts';
 import {
   exposeRendered,
   resetExposureDedupe,
@@ -1368,6 +1371,195 @@ describe('startSession with the Centrifugo stream', () => {
     await flush();
     expect(f).toHaveBeenCalledTimes(2);
     expect(t.sockets).toHaveLength(2);
+    h.stop();
+  });
+});
+
+describe('startSession replays the last state from the connect reply (INT-7432)', () => {
+  const b64url = (text: string) =>
+    btoa(text).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const iatToken = (iatSeconds: number) =>
+    `h.${b64url(JSON.stringify({ iat: iatSeconds }))}.s`;
+  const replayed = (ts: number, assignments: ReturnType<typeof mark>) => ({
+    sdk: {
+      recoverable: true,
+      epoch: 'e1',
+      publications: [
+        {
+          data: { type: 'state', payload: { ts, assignments } },
+          offset: 1,
+        },
+      ],
+      recovered: true,
+      positioned: true,
+      was_recovering: true,
+    },
+  });
+  const subsOf = (channel: string, sub: Record<string, unknown>) => ({
+    subs: { [channel]: sub },
+  });
+  const stateRelays = (publish: ReturnType<typeof vi.fn>) =>
+    publish.mock.calls.filter(
+      (c) => (c[0] as { kind?: string }).kind === 'state',
+    );
+  const tabWith = () => {
+    const publish = vi.fn();
+    const leader: TabLeader = {
+      start: async () => 'standalone',
+      role: () => 'standalone',
+      onRole: () => () => {},
+      onMessage: () => () => {},
+      publish,
+      stop: () => {},
+    };
+    return { publish, tabLeader: () => leader };
+  };
+  const oneExperience = (id: string): DomainPayload => ({
+    v: 1,
+    sourceId: 's',
+    orgTimezone: 'UTC',
+    generatedAt: '2026-03-10T00:00:00Z',
+    experiences: [
+      {
+        id,
+        type: 'personalization',
+        priority: null,
+        exclusionGroup: null,
+        segmentId: -1,
+        device: 'all',
+        dateRange: null,
+        timeWindow: null,
+        urlConditions: [],
+        display: 'always',
+        variants: [
+          {
+            id: `v-${id}`,
+            key: 'k',
+            split: 100,
+            segmentId: -1,
+            device: 'all',
+            timeWindow: null,
+            urlConditions: [],
+          },
+        ],
+        control: { split: 50 },
+      },
+    ],
+  });
+
+  it('a replayed state reaches the store', async () => {
+    const tab = tabWith();
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({ stream: { url: URL0, token: iatToken(NOW / 1000) } }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, { tabLeader: tab.tabLeader });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    sock.open();
+    sock.emit({
+      id: 1,
+      connect: {
+        ...subsOf('sdk:1:p', replayed(NOW, mark(1))['sdk']!),
+      },
+    });
+    expect(t.store.get('answers')).toEqual(marked(1, NOW));
+    h.stop();
+  });
+
+  it('a stale replayed state changes no store, relays nothing, refreshes nothing', async () => {
+    const refreshConfig = vi.fn(async () => {});
+    const tab = tabWith();
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({ stream: { url: URL0, token: iatToken(NOW / 1000) } }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, {
+      refreshConfig,
+      tabLeader: tab.tabLeader,
+    });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    setRuntimePayload(t.store, oneExperience('m1'));
+    sock.open();
+    const before = t.store.get('answers');
+    sock.emit({
+      id: 1,
+      connect: subsOf('sdk:1:p', replayed(NOW - 1, mark(1))['sdk']!),
+    });
+    expect(t.store.get('answers')).toEqual(before);
+    expect(t.store.get('answers')?.m1).toBeUndefined();
+    expect(stateRelays(tab.publish)).toHaveLength(0);
+    expect(refreshConfig).not.toHaveBeenCalled();
+    h.stop();
+  });
+
+  it('a replay listing only known ids triggers no config refresh', async () => {
+    const refreshConfig = vi.fn(async () => {});
+    const tab = tabWith();
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({
+              assignments: mark(1),
+              stream: { url: URL0, token: iatToken(NOW / 1000) },
+            }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, {
+      refreshConfig,
+      tabLeader: tab.tabLeader,
+    });
+    setRuntimePayload(t.store, oneExperience('m1'));
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    sock.open();
+    sock.emit({
+      id: 1,
+      connect: subsOf('sdk:1:p', replayed(NOW, mark(1))['sdk']!),
+    });
+    expect(t.store.get('answers')).toEqual(marked(1, NOW));
+    expect(stateRelays(tab.publish)).toHaveLength(1);
+    expect(refreshConfig).not.toHaveBeenCalled();
+    h.stop();
+  });
+
+  it('a replay listing an unknown id triggers exactly one config refresh', async () => {
+    const refreshConfig = vi.fn(async () => {});
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({
+              assignments: mark(1),
+              stream: { url: URL0, token: iatToken(NOW / 1000) },
+            }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, { refreshConfig });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    sock.open();
+    sock.emit({
+      id: 1,
+      connect: subsOf('sdk:1:p', replayed(NOW, mark(2))['sdk']!),
+    });
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
     h.stop();
   });
 });
