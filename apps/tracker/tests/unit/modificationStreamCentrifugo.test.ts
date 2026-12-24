@@ -1371,3 +1371,140 @@ describe('startSession with the Centrifugo stream', () => {
     h.stop();
   });
 });
+
+describe('startSession replays the last state from the connect reply (INT-7432)', () => {
+  const b64url = (text: string) =>
+    btoa(text).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const iatToken = (iatSeconds: number) =>
+    `h.${b64url(JSON.stringify({ iat: iatSeconds }))}.s`;
+  const replayed = (ts: number, assignments: ReturnType<typeof mark>) => ({
+    sdk: {
+      recoverable: true,
+      epoch: 'e1',
+      publications: [
+        {
+          data: { type: 'state', payload: { ts, assignments } },
+          offset: 1,
+        },
+      ],
+      recovered: true,
+      positioned: true,
+      was_recovering: true,
+    },
+  });
+  const subsOf = (channel: string, sub: Record<string, unknown>) => ({
+    subs: { [channel]: sub },
+  });
+  const stateRelays = (publish: ReturnType<typeof vi.fn>) =>
+    publish.mock.calls.filter(
+      (c) => (c[0] as { kind?: string }).kind === 'state',
+    );
+  const tabWith = () => {
+    const publish = vi.fn();
+    return { publish, tabLeader: () => ({ publish }) };
+  };
+
+  it('a replayed state reaches the store', async () => {
+    const tab = tabWith();
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({ stream: { url: URL0, token: iatToken(NOW / 1000) } }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, tab);
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    sock.open();
+    sock.emit({
+      id: 1,
+      connect: {
+        ...subsOf('sdk:1:p', replayed(NOW, mark(1))['sdk']!),
+      },
+    });
+    expect(t.store.get('answers')).toEqual(marked(1, NOW));
+    h.stop();
+  });
+
+  it('a stale replayed state changes no store, relays nothing, refreshes nothing', async () => {
+    const refreshConfig = vi.fn(async () => {});
+    const tab = tabWith();
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({ stream: { url: URL0, token: iatToken(NOW / 1000) } }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, { refreshConfig, ...tab });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    sock.open();
+    sock.emit({
+      id: 1,
+      connect: subsOf('sdk:1:p', replayed(NOW - 1, mark(1))['sdk']!),
+    });
+    expect(t.store.get('answers')).toBeUndefined();
+    expect(stateRelays(tab.publish)).toHaveLength(0);
+    expect(refreshConfig).not.toHaveBeenCalled();
+    h.stop();
+  });
+
+  it('a replay listing only known ids triggers no config refresh', async () => {
+    const refreshConfig = vi.fn(async () => {});
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({
+              assignments: mark(1),
+              stream: { url: URL0, token: iatToken(NOW / 1000) },
+            }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, { refreshConfig });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    sock.open();
+    sock.emit({
+      id: 1,
+      connect: subsOf('sdk:1:p', replayed(NOW, mark(1))['sdk']!),
+    });
+    expect(t.store.get('answers')).toEqual(marked(1, NOW));
+    expect(refreshConfig).not.toHaveBeenCalled();
+    h.stop();
+  });
+
+  it('a replay listing an unknown id triggers exactly one config refresh', async () => {
+    const refreshConfig = vi.fn(async () => {});
+    const f = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify(
+            reply({
+              assignments: mark(1),
+              stream: { url: URL0, token: iatToken(NOW / 1000) },
+            }),
+          ),
+        ),
+    );
+    const t = base(f as unknown as typeof fetch, { refreshConfig });
+    const h = start(t.deps);
+    await flush();
+    const sock = t.sockets[0]!;
+    sock.open();
+    sock.emit({
+      id: 1,
+      connect: subsOf('sdk:1:p', replayed(NOW, mark(2))['sdk']!),
+    });
+    expect(refreshConfig).toHaveBeenCalledTimes(1);
+    h.stop();
+  });
+});
