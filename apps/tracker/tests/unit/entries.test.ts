@@ -411,6 +411,25 @@ describe('launcher (plan.md item 110: short token only, tracker bundled)', () =>
       ).toEqual({ token: SHORT, shopify: true });
     });
 
+    it('reads every switch of the older file from its own script URL (RT-0205)', () => {
+      expect(
+        readLauncherConfig(
+          {},
+          `https://cdn.example.com/v1/${SHORT}?pii_scrubbing=1&ignore_dnt=false&magento=1&autocapture=click&use_ip_for_geolocation=false&api_host=https%3A%2F%2Feu.example.com%2Fv1&allow_bots=1`,
+        ),
+      ).toEqual({
+        token: SHORT,
+        shopify: false,
+        magento: true,
+        ignoreDnt: false,
+        piiScrubbing: true,
+        autocapture: ['click'],
+        useIpAddressForGeolocation: false,
+        apiHost: 'https://eu.example.com/v1',
+        allowBots: true,
+      });
+    });
+
     it('prefers an injected token over the script URL', () => {
       const other = 'a'.repeat(24);
       expect(

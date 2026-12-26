@@ -91,6 +91,10 @@ There's no constructor — your account settings go in the SDK URL's query param
 > non-empty value turns it on; to disable, leave it out entirely. Note that `&shopify=0`
 > or `&shopify=false` will **not** disable it — only omitting the parameter does.
 
+The newer snippet carries a short source token instead of these ids
+(`https://cdn.intempt.com/v1/<token>`). Every other switch in this guide works there too, after
+a `?`: `https://cdn.intempt.com/v1/<token>?pii_scrubbing=1&ignore_dnt=1`.
+
 Once the SDK loads it takes over **`window.intempt`**, replays any queued calls in
 order, and begins auto-tracking. With the stub in place you can safely call
 `window.intempt.*` anywhere on the page, even before the SDK has finished downloading.
