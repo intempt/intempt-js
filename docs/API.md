@@ -359,6 +359,7 @@ a one-way door.
 
 `optOut()` also discards the events that wait to be sent, as the Node, Python and Java SDKs do.
 A request already on its way is not called back, and a `consent()` record is still sent.
+Other open tabs of the same origin follow an opt-out or opt-in at once.
 
 Storage failures are swallowed by design — `optOut()` will not throw back into a consent
 banner's click handler even in Safari private mode or under a full quota. In that case the

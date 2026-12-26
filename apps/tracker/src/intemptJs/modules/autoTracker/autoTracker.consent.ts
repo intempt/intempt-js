@@ -1,7 +1,9 @@
 import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import {
+  DO_NOT_TRACK_KEY,
   loadDoNotTrack,
+  loadStoredConsent,
   persistDoNotTrack,
 } from '../../../shared/consentState.ts';
 import { shouldSuppressForBrowserSignal } from '../../../shared/privacy/doNotTrackSignals.ts';
@@ -68,7 +70,11 @@ export class AutoTrackerConsent {
    */
   private readonly _browserSignalSuppressed: boolean;
 
-  constructor(config: IntemptConfig, api: string) {
+  constructor(
+    config: IntemptConfig,
+    api: string,
+    private readonly _onOptOut: () => void = () => {},
+  ) {
     this._config = config;
     this._api = api;
 
@@ -101,6 +107,31 @@ export class AutoTrackerConsent {
     // note on `_browserSignalSuppressed`.
     this._doNotTrack = value;
     persistDoNotTrack(value);
+  }
+
+  listen(): void {
+    window.addEventListener('storage', this._onStorage);
+    window.addEventListener('pageshow', this._onPageShow);
+  }
+
+  dispose(): void {
+    window.removeEventListener('storage', this._onStorage);
+    window.removeEventListener('pageshow', this._onPageShow);
+  }
+
+  private readonly _onStorage = (event: StorageEvent): void => {
+    if (event.key === DO_NOT_TRACK_KEY) this._followStored();
+  };
+
+  private readonly _onPageShow = (event: PageTransitionEvent): void => {
+    if (event.persisted) this._followStored();
+  };
+
+  private _followStored(): void {
+    const stored = loadStoredConsent();
+    if (stored === null || stored === this._doNotTrack) return;
+    this._doNotTrack = stored;
+    if (stored) this._onOptOut();
   }
 
   isUserOptIn(): boolean {

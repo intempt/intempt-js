@@ -279,6 +279,7 @@ window.intempt.isUserOptIn(); // -> true / false
 
 While opted out, every tracking call (automatic and manual) quietly does nothing. `optOut()` also
 discards the events that still wait to be sent; a request already on its way is not called back.
+Other open tabs of the same origin follow at once.
 The flag is
 persisted to `localStorage`, so it survives reloads — but `localStorage` is **origin-scoped**,
 so an opt-out on `www.example.com` does not carry to `shop.example.com`. Across subdomains you

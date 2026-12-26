@@ -150,6 +150,64 @@ describe('optOut() and the events that wait', () => {
   });
 });
 
+describe('optOut() in another tab', () => {
+  async function twoTabs() {
+    const here = await startedSdk();
+    vi.resetModules();
+    const other = await import('../../src/intemptJs/intemptJs.ts');
+    const there = new other.IntemptJs({ ...CONFIG });
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    const module =
+      await import('../../src/intemptJs/modules/autoTracker/autoTracker.module.ts');
+    const active = module.AutoTrackerModule as unknown as {
+      _activeInstance: AutoTrackerModule;
+    };
+    active._activeInstance.dispose();
+    const tell = (key = 'intempt_do_not_track') =>
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    return { here, there, tell };
+  }
+
+  it('discards what waits here and stops tracking, until the opt-in there', async () => {
+    const { here, there, tell } = await twoTabs();
+    track(here, 'Queued 1');
+    await vi.advanceTimersByTimeAsync(50);
+    there.optOut();
+    tell();
+    expect(here.hasOptedOut()).toBe(true);
+    track(here, 'Queued 2');
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(sent()).toEqual([]);
+
+    there.optIn();
+    tell();
+    expect(here.hasOptedOut()).toBe(false);
+    track(here, 'After');
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(sent()).toEqual(['After']);
+  });
+
+  it('is followed when the page comes back from the bfcache', async () => {
+    const { here, there } = await twoTabs();
+    there.optOut();
+    const back = new Event('pageshow') as PageTransitionEvent;
+    Object.defineProperty(back, 'persisted', { value: true });
+    window.dispatchEvent(back);
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
+  it('ignores another key and a cleared decision', async () => {
+    const { here, there, tell } = await twoTabs();
+    there.optOut();
+    tell('something_else');
+    expect(here.hasOptedOut()).toBe(false);
+    tell();
+    there.clearConsent();
+    tell();
+    expect(here.hasOptedOut()).toBe(true);
+  });
+});
+
 describe('RequestBatcher.clear()', () => {
   const stored = (delay: () => Promise<void>) => {
     const items = new Map<string, unknown>();

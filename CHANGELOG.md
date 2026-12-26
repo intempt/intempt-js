@@ -4,7 +4,8 @@
 
 ### Fixed
 
-- `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent.
+- `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent (INT-9455).
+- An opt-out or opt-in reaches the other open tabs of the same origin, and a page that comes back from the bfcache. They kept tracking until a reload (INT-9455).
 - The npm typings declare the documented calls they lacked: `group`, `hasOptedOut`, `productAdd`, `productView`, `productOrdered`, `recommendation`, the flag reads and the listeners. Call parameters are typed.
 
 ## 8.1.4 — 2026-12-24
