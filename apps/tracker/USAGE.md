@@ -277,7 +277,9 @@ window.intempt.optIn(); // resume
 window.intempt.isUserOptIn(); // -> true / false
 ```
 
-While opted out, every tracking call (automatic and manual) quietly does nothing. The flag is
+While opted out, every tracking call (automatic and manual) quietly does nothing. `optOut()` also
+discards the events that still wait to be sent; a request already on its way is not called back.
+The flag is
 persisted to `localStorage`, so it survives reloads — but `localStorage` is **origin-scoped**,
 so an opt-out on `www.example.com` does not carry to `shop.example.com`. Across subdomains you
 must call `optOut()` on each origin yourself.

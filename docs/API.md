@@ -357,6 +357,9 @@ Tracking is **on by default**. The opt-out flag is persisted to `localStorage` u
 `intempt_do_not_track`, so it survives reloads. `optIn()` writes too, so an opt-out is not
 a one-way door.
 
+`optOut()` also discards the events that wait to be sent, as the Node, Python and Java SDKs do.
+A request already on its way is not called back, and a `consent()` record is still sent.
+
 Storage failures are swallowed by design — `optOut()` will not throw back into a consent
 banner's click handler even in Safari private mode or under a full quota. In that case the
 flag still holds for the current page but is lost on reload.

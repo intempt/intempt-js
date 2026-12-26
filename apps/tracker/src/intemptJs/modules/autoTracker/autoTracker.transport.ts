@@ -246,6 +246,11 @@ export class AutoTrackerTransport {
     this._batcherInitialized = false;
   }
 
+  /** Drops the events that wait, on an opt-out. */
+  discardQueued(): Promise<void> {
+    return this._requestBatcher?.clear() ?? Promise.resolve();
+  }
+
   private async _sendBatchRequest(
     data: unknown[],
     options: BatchSendOptions,
@@ -253,6 +258,7 @@ export class AutoTrackerTransport {
     const url = buildTrackUrl(this._api, this._config);
     const authHeader = authorizationHeader(this._config.token);
     const body = JSON.stringify({ track: data });
+    const clears = this._requestBatcher?.clearCount;
     // For unload scenarios, use shorter timeout to avoid blocking navigation
     const timeout = options.unloading ? 5000 : options.timeout_ms || 90000;
 
@@ -280,6 +286,10 @@ export class AutoTrackerTransport {
       );
       if (fetchResult) {
         return fetchResult;
+      }
+      // An opt-out while fetch was failing: no second try.
+      if (clears !== this._requestBatcher?.clearCount) {
+        return { error: 'discarded', httpStatusCode: 0 };
       }
       // fetchResult === null means the transport itself did not deliver
       // (fetch threw, or was aborted with nothing received) — fall through to

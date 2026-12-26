@@ -273,6 +273,8 @@ export class AutoTrackerModule {
 
     // Initialize batcher
     this._transport.initialize();
+    // Left by an earlier page. Before the first flush has read storage.
+    if (!this.isUserOptIn()) this._discardQueued();
     this._segmentFlush = new SegmentFlush((options) =>
       this._transport.batcher?.flush(options),
     );
@@ -380,7 +382,19 @@ export class AutoTrackerModule {
   set doNotTrack(value: boolean) {
     this._consent.doNotTrack = value;
     // Withdrawing consent is not a log-out: its ids must not outlive the withdrawal.
-    if (value) this._departed = null;
+    if (value) {
+      this._departed = null;
+      this._discardQueued();
+    }
+  }
+
+  /**
+   * Drops the events that wait for a flush. Consent records are not among them: they have their own
+   * sender (`AutoTrackerConsent`), so the record of a refusal still goes out.
+   */
+  private _discardQueued(): void {
+    void this._transport.discardQueued();
+    this._eventPool.clear();
   }
 
   isUserOptIn(): boolean {

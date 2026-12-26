@@ -121,6 +121,10 @@ export class RequestQueue {
    */
   private discardOnLand: Set<string> = new Set();
   private initialized: boolean = false;
+  /** How often the queue was cleared: a read or send that began before a clear must not go on. */
+  private clears: number = 0;
+  /** The storage half of a running `clear()`; reads wait for it. */
+  private clearing: Promise<void> | null = null;
   private migrated: boolean = false;
   private reportError: (msg: string, err?: unknown) => void;
   private sequence: number = 0;
@@ -498,12 +502,20 @@ export class RequestQueue {
     }
   }
 
+  /** Changes with every `clear()`. */
+  get clearCount(): number {
+    return this.clears;
+  }
+
   async fillBatch(batchSize: number): Promise<QueueEntry[]> {
+    if (this.clearing) await this.clearing;
+    const clears = this.clears;
     const now = Date.now();
 
     // If memQueue is empty and persistence is enabled, initialize from storage
     if (this.memQueue.length === 0 && this.usePersistence) {
       const stored = await this.readFromStorage(batchSize);
+      if (clears !== this.clears) return [];
       this.memQueue = stored.map((item) =>
         now > item.flushAfter ? { ...item, orphaned: true } : item,
       );
@@ -515,6 +527,7 @@ export class RequestQueue {
     // left behind by another tab.
     if (this.usePersistence && batch.length < batchSize) {
       const stored = await this.readFromStorage(batchSize);
+      if (clears !== this.clears) return [];
       const idsInBatch = new Set(batch.map((item) => item.id));
 
       for (const item of stored) {
@@ -589,16 +602,38 @@ export class RequestQueue {
     }
   }
 
-  async clear(): Promise<void> {
+  /**
+   * Drop everything queued. Memory is empty when this returns, so nothing queued before the call
+   * can be sent any more; the promise settles when storage is empty too. An event queued after the
+   * call stays.
+   */
+  clear(): Promise<void> {
+    this.clears++;
     this.memQueue = [];
     for (const id of this.pendingWrites.keys()) this.discardOnLand.add(id);
     this.approxQueuedCount = 0;
+    const clearing = this.clearStorage().finally(() => {
+      if (this.clearing === clearing) this.clearing = null;
+    });
+    this.clearing = clearing;
+    return clearing;
+  }
+
+  private async clearStorage(): Promise<void> {
     if (this.usePersistence) {
       await this.ensureInit();
       if (!this.usePersistence) return;
       try {
         const keys = await this.queueStorage.keys(this.itemPrefix);
-        await this.queueStorage.removeItems(keys);
+        const newer = [
+          ...this.memQueue.map((item) => item.id),
+          ...[...this.pendingWrites.keys()].filter(
+            (id) => !this.discardOnLand.has(id),
+          ),
+        ];
+        await this.queueStorage.removeItems(
+          keys.filter((key) => !newer.some((id) => key.endsWith(`_${id}`))),
+        );
         await this.queueStorage.removeItem(this.storageKey); // legacy array, if any
       } catch (error) {
         this.reportError('Error clearing queue', error);

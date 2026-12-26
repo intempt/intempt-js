@@ -227,7 +227,8 @@ export class IntemptJs extends IntemptJsGuard {
   }
 
   /**
-   * Disable tracking
+   * Disable tracking and discard the events that wait to be sent. A request already on its way is
+   * not called back; a `consent()` record is still sent.
    * @return void
    * */
   optOut() {

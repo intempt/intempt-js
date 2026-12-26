@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent.
+- The npm typings declare the documented calls they lacked: `group`, `hasOptedOut`, `productAdd`, `productView`, `productOrdered`, `recommendation`, the flag reads and the listeners. Call parameters are typed.
+
 ## 8.1.4 — 2026-12-24
 
 ### Fixed

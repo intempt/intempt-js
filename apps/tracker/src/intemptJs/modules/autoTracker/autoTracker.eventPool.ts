@@ -108,6 +108,8 @@ export class AutoTrackerEventPool {
    * being the last chance those events get.
    */
   private _waitUntil = 0;
+  /** How often the pool was cleared: a flush that began before a clear sends and keeps nothing more. */
+  private _clears = 0;
   private _retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(config: IntemptConfig, api: string) {
@@ -150,6 +152,7 @@ export class AutoTrackerEventPool {
   }
 
   clear() {
+    this._clears++;
     this._pool.length = 0;
   }
 
@@ -178,6 +181,7 @@ export class AutoTrackerEventPool {
       this._armRetry(waitLeftMS);
       return;
     }
+    const clears = this._clears;
     const batch = this._pool.splice(0, this._pool.length);
     const chunks = chunkBySize(batch, MAX_CHUNK_BYTES);
 
@@ -196,6 +200,7 @@ export class AutoTrackerEventPool {
           return this._post(chunk, keepalive);
         }),
       );
+      if (clears !== this._clears) return;
       const retained: PooledEvent[] = [];
       results.forEach((result, i) => {
         if (
@@ -209,9 +214,11 @@ export class AutoTrackerEventPool {
     }
 
     for (let i = 0; i < chunks.length; i++) {
+      if (clears !== this._clears) return;
       try {
         await this._post(chunks[i]);
       } catch (error) {
+        if (clears !== this._clears) return;
         if (this._keep(error, chunks[i])) {
           this._requeue(chunks.slice(i).flat());
           return;
