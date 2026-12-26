@@ -246,8 +246,6 @@
       }, 250);
 
       document.getElementById('accept').onclick = function () {
-        // optIn() first: consent() is a no-op while opted out, so on a re-consent this
-        // ordering is what makes the acceptance land.
         window.intempt.optIn();
         window.intempt.consent({
           action: 'accept',
