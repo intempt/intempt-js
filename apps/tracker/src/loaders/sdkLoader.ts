@@ -75,46 +75,6 @@ function readEmbedToken(url: URL): string {
   return isShortToken(last) ? last : '';
 }
 
-/**
- * Every switch the script URL can carry, `undefined` when it is absent. The one list for both script-tag
- * files (this loader and entries/launcher.ts): a switch only one of them reads is dropped without a word
- * for customers of the other.
- *
- * Privacy switches have to be readable here or they are unreachable: the snippet configures the SDK
- * entirely through its URL, so an option that only exists on `IntemptConfig` is an option no customer
- * can set.
- */
-export function readScriptSwitches(params: URLSearchParams) {
-  return {
-    shopify: readBooleanParam(params, 'shopify'),
-    magento: readBooleanParam(params, 'magento'),
-    ignoreDnt: readBooleanParam(params, 'ignore_dnt'),
-    // Boolean-only from the URL. Its object form (custom patterns, key lists) has no sane
-    // query-string encoding, and a half-encoded redaction rule is worse than none.
-    piiScrubbing: readBooleanParam(params, 'pii_scrubbing'),
-    autocapture: readAutocapture(params),
-    // Absent means on, matching the platform: the ingestion side treats a missing
-    // `?ip=` as "derive location", so an unset switch and an unpatched server agree.
-    //
-    // Both spellings are accepted. The config field and the shipped Android key are
-    // `useIpAddressForGeolocation`, and the two adjacent switches keep the same words in
-    // both forms (`ignore_dnt`, `pii_scrubbing`) -- this is the only one that drops a
-    // word. Someone following the Android docs writes `use_ip_address_for_geolocation`,
-    // which an unrecognised param reads as `undefined`, which the send sites treat as ON:
-    // a silent failure in the privacy-unsafe direction.
-    useIpAddressForGeolocation:
-      readBooleanParam(params, 'use_ip_for_geolocation') ??
-      readBooleanParam(params, 'use_ip_address_for_geolocation'),
-    // `?? undefined` alone is not enough: `.get()` returns `''` (not `null`)
-    // for a present-but-empty `?api_host=`, so `?? undefined` never fires and
-    // `resolveIngestBaseUrl` receives an empty string instead of falling
-    // through to the build-time default (D-27). Treat an empty value the same
-    // as an absent one.
-    apiHost: params.get('api_host') || undefined,
-    allowBots: readBooleanParam(params, 'allow_bots'),
-  };
-}
-
 function getIntemptConfig(): IntemptConfig {
   const intemptScript = findSdkScript();
   if (!intemptScript) {
@@ -140,16 +100,43 @@ function getIntemptConfig(): IntemptConfig {
   }
 
   const source = new URL(intemptScript.src);
-  const { ignoreDnt, ...switches } = readScriptSwitches(source.searchParams);
   return {
-    ...switches,
     token: readEmbedToken(source),
-    shopify: switches.shopify ?? false,
-    magento: switches.magento ?? false,
-    ignore_dnt: ignoreDnt,
+    shopify: readBooleanParam(source.searchParams, 'shopify') ?? false,
+    magento: readBooleanParam(source.searchParams, 'magento') ?? false,
+
+    // Privacy switches. These have to be readable here or they are unreachable:
+    // there is no constructor in the supported embed — the snippet configures the
+    // SDK entirely through this script URL, so an option that only exists on
+    // `IntemptConfig` is an option no customer can actually set.
+    //
+    // `piiScrubbing` is boolean-only from the URL. Its object form (custom
+    // patterns, key lists) has no sane query-string encoding, and a half-encoded
+    // redaction rule is worse than none.
+    ignore_dnt: readBooleanParam(source.searchParams, 'ignore_dnt'),
+    piiScrubbing: readBooleanParam(source.searchParams, 'pii_scrubbing'),
+    autocapture: readAutocapture(source.searchParams),
+    // Absent means on, matching the platform: the ingestion side treats a missing
+    // `?ip=` as "derive location", so an unset switch and an unpatched server agree.
+    //
+    // Both spellings are accepted. The config field and the shipped Android key are
+    // `useIpAddressForGeolocation`, and the two adjacent switches keep the same words in
+    // both forms (`ignore_dnt`, `pii_scrubbing`) -- this is the only one that drops a
+    // word. Someone following the Android docs writes `use_ip_address_for_geolocation`,
+    // which an unrecognised param reads as `undefined`, which the send sites treat as ON:
+    // a silent failure in the privacy-unsafe direction.
+    useIpAddressForGeolocation:
+      readBooleanParam(source.searchParams, 'use_ip_for_geolocation') ??
+      readBooleanParam(source.searchParams, 'use_ip_address_for_geolocation'),
+    // `?? undefined` alone is not enough: `.get()` returns `''` (not `null`)
+    // for a present-but-empty `?api_host=`, so `?? undefined` never fires and
+    // `resolveIngestBaseUrl` receives an empty string instead of falling
+    // through to the build-time default (D-27). Treat an empty value the same
+    // as an absent one.
+    apiHost: source.searchParams.get('api_host') || undefined,
     // Same parse the guard layer used in main.ts (trackingGuard.flags.ts); kept
     // here so `window.intempt.allowBots` reports what the guard actually did.
-    allowBots: switches.allowBots ?? false,
+    allowBots: readBooleanParam(source.searchParams, 'allow_bots') ?? false,
   };
 }
 

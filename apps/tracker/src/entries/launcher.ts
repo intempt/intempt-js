@@ -7,8 +7,8 @@ import type { DomainPayload } from '../modification/payload.types.ts';
 import { isShortToken } from '../modification/shared/sourceAuth.ts';
 import { EnvConfig } from '../shared/envConfig.ts';
 import { createLogger } from '../shared/logger/logger.ts';
-import { readScriptSwitches } from '../loaders/sdkLoader.ts';
-import { init as initTracker, type TrackerOptions } from './tracker.ts';
+import { readBooleanParam } from '../shared/readBooleanParam.ts';
+import { init as initTracker } from './tracker.ts';
 import {
   CHOOSE_CONTRACT_VERSION,
   CHOOSE_FILE,
@@ -27,11 +27,14 @@ import { getSdkScriptNonce } from '../shared/cspNonce.ts';
 const log = createLogger('Launcher');
 
 /**
- * What the launcher takes from the page: the short source token and the switches of its own
- * script URL, none of which is derivable from the token. No organization, project, source id or write key reach the browser
+ * What the launcher takes from the page: the short source token and the one legacy switch that
+ * is not derivable from it. No organization, project, source id or write key reach the browser
  * (plan.md Decisions 9 Dec item 110): the gateway resolves them from the token (C-7.2b).
  */
-export type LauncherConfig = TrackerOptions;
+export interface LauncherConfig {
+  token: string;
+  shopify?: boolean;
+}
 
 /** What the lazy choose file hands over (choose.iife.ts): its version and its init and release. */
 export interface ChooseEntry {
@@ -62,8 +65,8 @@ type Holder = {
  * Token source, in order: an injected `__INTEMPT_TOKEN__`, the last path segment of this script's
  * own URL, then the `token` of the older `__intemptSource` object (its other fields are ignored).
  *
- * The switches come from this script's own URL too (`readScriptSwitches`, the same list the older
- * file reads): a bare `?shopify` opts in and `?shopify=false` does not.
+ * `shopify` also comes from this script's own URL (`?shopify=true`, staging PR #308): the
+ * shared `readBooleanParam` rules, so a bare `?shopify` opts in and `?shopify=false` does not.
  * The older object's `extra.shopify` still applies when the URL carries no such parameter.
  */
 export function readLauncherConfig(
@@ -85,14 +88,12 @@ export function readLauncherConfig(
     (t): t is string => isShortToken(t as string),
   );
   if (!token) return null;
-  const switches = url ? readScriptSwitches(url.searchParams) : undefined;
+  const fromUrl =
+    url === null ? undefined : readBooleanParam(url.searchParams, 'shopify');
   const shopify = legacy?.extra?.shopify;
   return {
-    ...switches,
     token,
-    shopify:
-      switches?.shopify ??
-      (shopify === true || shopify === 'true' ? true : false),
+    shopify: fromUrl ?? (shopify === true || shopify === 'true' ? true : false),
   };
 }
 
@@ -185,7 +186,8 @@ export function browserDeps(): LauncherDeps {
   return {
     cdnHost,
     fetchConfig: fetchJsonConfig,
-    startTracker: (cfg) => initTracker(cfg) !== null,
+    startTracker: (cfg) =>
+      initTracker({ token: cfg.token, shopify: cfg.shopify }) !== null,
     loadChoose: () =>
       loadChooseFile(new URL(`v1/${CHOOSE_FILE}`, cdnHost).href),
   };
