@@ -277,10 +277,16 @@ window.intempt.optIn(); // resume
 window.intempt.isUserOptIn(); // -> true / false
 ```
 
-While opted out, every tracking call (automatic and manual) quietly does nothing. The flag is
-persisted to `localStorage`, so it survives reloads — but `localStorage` is **origin-scoped**,
-so an opt-out on `www.example.com` does not carry to `shop.example.com`. Across subdomains you
-must call `optOut()` on each origin yourself.
+While opted out, every tracking call (automatic and manual) quietly does nothing. `optOut()` also
+discards the events that still wait to be sent; a request already on its way is not called back.
+Other open tabs of the same origin follow at once when `localStorage` is available. The decision
+survives reloads and covers your subdomains, see
+[below](#consent-now-follows-the-visitor-across-your-subdomains); a tab already open on another
+subdomain follows on its next page load.
+
+> **Do not call `optOut()` and then `optIn()` on every page load.** Each `optOut()` discards the
+> events that still wait, also those an earlier page could not send yet. Call `optOut()` only when
+> the visitor refuses, or when your own store says so.
 
 Record an explicit consent decision for GDPR/CCPA flows:
 
@@ -294,17 +300,13 @@ window.intempt.consent({
 ```
 
 > **`consent()` does not stop tracking.** It sends an event recording what the visitor chose.
-> `optOut()` is the switch. A reject flow needs both — and **in this order**, because
-> `consent()` is itself gated on the opt-out flag and would be silently dropped if you opted
-> out first:
+> `optOut()` is the switch. A reject flow needs both, in either order: `consent()` is also
+> recorded while the visitor is opted out.
 >
 > ```javascript
 > window.intempt.consent({ action: 'reject', validUntil: expiry }); // record it
-> window.intempt.optOut(); // then stop collecting
+> window.intempt.optOut(); // stop collecting
 > ```
->
-> The mirror applies on re-consent: call `optIn()` _before_
-> `consent({ action: 'accept' })`, or the acceptance is never recorded.
 
 A runnable version of both flows is in
 [`examples/consent-banner/`](examples/consent-banner/index.html).

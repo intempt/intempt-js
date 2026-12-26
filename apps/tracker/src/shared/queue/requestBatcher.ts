@@ -78,6 +78,7 @@ export interface RequestBatcherOptions {
   sharedLockStorage?: Storage;
   usePersistence?: boolean;
   flushOnlyOnInterval?: boolean;
+  isPaused?: () => boolean;
   /** Called once per batch on its final outcome; a throw is caught and logged. */
   onDeliveryFailure?: (failure: DeliveryFailure) => void;
 }
@@ -206,6 +207,7 @@ export class RequestBatcher {
   private beforeSendHook?: (payload: unknown) => unknown;
   private errorReporter: (msg: string, err?: unknown) => void;
   private flushOnlyOnInterval: boolean;
+  private isPaused: () => boolean;
   private readonly log = createLogger('RequestBatcher');
   /**
    * Pipeline metrics. Per-instance rather than a module singleton: the batcher is
@@ -282,6 +284,7 @@ export class RequestBatcher {
     this.errorReporter = options.errorReporter || (() => {});
     this.flushOnlyOnInterval = options.flushOnlyOnInterval || false;
     this.onDeliveryFailure = options.onDeliveryFailure;
+    this.isPaused = options.isPaused || (() => false);
 
     this.batchSize = this.libConfig.batchSize;
     this.flushInterval = this.libConfig.batchFlushIntervalMs;
@@ -336,8 +339,14 @@ export class RequestBatcher {
     }
   }
 
+  /** Drop everything that waits, on an opt-out. A request already on the wire is not called back. */
   async clear(): Promise<void> {
     return this.queue.clear();
+  }
+
+  /** Changes with every `clear()`. */
+  get clearCount(): number {
+    return this.queue.clearCount;
   }
 
   /**
@@ -670,6 +679,12 @@ export class RequestBatcher {
   }
 
   private async flushBatches(drain: boolean): Promise<void> {
+    if (this.isPaused()) {
+      await this.queue.finishClear();
+      this.resetFlush();
+      return;
+    }
+
     // Waiting out a 503/429 Retry-After: nothing goes out before it, whoever
     // calls flush(). Events keep queueing. The timer is re-armed for the end of
     // the hold, because the caller may be the only thing that would have armed
@@ -684,6 +699,7 @@ export class RequestBatcher {
     const timeoutMS = this.libConfig.batchRequestTimeoutMs;
     const startTime = Date.now();
     let claimed: string[] = [];
+    const clears = this.clearCount;
 
     try {
       const batch = await this.queue.fillBatch(this.batchSize);
@@ -698,7 +714,8 @@ export class RequestBatcher {
         await this.removeItemsFromQueue(built.alreadySentItemIds);
       }
 
-      if (built.items.length === 0) {
+      if (built.items.length === 0 || clears !== this.clearCount) {
+        this.releaseInFlight(claimed);
         this.requestInProgress = false;
         this.resetFlush();
         return;
@@ -868,6 +885,7 @@ export class RequestBatcher {
    */
   flushUnload(terminal: boolean = false): Promise<void> {
     if (terminal) this.pageTerminating = true;
+    if (this.isPaused()) return Promise.resolve();
     if (!this.pageTerminating && this.holdUntilMS > Date.now()) {
       return Promise.resolve();
     }
@@ -929,6 +947,7 @@ export class RequestBatcher {
   private dispatch(items: BuiltItem[], ctx: SendContext): Promise<void> {
     const ids = items.map((item) => item.id);
     const eventIds = items.flatMap((item) => item.eventIds);
+    const clears = this.clearCount;
 
     // CRITICAL: Mark eventIds as sent BEFORE sending request
     // This prevents duplicates even if request is canceled during navigation
@@ -961,7 +980,7 @@ export class RequestBatcher {
       .then(
         (response) => {
           this.metrics.recordFlush(Date.now() - ctx.startTime);
-          return this.handleResponse(response, ctx, items);
+          return this.handleResponse(response, ctx, items, clears);
         },
         (error) => {
           this.metrics.recordFlush(Date.now() - ctx.startTime, true);
@@ -977,7 +996,7 @@ export class RequestBatcher {
             // them for the grace window) instead of sending them.
             this.unmarkEventIdsSent(eventIds);
             if (ctx.unloading) this.updateUnloadSent([], ids);
-            this.reportTransportOnce(items);
+            if (clears === this.clearCount) this.reportTransportOnce(items);
           }
           if (!ctx.unloading) {
             this.requestInProgress = false;
@@ -1077,6 +1096,7 @@ export class RequestBatcher {
     response: BatchSendResult | null,
     ctx: SendContext,
     items: BuiltItem[],
+    clears: number,
   ): Promise<void> {
     const itemIds = ctx.outcomeItemIds;
     const inFlightIds = items.map((item) => item.id);
@@ -1139,7 +1159,8 @@ export class RequestBatcher {
         this.metrics.markFlushFailed();
         release();
         rollBack();
-        this.reportTransportOnce(items);
+        // Kept for a retry, unless an opt-out emptied the queue meanwhile.
+        if (clears === this.clearCount) this.reportTransportOnce(items);
         reschedule();
         return;
       }

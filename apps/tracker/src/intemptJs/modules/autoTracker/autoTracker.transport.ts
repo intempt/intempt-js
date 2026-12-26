@@ -154,7 +154,11 @@ export class AutoTrackerTransport {
     }
   };
 
-  constructor(config: IntemptConfig, api: string) {
+  constructor(
+    config: IntemptConfig,
+    api: string,
+    private readonly _optedOut: () => boolean = () => false,
+  ) {
     this._config = config;
     this._api = api;
   }
@@ -185,6 +189,7 @@ export class AutoTrackerTransport {
           batchAutostart: true,
         },
         sendRequestFunc: this._sendBatchRequest.bind(this),
+        isPaused: this._optedOut,
         onDeliveryFailure: this._config.onDeliveryFailure,
         // No errorReporter here on purpose: RequestBatcher.reportError now
         // writes every one of these through the structured logger under its own
@@ -246,6 +251,11 @@ export class AutoTrackerTransport {
     this._batcherInitialized = false;
   }
 
+  /** Drops the events that wait, on an opt-out. */
+  discardQueued(): Promise<void> {
+    return this._requestBatcher?.clear() ?? Promise.resolve();
+  }
+
   private async _sendBatchRequest(
     data: unknown[],
     options: BatchSendOptions,
@@ -253,6 +263,7 @@ export class AutoTrackerTransport {
     const url = buildTrackUrl(this._api, this._config);
     const authHeader = authorizationHeader(this._config.token);
     const body = JSON.stringify({ track: data });
+    const clears = this._requestBatcher?.clearCount;
     // For unload scenarios, use shorter timeout to avoid blocking navigation
     const timeout = options.unloading ? 5000 : options.timeout_ms || 90000;
 
@@ -280,6 +291,10 @@ export class AutoTrackerTransport {
       );
       if (fetchResult) {
         return fetchResult;
+      }
+      // An opt-out while fetch was failing: no second try.
+      if (clears !== this._requestBatcher?.clearCount) {
+        return { error: 'discarded', httpStatusCode: 0 };
       }
       // fetchResult === null means the transport itself did not deliver
       // (fetch threw, or was aborted with nothing received) — fall through to
