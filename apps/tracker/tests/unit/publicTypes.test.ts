@@ -19,6 +19,39 @@ const NOT_DECLARED: Record<string, string> = {
 /** Checked by `tsc`: the real instance fits its public typing. */
 export const typed = (real: IntemptJs): IntemptInstance => real;
 
+export function olderCalls(intempt: IntemptInstance): void {
+  const loose: Record<string, unknown> = { eventTitle: 'Signed up' };
+  intempt.identify(loose);
+  intempt.track(loose);
+  intempt.record(loose);
+  intempt.consent(loose);
+
+  intempt.track({ eventTitle: 'Signed up', data: { plan: 'pro' }, extra: 1 });
+  intempt.record({ eventTitle: 'Signed up', extra: 1 });
+  intempt.identify({ userId: 42 });
+  const user: { id?: string } = {};
+  intempt.identify({ userId: user.id });
+
+  const cc = { action: 'accept', validUntil: 1, category: 'analytics' };
+  intempt.consent(cc);
+
+  interface OwnTrack {
+    eventTitle: string;
+    data: { plan: string };
+  }
+  const own: OwnTrack = { eventTitle: 'Signed up', data: { plan: 'pro' } };
+  intempt.track({ ...own });
+
+  const send = (method: 'track' | 'record', p: Record<string, unknown>) =>
+    intempt[method](p);
+  send('track', loose);
+  const wrapped: {
+    track: (p: Record<string, unknown>) => boolean;
+    consent: (p: Record<string, unknown>) => void;
+  } = intempt;
+  wrapped.track(loose);
+}
+
 const typings = readFileSync('types/index.d.ts', 'utf8');
 const instance = typings.slice(typings.indexOf('interface IntemptInstance'));
 const declared = new Set(

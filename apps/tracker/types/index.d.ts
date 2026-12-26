@@ -130,11 +130,11 @@ export interface IntemptInstance {
   hasExplicitlyOptedIn(): boolean;
   clearConsent(): void;
   getIds(): { profileId: string; sessionId: string };
-  identify(params: IdentifyParams): void;
+  identify(params: IdentifyParams | Record<string, unknown>): void;
   group(params: GroupParams): void;
-  track(params: TrackParams): boolean;
-  record(params: RecordParams): boolean;
-  consent(params: ConsentParams): void;
+  track(params: TrackParams | Record<string, unknown>): boolean;
+  record(params: RecordParams | Record<string, unknown>): boolean;
+  consent(params: ConsentParams | Record<string, unknown>): void;
   logOut(): void;
   productAdd(params: ProductParams): void;
   productView(productId: string): void;
