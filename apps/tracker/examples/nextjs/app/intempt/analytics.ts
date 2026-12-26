@@ -97,10 +97,9 @@ export const analytics = {
    * Records the decision AND flips the collection switch.
    *
    * `consent()` alone does not stop tracking — the SDK collects by default, so
-   * a banner that only records a rejection carries on sending events. The pair
-   * has to happen in this order: `optIn()` before an accept, because `consent()`
-   * is itself gated on the opt-out flag and would be dropped; `optOut()` after a
-   * reject, so the record reaches the server before collection stops.
+   * a banner that only records a rejection carries on sending events. So an
+   * accept also opts in and a reject also opts out; `consent()` itself is
+   * recorded either way.
    *
    * `validUntil` is epoch **milliseconds**.
    */
