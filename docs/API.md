@@ -353,21 +353,26 @@ window.intempt.isUserOptIn(); // -> same as isOptedIn(), the original name
 window.intempt.hasOptedOut(); // -> !isUserOptIn(), same meaning as in the other Intempt SDKs
 ```
 
-Tracking is **on by default**. The opt-out flag is persisted to `localStorage` under
-`intempt_do_not_track`, so it survives reloads. `optIn()` writes too, so an opt-out is not
-a one-way door.
+Tracking is **on by default**. The decision is persisted under
+`intempt_do_not_track`, in a cookie at the registrable domain and in `localStorage`, so it survives
+reloads. `optIn()` writes too, so an opt-out is not a one-way door.
 
 `optOut()` also discards the events that wait to be sent, as the Node, Python and Java SDKs do.
 A request already on its way is not called back, and a `consent()` record is still sent.
-Other open tabs of the same origin follow an opt-out or opt-in at once.
+Other open tabs of the same origin follow an opt-out or opt-in at once when `localStorage` is
+available.
+
+> **Do not call `optOut()` and then `optIn()` on every page load.** Each `optOut()` discards the
+> events that still wait, also those an earlier page could not send yet. Call `optOut()` only when
+> the visitor refuses, or when your own store says so.
 
 Storage failures are swallowed by design — `optOut()` will not throw back into a consent
 banner's click handler even in Safari private mode or under a full quota. In that case the
 flag still holds for the current page but is lost on reload.
 
-**`localStorage` is origin-scoped**, so an opt-out on `www.example.com` does not carry to
-`shop.example.com`. If you serve one product across subdomains you must call `optOut()`
-on each origin yourself. A shared cookie at the registrable domain is not implemented.
+The cookie covers every subdomain: an opt-out on `www.example.com` also holds on
+`shop.example.com` from its next page load. For a visitor who blocks cookies only `localStorage` is
+left, which each origin has to itself.
 
 ### `consent(params)`
 
@@ -411,9 +416,8 @@ memory and retried every 5 s, so a page that closes first loses it. Every lost r
 logged at error level and reported to the
 [`onDeliveryFailure` listener](#failure-listeners) (`eventCount: 1`, `eventIds: []`). `consent()` throws only for invalid parameters, never for a delivery problem.
 
-Also note: `consent()` is itself gated on the opt-out check. Calling it while opted out is
-a silent no-op, so a "re-consent" flow that runs after `optOut()` must call `optIn()`
-first or the decision is never recorded.
+`consent()` is not gated on the opt-out: a decision made while opted out is recorded too, so its
+order with `optOut()` and `optIn()` does not matter.
 
 ---
 
@@ -617,8 +621,6 @@ Stated up front so you do not find them after integrating.
 | **CDN install only**                                         | No module build, no `main`/`module`/`exports`, no published types. `import` does not work.                                                                                                                                                                 |
 | **The `/v1/` path is load-bearing**                          | The SDK finds its own script tag by matching the full CDN URL. A different path means no configuration.                                                                                                                                                    |
 | **No public ID getters**                                     | Profile, session and page IDs are attached internally. There is no `getProfileId()`.                                                                                                                                                                       |
-| **Consent is origin-scoped**                                 | `localStorage`, so opt-out does not cross subdomains.                                                                                                                                                                                                      |
-| **`recommendation` ignores opt-out**                         | It calls the API regardless. Gate it yourself if needed.                                                                                                                                                                                                   |
 | **Blocked on localhost**                                     | Tracking is blocked on `localhost`, `*.localhost` and `127.0.0.1`, and for bot user agents. See [examples/README.md](../examples/README.md) for how to develop against this. `&allow_bots=1` on the script URL disables the bot guard only.                |
 | **The write key is in the page**                             | It is a query parameter on a public script URL and is sent as an HTTP Basic credential. Treat it as a write-only public key, scope it to one source, and rotate it if it is used for anything else.                                                        |
 | **`shopify`/`magento` cannot be disabled by value**          | `=0` and `=false` enable them. Omit the parameter.                                                                                                                                                                                                         |
