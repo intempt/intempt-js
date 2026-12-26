@@ -78,6 +78,7 @@ export interface RequestBatcherOptions {
   sharedLockStorage?: Storage;
   usePersistence?: boolean;
   flushOnlyOnInterval?: boolean;
+  isPaused?: () => boolean;
   /** Called once per batch on its final outcome; a throw is caught and logged. */
   onDeliveryFailure?: (failure: DeliveryFailure) => void;
 }
@@ -206,6 +207,7 @@ export class RequestBatcher {
   private beforeSendHook?: (payload: unknown) => unknown;
   private errorReporter: (msg: string, err?: unknown) => void;
   private flushOnlyOnInterval: boolean;
+  private isPaused: () => boolean;
   private readonly log = createLogger('RequestBatcher');
   /**
    * Pipeline metrics. Per-instance rather than a module singleton: the batcher is
@@ -282,6 +284,7 @@ export class RequestBatcher {
     this.errorReporter = options.errorReporter || (() => {});
     this.flushOnlyOnInterval = options.flushOnlyOnInterval || false;
     this.onDeliveryFailure = options.onDeliveryFailure;
+    this.isPaused = options.isPaused || (() => false);
 
     this.batchSize = this.libConfig.batchSize;
     this.flushInterval = this.libConfig.batchFlushIntervalMs;
@@ -676,6 +679,12 @@ export class RequestBatcher {
   }
 
   private async flushBatches(drain: boolean): Promise<void> {
+    if (this.isPaused()) {
+      await this.queue.finishClear();
+      this.resetFlush();
+      return;
+    }
+
     // Waiting out a 503/429 Retry-After: nothing goes out before it, whoever
     // calls flush(). Events keep queueing. The timer is re-armed for the end of
     // the hold, because the caller may be the only thing that would have armed
@@ -876,6 +885,7 @@ export class RequestBatcher {
    */
   flushUnload(terminal: boolean = false): Promise<void> {
     if (terminal) this.pageTerminating = true;
+    if (this.isPaused()) return Promise.resolve();
     if (!this.pageTerminating && this.holdUntilMS > Date.now()) {
       return Promise.resolve();
     }

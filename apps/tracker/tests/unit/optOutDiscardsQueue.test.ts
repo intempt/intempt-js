@@ -54,6 +54,7 @@ class FakeXhr {
 
 beforeEach(() => {
   localStorage.clear();
+  document.cookie = 'intempt_do_not_track=; path=/; max-age=0';
   vi.useFakeTimers();
   bodies = [];
   answer = ok;
@@ -72,6 +73,7 @@ afterEach(() => {
   )._activeInstance?.dispose();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const track = (sdk: InstanceType<typeof IntemptJs>, eventTitle: string) =>
@@ -163,8 +165,26 @@ describe('optOut() in another tab', () => {
       _activeInstance: AutoTrackerModule;
     };
     active._activeInstance.dispose();
-    const tell = (key = 'intempt_do_not_track') =>
-      window.dispatchEvent(new StorageEvent('storage', { key }));
+    const changes: StorageEventInit[] = [];
+    for (const method of ['setItem', 'removeItem'] as const) {
+      const real = Storage.prototype[method] as (...args: string[]) => void;
+      vi.spyOn(Storage.prototype, method).mockImplementation(function (
+        this: Storage,
+        ...args: string[]
+      ) {
+        const oldValue = this.getItem(args[0]);
+        real.apply(this, args);
+        const newValue = this.getItem(args[0]);
+        if (newValue !== oldValue)
+          changes.push({ key: args[0], oldValue, newValue });
+      });
+    }
+    const tell = () =>
+      changes
+        .splice(0)
+        .forEach((change) =>
+          window.dispatchEvent(new StorageEvent('storage', change)),
+        );
     return { here, there, tell };
   }
 
@@ -173,7 +193,10 @@ describe('optOut() in another tab', () => {
     track(here, 'Queued 1');
     await vi.advanceTimersByTimeAsync(50);
     there.optOut();
+    const heard = vi.fn();
+    document.addEventListener('intempt:optout', heard, { once: true });
     tell();
+    expect(heard).toHaveBeenCalledTimes(1);
     expect(here.hasOptedOut()).toBe(true);
     track(here, 'Queued 2');
     await vi.advanceTimersByTimeAsync(FLUSH_MS);
@@ -184,6 +207,29 @@ describe('optOut() in another tab', () => {
     expect(here.hasOptedOut()).toBe(false);
     track(here, 'After');
     await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(sent()).toEqual(['After']);
+  });
+
+  it('is followed when localStorage already held it and another subdomain had opted in', async () => {
+    localStorage.setItem('intempt_do_not_track', 'true');
+    document.cookie = 'intempt_do_not_track=0; path=/';
+    const { here, there, tell } = await twoTabs();
+    expect(here.hasOptedOut()).toBe(false);
+    there.optOut();
+    tell();
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
+  it('discards what waits here when the opt-in follows at once', async () => {
+    const { here, there, tell } = await twoTabs();
+    track(here, 'Queued 1');
+    await vi.advanceTimersByTimeAsync(50);
+    there.optOut();
+    there.optIn();
+    tell();
+    expect(here.hasOptedOut()).toBe(false);
+    track(here, 'After');
+    await vi.advanceTimersByTimeAsync(3 * FLUSH_MS);
     expect(sent()).toEqual(['After']);
   });
 
@@ -198,13 +244,45 @@ describe('optOut() in another tab', () => {
 
   it('ignores another key and a cleared decision', async () => {
     const { here, there, tell } = await twoTabs();
-    there.optOut();
-    tell('something_else');
+    document.cookie = 'intempt_do_not_track=1; path=/';
+    localStorage.setItem('something_else', '1');
+    tell();
     expect(here.hasOptedOut()).toBe(false);
+    there.optOut();
     tell();
     there.clearConsent();
     tell();
     expect(here.hasOptedOut()).toBe(true);
+  });
+});
+
+describe('a browser privacy signal', () => {
+  afterEach(() => {
+    delete (navigator as { globalPrivacyControl?: boolean })
+      .globalPrivacyControl;
+  });
+
+  it('sends nothing and leaves the events of a page that ignores it', async () => {
+    Object.defineProperty(navigator, 'globalPrivacyControl', {
+      value: true,
+      configurable: true,
+    });
+    const ignores = { ...CONFIG, ignore_dnt: true };
+    const first = new IntemptJs({ ...ignores });
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    answer = offline;
+    track(first, 'Queued 1');
+    await vi.advanceTimersByTimeAsync(50);
+    answer = ok;
+    bodies = [];
+    const honours = await startedSdk();
+    expect(honours.hasOptedOut()).toBe(true);
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(4 * FLUSH_MS);
+    expect(bodies).toEqual([]);
+    new IntemptJs({ ...ignores });
+    await vi.advanceTimersByTimeAsync(4 * FLUSH_MS);
+    expect(sent()).toEqual(['Queued 1']);
   });
 });
 
@@ -262,6 +340,62 @@ describe('RequestBatcher.clear()', () => {
     expect(sendRequestFunc).not.toHaveBeenCalled();
     expect(storage.items.size).toBe(0);
     batcher.stop();
+  });
+
+  async function failingClear(failures: number) {
+    const storage = stored(async () => {});
+    const removeItems = storage.removeItems;
+    let left = failures;
+    storage.removeItems = async (keys) => {
+      if (left-- > 0) throw new Error('storage failed');
+      return removeItems(keys);
+    };
+    let paused = false;
+    const send = vi.fn().mockResolvedValue({ httpStatusCode: 200 });
+    const batcher = new RequestBatcher({
+      storageKey: 'q',
+      libConfig: {
+        batchSize: 50,
+        batchFlushIntervalMs: 5000,
+        batchRequestTimeoutMs: 90000,
+        batchAutostart: true,
+      },
+      sendRequestFunc: send,
+      queueStorage: storage as never,
+      isPaused: () => paused,
+    });
+    void batcher.start();
+    await vi.advanceTimersByTimeAsync(10);
+    void batcher.enqueue({ name: 'old' });
+    await vi.advanceTimersByTimeAsync(10);
+    paused = true;
+    await batcher.clear();
+    const resume = () => (paused = false);
+    return { storage, send, batcher, resume };
+  }
+
+  it('is tried again after storage failed, and nothing is sent meanwhile', async () => {
+    const { storage, send, batcher } = await failingClear(2);
+    expect(storage.items.size).toBe(1);
+    void batcher.enqueue({ name: 'late' });
+    await vi.advanceTimersByTimeAsync(10);
+    void batcher.flush({ unloading: true, terminal: true });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(send).not.toHaveBeenCalled();
+    expect([...storage.items.keys()]).toHaveLength(1);
+    expect(JSON.stringify([...storage.items.values()])).toContain('late');
+    batcher.stop();
+  });
+
+  it('never sends the cleared events when storage keeps failing, only newer ones', async () => {
+    const { send, batcher, resume } = await failingClear(Infinity);
+    resume();
+    void batcher.enqueue({ name: 'new' });
+    await vi.advanceTimersByTimeAsync(20000);
+    batcher.stop();
+    const all = JSON.stringify(send.mock.calls);
+    expect(all).toContain('new');
+    expect(all).not.toContain('old');
   });
 
   it('keeps an event that was queued after it', async () => {

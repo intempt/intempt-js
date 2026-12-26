@@ -33,6 +33,7 @@ import {
 } from '../../../shared/privacy/piiScrubber.ts';
 
 import { createLogger } from '../../../shared/logger/logger.ts';
+import { dispatchOptOut } from '../../../modification/shared/events.ts';
 import { MetricsSnapshot } from '../../../shared/logger/metrics.ts';
 
 const log = createLogger('AutoTracker');
@@ -246,7 +247,11 @@ export class AutoTrackerModule {
     this._config = { ...intemptConfig };
     this._api = api;
     this._autocapture = enabledAutocaptureFamilies(intemptConfig.autocapture);
-    this._transport = new AutoTrackerTransport(this._config, this._api);
+    this._transport = new AutoTrackerTransport(
+      this._config,
+      this._api,
+      () => !this.isUserOptIn(),
+    );
     this._consent = new AutoTrackerConsent(this._config, this._api, () =>
       this._withdraw(),
     );
@@ -276,7 +281,7 @@ export class AutoTrackerModule {
     // Initialize batcher
     this._transport.initialize();
     // Left by an earlier page. Before the first flush has read storage.
-    if (!this.isUserOptIn()) this._discardQueued();
+    if (this._consent.storedOptOut) this._discardQueued();
     this._consent.listen();
     this._segmentFlush = new SegmentFlush((options) =>
       this._transport.batcher?.flush(options),
@@ -392,6 +397,7 @@ export class AutoTrackerModule {
     // Withdrawing consent is not a log-out: its ids must not outlive the withdrawal.
     this._departed = null;
     this._discardQueued();
+    dispatchOptOut();
   }
 
   /**

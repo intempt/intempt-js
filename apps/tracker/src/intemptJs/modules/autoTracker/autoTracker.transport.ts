@@ -154,7 +154,11 @@ export class AutoTrackerTransport {
     }
   };
 
-  constructor(config: IntemptConfig, api: string) {
+  constructor(
+    config: IntemptConfig,
+    api: string,
+    private readonly _optedOut: () => boolean = () => false,
+  ) {
     this._config = config;
     this._api = api;
   }
@@ -185,6 +189,7 @@ export class AutoTrackerTransport {
           batchAutostart: true,
         },
         sendRequestFunc: this._sendBatchRequest.bind(this),
+        isPaused: this._optedOut,
         onDeliveryFailure: this._config.onDeliveryFailure,
         // No errorReporter here on purpose: RequestBatcher.reportError now
         // writes every one of these through the structured logger under its own

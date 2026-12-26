@@ -1,5 +1,6 @@
 import {
   EXPOSURE_EVENT,
+  OPT_OUT_EVENT,
   claimPendingExposures,
   listen,
   releasePendingClaim,
@@ -95,12 +96,17 @@ export function startExposureSender(deps: ExposureSenderDeps): () => void {
       );
   };
   const stopListening = listen<ExposureDetail>(EXPOSURE_EVENT, onExposure);
+  const stopOptOut = listen(OPT_OUT_EVENT, () => {
+    held.length = 0;
+    batcher.clear();
+  });
   claimPendingExposures().forEach(onExposure);
   return () => {
     stopped = true;
     clearTimeout(sessionWait);
     releasePendingClaim();
     stopListening();
+    stopOptOut();
     stopSession();
     stopIds();
     batcher.stop();
@@ -227,6 +233,9 @@ function createShortBatcher(deps: ExposureSenderDeps, doFetch: typeof fetch) {
       );
       if (queue.length >= EXPOSE_BATCH_MAX) flush();
       else if (timer === null) timer = setTimeout(flush, EXPOSE_FLUSH_MS);
+    },
+    clear(): void {
+      queue.length = 0;
     },
     stop(): void {
       flush();

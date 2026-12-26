@@ -120,18 +120,23 @@ export class AutoTrackerConsent {
   }
 
   private readonly _onStorage = (event: StorageEvent): void => {
-    if (event.key === DO_NOT_TRACK_KEY) this._followStored();
+    if (event.key === DO_NOT_TRACK_KEY) {
+      this._followStored(event.newValue === 'true');
+    }
   };
 
   private readonly _onPageShow = (event: PageTransitionEvent): void => {
     if (event.persisted) this._followStored();
   };
 
-  private _followStored(): void {
-    const stored = loadStoredConsent();
-    if (stored === null || stored === this._doNotTrack) return;
-    this._doNotTrack = stored;
-    if (stored) this._onOptOut();
+  private _followStored(withdrawn = false): void {
+    const before = this._doNotTrack;
+    this._doNotTrack = loadStoredConsent() ?? before;
+    if (!before && (withdrawn || this._doNotTrack)) this._onOptOut();
+  }
+
+  get storedOptOut(): boolean {
+    return this._doNotTrack;
   }
 
   isUserOptIn(): boolean {
