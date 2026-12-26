@@ -178,8 +178,8 @@ next person on a shared machine inherits the previous profile.
 ## 6. Consent
 
 `optOut()`/`optIn()` control collection. `consent()` records the visitor's decision as an event
-and **does not stop tracking**. A reject flow needs both, in that order — `consent()` is itself
-gated on the opt-out flag, so opting out first silently drops the record of the refusal.
+and **does not stop tracking**. A reject flow needs both, in either order:
+`consent()` is also recorded while the visitor is opted out.
 
 ```ts
 // src/composables/useConsent.ts
@@ -212,8 +212,8 @@ export function useConsent() {
 }
 ```
 
-The opt-out flag lives in `localStorage`, so it is **origin-scoped**: an opt-out on
-`www.example.com` does not carry to `shop.example.com`.
+The decision is kept in a cookie at the registrable domain, so it covers your subdomains. An opt-out on
+`www.example.com` also holds on `shop.example.com` from its next page load.
 
 ## 7. Events from components
 

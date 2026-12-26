@@ -1,6 +1,7 @@
 /** contracts.md C-6.2: the DOM events tracker and modification exchange. */
 export const EXPOSURE_EVENT = 'intempt:exposure';
 export const VARIANT_EVENT = 'intempt:variant';
+export const OPT_OUT_EVENT = 'intempt:optout';
 
 export const EVENT_CONTRACT = 1;
 
@@ -35,6 +36,9 @@ function emit(name: string, detail: object): void {
     new CustomEvent(name, { bubbles: true, cancelable: true, detail }),
   );
 }
+
+export const dispatchOptOut = (): void =>
+  emit(OPT_OUT_EVENT, { contract: EVENT_CONTRACT });
 
 // On window, not in module state: the npm package ships the emitter (main bundle) and the sender
 // (choose bundle) as separate bundles, each with its own copy of this module.

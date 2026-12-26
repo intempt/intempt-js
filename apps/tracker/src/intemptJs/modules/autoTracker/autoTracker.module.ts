@@ -33,6 +33,7 @@ import {
 } from '../../../shared/privacy/piiScrubber.ts';
 
 import { createLogger } from '../../../shared/logger/logger.ts';
+import { dispatchOptOut } from '../../../modification/shared/events.ts';
 import { MetricsSnapshot } from '../../../shared/logger/metrics.ts';
 
 const log = createLogger('AutoTracker');
@@ -246,8 +247,14 @@ export class AutoTrackerModule {
     this._config = { ...intemptConfig };
     this._api = api;
     this._autocapture = enabledAutocaptureFamilies(intemptConfig.autocapture);
-    this._transport = new AutoTrackerTransport(this._config, this._api);
-    this._consent = new AutoTrackerConsent(this._config, this._api);
+    this._transport = new AutoTrackerTransport(
+      this._config,
+      this._api,
+      () => !this.isUserOptIn(),
+    );
+    this._consent = new AutoTrackerConsent(this._config, this._api, () =>
+      this._withdraw(),
+    );
     this._eventPool = new AutoTrackerEventPool(this._config, this._api);
 
     // D-2: constructing a new instance retires whichever one is currently
@@ -273,6 +280,9 @@ export class AutoTrackerModule {
 
     // Initialize batcher
     this._transport.initialize();
+    // Left by an earlier page. Before the first flush has read storage.
+    if (this._consent.storedOptOut) this._discardQueued();
+    this._consent.listen();
     this._segmentFlush = new SegmentFlush((options) =>
       this._transport.batcher?.flush(options),
     );
@@ -335,6 +345,7 @@ export class AutoTrackerModule {
 
     this._segmentFlush?.dispose();
     this._transport.dispose();
+    this._consent.dispose();
 
     this._disposed = true;
 
@@ -379,8 +390,23 @@ export class AutoTrackerModule {
 
   set doNotTrack(value: boolean) {
     this._consent.doNotTrack = value;
+    if (value) this._withdraw();
+  }
+
+  private _withdraw(): void {
     // Withdrawing consent is not a log-out: its ids must not outlive the withdrawal.
-    if (value) this._departed = null;
+    this._departed = null;
+    this._discardQueued();
+    dispatchOptOut();
+  }
+
+  /**
+   * Drops the events that wait for a flush. Consent records are not among them: they have their own
+   * sender (`AutoTrackerConsent`), so the record of a refusal still goes out.
+   */
+  private _discardQueued(): void {
+    void this._transport.discardQueued();
+    this._eventPool.clear();
   }
 
   isUserOptIn(): boolean {
