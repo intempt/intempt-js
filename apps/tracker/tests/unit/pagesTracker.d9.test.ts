@@ -38,6 +38,7 @@ describe('PageTrackerModule — D-9: popstate double-fire', () => {
 
     nativePushState({}, '', 'http://localhost:3000/other');
     window.dispatchEvent(new PopStateEvent('popstate'));
+    tracker.sendWaitingView();
 
     const names = events.map((e) => e.eventName);
     expect(names.filter((n) => n === 'Leave Page')).toHaveLength(1);

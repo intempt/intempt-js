@@ -13,6 +13,9 @@ import { createLogger } from '../../../../../shared/logger/logger.ts';
 
 const log = createLogger('PagesTracker');
 
+/** How long a View Page inside a site waits for the site to set the title of its new page. */
+const TITLE_WAIT_MS = 500;
+
 type PageSessionCookie = { page_session: string } | null;
 type ParsedPageSessionCookie = {
   id: string;
@@ -29,6 +32,9 @@ export class PageTrackerModule {
   // one page view would get two Leave Pages (INT-5942). It also lets a bfcache
   // restore of the same URL open a new view after the page was left.
   private _viewOpen = false;
+  /** Sends the View Page that still waits for its title; null when none waits. */
+  private _sendWaitingView: (() => void) | null = null;
+  private _viewTitle = '';
 
   private readonly pageSession = 'page_session';
 
@@ -50,9 +56,9 @@ export class PageTrackerModule {
     removeCookie(this.pageSession);
   }
 
-  private readonly safeStart = () => {
+  private readonly safeStart = (inSite = false) => {
     try {
-      this.start();
+      this.start(inSite);
     } catch (e) {
       log.error('failed to start page tracking', e);
     }
@@ -68,7 +74,7 @@ export class PageTrackerModule {
   private readonly _handleNavigation = () => {
     if (window.location.href === this._lastStartUrl) return;
     this.end();
-    this.safeStart();
+    this.safeStart(true);
   };
 
   init() {
@@ -76,7 +82,7 @@ export class PageTrackerModule {
       // loaded late -> fire now
       this.safeStart();
     } else {
-      window.addEventListener('load', this.safeStart, { once: true });
+      window.addEventListener('load', () => this.safeStart(), { once: true });
     }
 
     // bfcache restores
@@ -151,7 +157,8 @@ export class PageTrackerModule {
     });
   }
 
-  start() {
+  /** `inSite`: the page changed without a load, so the site sets the title only after this call. */
+  start(inSite = false) {
     const href = window.location.href;
     if (this._viewOpen && this._lastStartUrl === href) return;
     this._viewOpen = true;
@@ -161,18 +168,52 @@ export class PageTrackerModule {
     const currentEventName = 'View Page';
     const previousPage = this.getPreviousPage();
 
-    dispatchIntemptEvent('intempt:page', {
+    const view = {
       eventName: currentEventName,
       fullUrl: window.location.href,
-      title: document.title,
       windowWidth: window.innerWidth,
       pageId: this.getId(),
       previousPage,
+    };
+    const send = () => {
+      this._viewTitle = document.title;
+      dispatchIntemptEvent('intempt:page', { ...view, title: this._viewTitle });
+    };
+
+    if (inSite) this._whenTitled(send);
+    else send();
+  }
+
+  /** Calls `send` once: on the next title, after `TITLE_WAIT_MS`, or when `sendWaitingView` asks for it. */
+  private _whenTitled(send: () => void) {
+    const before = document.title;
+    const observer = new MutationObserver(() => {
+      if (document.title !== before) this.sendWaitingView();
     });
+    const timer = setTimeout(() => this.sendWaitingView(), TITLE_WAIT_MS);
+
+    this._sendWaitingView = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      send();
+    };
+    observer.observe(document.head ?? document.documentElement, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  }
+
+  /** Sends a View Page that waits for its title now, with the title of this moment. */
+  sendWaitingView(): void {
+    const send = this._sendWaitingView;
+    this._sendWaitingView = null;
+    send?.();
   }
 
   end() {
     if (!this._viewOpen) return;
+    this.sendWaitingView();
     this._viewOpen = false;
 
     const currentEventName = 'Leave Page';
@@ -185,7 +226,8 @@ export class PageTrackerModule {
       // pushState/replaceState/popstate has already changed the location, so
       // `window.location.href` is the NEXT page.
       fullUrl: this._lastStartUrl || window.location.href,
-      title: document.title,
+      // The title of its View Page, for the same reason: the site may have set the next one.
+      title: this._viewTitle,
       windowWidth: window.innerWidth,
       pageId: this.peekId(),
       duration: new Date().getTime() - startTime,
