@@ -24,6 +24,7 @@ describe('PageTrackerModule — D-11: missing hashchange listener', () => {
 
     window.location.hash = '#section-2';
     window.dispatchEvent(new Event('hashchange'));
+    tracker.sendWaitingView();
 
     expect(events.map((e) => e.eventName)).toEqual(['Leave Page', 'View Page']);
     expect(events[1]?.fullUrl).toContain('#section-2');

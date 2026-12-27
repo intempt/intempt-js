@@ -24,6 +24,7 @@ describe('PageTrackerModule — D-10 companion: replaceState to a changed URL', 
     events.length = 0;
 
     window.history.replaceState({}, '', 'http://localhost:3000/replaced');
+    tracker.sendWaitingView();
 
     expect(events.map((e) => e.eventName)).toEqual(['Leave Page', 'View Page']);
   });

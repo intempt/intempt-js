@@ -94,6 +94,18 @@ function allowCookies() {
   delete (document as unknown as { cookie?: string }).cookie;
 }
 
+/** False: the site sets no new title, so the View Page still waits when the next step runs. */
+let titled = true;
+
+/** Ends the wait for the title, as a site that sets it in the same task. */
+function endTitleWait() {
+  (
+    sdk as unknown as {
+      _autoTracker: { _pagesTrackerModule: { sendWaitingView(): void } };
+    }
+  )._autoTracker._pagesTrackerModule.sendWaitingView();
+}
+
 const act = {
   C: () => {
     sdk.track({ eventTitle: 'Click', data: { n: 1 } });
@@ -107,6 +119,7 @@ const act = {
   L: () => {
     pages += 1;
     window.history.pushState({}, '', `/row112/${pages}`);
+    if (titled) endTitleWait();
   },
   I: () => {
     expireCookieOnly('intempt_session');
@@ -135,6 +148,7 @@ async function load(): Promise<Ids> {
   sdk.track({ eventTitle: 'Click', data: { n: 1 } });
   pages += 1;
   window.history.pushState({}, '', `/row112/${pages}`);
+  endTitleWait();
   await sleep(0);
   const view = seen.find((e) => e.name === 'View Page');
   expect(view).toBeDefined();
@@ -343,14 +357,18 @@ describe('log-out then page change (ROW-112)', () => {
   });
 
   describe.each([
-    ['cookies on', false],
-    ['cookies refused', true],
-  ])('every order of the five steps, %s', (_, refused) => {
+    ['cookies on', false, true],
+    ['cookies refused', true, true],
+    ['the view waits for its title', false, false],
+    ['cookies refused, the view waits for its title', true, false],
+  ])('every order of the five steps, %s', (_, refused, titleSet) => {
     beforeEach(() => {
       if (refused) refuseCookies();
+      titled = titleSet;
     });
     afterEach(() => {
       if (refused) allowCookies();
+      titled = true;
     });
 
     // C click, O log out, Q log out again, L page change, I idle 30 min. Every order holds both
@@ -359,8 +377,15 @@ describe('log-out then page change (ROW-112)', () => {
     for (const order of permutations(STEPS)) {
       it(`order ${order.join(' ')}`, async () => {
         await load();
-        await run(order);
+        const out = await run(order);
         expectNoLogOutIdsStored();
+        const from = seen.length;
+        endTitleWait();
+        const views = [...out, ...seen.slice(from)].filter(
+          (e) => e.name === 'View Page',
+        );
+        expect(views).toHaveLength(1);
+        for (const id of ids(views[0]!)) expect(id).not.toBe('');
       });
     }
   });

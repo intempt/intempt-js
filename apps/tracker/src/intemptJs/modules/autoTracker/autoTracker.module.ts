@@ -359,6 +359,7 @@ export class AutoTrackerModule {
    * creates new ones.
    */
   forgetVisitor(): void {
+    this._pagesTrackerModule.sendWaitingView();
     void this._transport.batcher?.flush({ unloading: true });
     // Read before the forget calls below: the page still open sends its Leave Page with these.
     this._departed = {
