@@ -177,14 +177,11 @@ export function useConsent() {
   }, []);
 
   function accept() {
-    // optIn() first: consent() is itself gated on the opt-out flag, so on a re-consent
-    // the acceptance would otherwise be silently dropped.
     analytics.recordConsent('accept', Date.now() + ONE_YEAR_MS);
     setOptedIn(true);
   }
 
   function reject() {
-    // recordConsent() sends the event before calling optOut(), for the same reason.
     analytics.recordConsent('reject', Date.now() + ONE_YEAR_MS);
     setOptedIn(false);
   }
@@ -193,8 +190,8 @@ export function useConsent() {
 }
 ```
 
-Note the opt-out flag is `localStorage`, so it is **origin-scoped**: an opt-out on
-`www.example.com` does not carry to `shop.example.com`.
+The decision is kept in a cookie at the registrable domain, so it covers your subdomains. An opt-out on
+`www.example.com` also holds on `shop.example.com` from its next page load.
 
 ## 7. Events from components
 

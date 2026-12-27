@@ -168,10 +168,9 @@ state.
 
 **Two behaviours to know now that it is real state:**
 
-- **It is origin-scoped.** `localStorage` does not cross subdomains, so an opt-out on
-  `www.example.com` does not apply on `shop.example.com`. If you serve one product across
-  subdomains you must call `optOut()` on each origin. A shared cookie at the registrable
-  domain is not implemented.
+- **It covers your subdomains.** The decision is also written to a cookie at the registrable
+  domain, so an opt-out on `www.example.com` applies on `shop.example.com` too. Only for a visitor
+  who blocks cookies does it stay with one origin.
 - **Storage failures are swallowed.** In Safari private mode or under a full quota the write
   fails silently, the flag holds for the current page, and it is lost on reload. `optOut()`
   will not throw back into a consent banner's click handler — which is what you want there,
@@ -179,8 +178,8 @@ state.
 
 Also worth correcting if your consent flow assumed otherwise: **`consent()` does not stop
 tracking.** It records the visitor's decision as an event. A reject flow needs
-`consent({ action: 'reject' })` _then_ `optOut()` — in that order, because `consent()` is
-itself gated on the opt-out flag and would be silently dropped if you opted out first.
+`consent({ action: 'reject' })` and `optOut()`, in either order: `consent()` is also recorded while
+the visitor is opted out.
 
 ## 5. `VERSION` is available
 
@@ -278,7 +277,7 @@ Run through this against a page that has the SDK on it:
    version string? If `_isStub` is still `true` after a few seconds, the SDK never took over.
 6. Any call to `getProfileId()` or `alias()` left in your code?
 7. Any of your own opt-out-on-every-load workaround left in your bootstrap?
-8. Does your consent flow call `consent()` **before** `optOut()`?
+8. Does your reject flow call both `consent()` and `optOut()`?
 9. Any SRI `integrity` attribute on the CDN URL? Remove it; there is no supported SRI on `/v1/intempt.min.js`.
 10. Are you tracking route changes yourself in a SPA? Page views are already automatic through
     the History API — you are probably double-counting.

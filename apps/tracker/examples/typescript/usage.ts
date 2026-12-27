@@ -65,8 +65,7 @@ export function onConsentBannerAccept(email?: string): void {
 }
 
 export function onConsentBannerReject(): void {
-  // Records the decision, then stops collection. Order matters: `consent()` is itself
-  // gated on the opt-out flag, so opting out first would drop the event.
+  // Records the decision and stops collection.
   analytics.recordConsent('reject', Date.now() + ONE_YEAR_MS);
 }
 

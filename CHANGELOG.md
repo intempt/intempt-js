@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent. Nothing is sent while the visitor is opted out, also when clearing the storage failed (INT-9455).
+  - **Warning:** a page that calls `optOut()` and then `optIn()` on every load now discards the events an earlier page could not send yet. Call `optOut()` only when the visitor refuses.
+- An opt-out or opt-in reaches the other open tabs of the same origin, when `localStorage` is available, and a page that comes back from the bfcache. They kept tracking until a reload (INT-9455).
+- The npm typings declare the documented calls they lacked: `group`, `hasOptedOut`, `productAdd`, `productView`, `productOrdered`, `recommendation`, the flag reads and the listeners. Call parameters are typed as hints: `identify`, `track`, `record` and `consent` still accept any record. A hand-written mock of `IntemptInstance` needs the new members.
+- The docs said that an opt-out does not cross subdomains, that `consent()` is dropped after `optOut()` and that `recommendation()` ignores the opt-out. None of this was true any more.
+
 ## 8.1.4 — 2026-12-24
 
 ### Fixed

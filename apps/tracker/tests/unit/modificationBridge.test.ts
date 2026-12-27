@@ -3,7 +3,10 @@ import {
   createProductViewTracker,
   startExposureSender,
 } from '../../src/modification/bridge.ts';
-import { dispatchExposure } from '../../src/modification/shared/events.ts';
+import {
+  dispatchExposure,
+  dispatchOptOut,
+} from '../../src/modification/shared/events.ts';
 import { createStore } from '../../src/modification/shared/store.ts';
 import {
   promotePending,
@@ -14,6 +17,7 @@ const SHORT = 'abcdefghjkmnpqrstvwxyz01';
 
 describe('startExposureSender', () => {
   let stop: (() => void) | null = null;
+  let setupStore: ReturnType<typeof createStore>;
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => {
     stop?.();
@@ -24,6 +28,7 @@ describe('startExposureSender', () => {
     opts: { handshake?: boolean; optedIn?: boolean; userId?: string } = {},
   ) => {
     const store = createStore();
+    setupStore = store;
     store.set('ids', {
       profileId: 'p',
       sessionId: 's',
@@ -50,6 +55,23 @@ describe('startExposureSender', () => {
     await vi.advanceTimersByTimeAsync(100);
     return f.mock.calls[0] as unknown as [string, RequestInit];
   };
+
+  it.each([true, false])(
+    'drops the exposures that wait when the visitor opts out (handshake: %s)',
+    async (handshake) => {
+      const f = setup({ handshake });
+      dispatchExposure({ kind: 'flag', flagKey: 'f', variationId: 1 });
+      dispatchOptOut();
+      await vi.advanceTimersByTimeAsync(100);
+      setupStore.set('session', {
+        token: 'sess',
+        expiresAt: 'x',
+        clientToken: SHORT,
+      });
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(f).not.toHaveBeenCalled();
+    },
+  );
 
   it('posts to the short /v1/expose with the Source token and the session header', async () => {
     const f = setup();

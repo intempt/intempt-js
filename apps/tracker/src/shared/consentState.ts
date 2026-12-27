@@ -82,6 +82,9 @@ function writeLocalStorageFlag(value: boolean): void {
     if (typeof window === 'undefined' || !window.localStorage) {
       return;
     }
+    if (readLocalStorageFlag() === value) {
+      localStorageCache.remove(DO_NOT_TRACK_KEY);
+    }
     localStorageCache.set(DO_NOT_TRACK_KEY, value);
   } catch {
     // See the module note — never propagate.

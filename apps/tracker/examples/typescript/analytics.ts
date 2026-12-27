@@ -80,8 +80,7 @@ export function group(
 
 /**
  * Records a consent decision as an event. It does NOT stop collection — call `optOut()`
- * for that. Gated on the opt-out flag itself, so a re-consent flow must `optIn()` first
- * or the decision is silently dropped.
+ * for that. It is recorded while the visitor is opted out too.
  */
 export function recordConsent(
   action: 'accept' | 'reject',
@@ -137,8 +136,7 @@ export function productOrdered(
  * Always resolves. The SDK resolves to `null` on a network error but *rejects* when the
  * response body is not JSON (a proxy error page, an empty 401), so both are handled.
  *
- * Note this call is NOT gated on the opt-out flag inside the SDK — the guard below is
- * ours, not the SDK's. Remove it only if your consent posture allows it.
+ * While the visitor is opted out the SDK answers `null` too; the guard below only saves the call.
  */
 export async function recommend(
   id: number,
