@@ -162,6 +162,7 @@ export class AutoTrackerModule {
       pageId: detailPageId,
       duration,
       previousPage,
+      timestamp,
     } = detail;
 
     this.handleShopifyEvent(eventName);
@@ -189,6 +190,7 @@ export class AutoTrackerModule {
       profileId,
       pageId,
       data: eventData,
+      timestamp,
     });
 
     dispatchIntemptEvent(IntemptEventListenerName.EVENT, { event: pageEvent });
@@ -379,6 +381,9 @@ export class AutoTrackerModule {
     // listener order (INT-5942). The page tracker keeps its listeners for the
     // no-batcher path; `end()` sends once per view, so both firing is a no-op.
     this._transport.setUnloadHook(() => this._pagesTrackerModule.end());
+    this._transport.setHideHook(() =>
+      this._pagesTrackerModule.sendWaitingView(),
+    );
     this._htmlTrackerModule.init();
   }
 

@@ -16,6 +16,7 @@ export class PageEventModel {
     profileId,
     pageId,
     data,
+    timestamp,
   }: PageEventModelParams) {
     this.name = name;
     this.payload.push({
@@ -26,7 +27,7 @@ export class PageEventModel {
       // Leave Page carrying its View Page's id was dropped as a duplicate as
       // soon as that View Page had gone out. It links to its page via `pageId`.
       eventId: name === IntemptEventName.PAGE_LEAVE ? generateId('ev') : pageId,
-      timestamp: eventTimestamp(),
+      timestamp: timestamp ?? eventTimestamp(),
       sessionId,
       profileId,
       pageId,

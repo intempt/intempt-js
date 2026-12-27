@@ -112,6 +112,13 @@ export class AutoTrackerTransport {
     this._unloadHook = hook;
   }
 
+  private _hideHook: (() => void) | null = null;
+
+  /** Registers what has to be queued before a tab that goes to the background is flushed. */
+  setHideHook(hook: (() => void) | null): void {
+    this._hideHook = hook;
+  }
+
   /**
    * One unload: the batcher learns whether the page is going away before the
    * hook queues anything, so the Leave Page is sent as part of the same
@@ -147,6 +154,7 @@ export class AutoTrackerTransport {
 
   private readonly _onVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
+      this._hideHook?.();
       // A hidden tab is still a live page: not terminal.
       this._flushForUnload(false);
     } else if (document.visibilityState === 'visible') {
@@ -243,6 +251,7 @@ export class AutoTrackerTransport {
       window.removeEventListener('visibilitychange', this._onVisibilityChange);
     }
     this._unloadHook = null;
+    this._hideHook = null;
 
     if (this._requestBatcher) {
       this._requestBatcher.stop();
