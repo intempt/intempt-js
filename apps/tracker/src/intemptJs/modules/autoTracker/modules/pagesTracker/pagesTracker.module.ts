@@ -1,5 +1,6 @@
 import {
   dispatchIntemptEvent,
+  eventTimestamp,
   generateId,
 } from '../../../../../shared/shared.utils.ts';
 import {
@@ -174,6 +175,7 @@ export class PageTrackerModule {
       windowWidth: window.innerWidth,
       pageId: this.getId(),
       previousPage,
+      timestamp: eventTimestamp(),
     };
     const send = () => {
       this._viewTitle = document.title;
@@ -188,7 +190,7 @@ export class PageTrackerModule {
   private _whenTitled(send: () => void) {
     const before = document.title;
     const observer = new MutationObserver(() => {
-      if (document.title !== before) this.sendWaitingView();
+      if (document.title && document.title !== before) this.sendWaitingView();
     });
     const timer = setTimeout(() => this.sendWaitingView(), TITLE_WAIT_MS);
 

@@ -91,6 +91,8 @@ export type PageEventModelParams = {
   profileId: string;
   pageId: string;
   data: PageEventDataComponent;
+  /** When the view began, for a View Page that waited for its title. */
+  timestamp?: number;
 };
 
 export type SessionEventPayload = {

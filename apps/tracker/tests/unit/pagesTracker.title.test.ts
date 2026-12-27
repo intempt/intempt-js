@@ -11,6 +11,7 @@ type PageEventDetail = {
   fullUrl: string;
   title: string;
   pageId: string;
+  timestamp?: number;
 };
 
 const at = (path: string) => `http://localhost:3000${path}`;
@@ -72,6 +73,26 @@ describe('PageTrackerModule: the title of a page inside a site', () => {
     vi.advanceTimersByTime(1);
 
     expect(seen()[1]).toEqual(['View Page', '/same', 'Home']);
+  });
+
+  it('waits on when the site empties the title first', async () => {
+    window.history.pushState({}, '', at('/cleared'));
+    document.title = '';
+    await Promise.resolve();
+    expect(events).toHaveLength(1);
+
+    document.title = 'Cleared';
+    await Promise.resolve();
+    expect(seen()[1]).toEqual(['View Page', '/cleared', 'Cleared']);
+  });
+
+  it('carries the time of the click, not of the sending', () => {
+    const clicked = Date.now();
+    window.history.pushState({}, '', at('/timed'));
+    vi.advanceTimersByTime(500);
+
+    expect(Date.now()).toBe(clicked + 500);
+    expect(events[1].timestamp).toBe(clicked);
   });
 
   it('sends the view at once, before its Leave Page, when the visitor goes on', () => {
