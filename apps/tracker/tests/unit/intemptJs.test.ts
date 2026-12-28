@@ -4,6 +4,7 @@ import {
   resetLogger,
   type DiagnosticRecord,
 } from '../../src/shared/logger/logger.ts';
+import type { SearchParams } from '../../src/intemptJs/types/intemptJs.types.ts';
 
 /**
  * The public API class — `src/intemptJs/intemptJs.ts`.
@@ -664,7 +665,17 @@ describe('IntemptJs — the public API class', () => {
     it('posts the question to the short route with the bare source token', async () => {
       const fetchSpy = ok();
       const events = searched();
-      const params = { query: ' shoes ', filters: { priceMax: 100 } };
+      const params: SearchParams = {
+        query: ' shoes ',
+        filters: {
+          priceMax: 100,
+          where: {
+            property: 'variants',
+            op: 'any_record',
+            where: { property: 'size', op: 'none_of', value: ['S'] },
+          },
+        },
+      };
 
       expect(await sdk.search(params)).toEqual(answer);
 

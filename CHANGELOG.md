@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- The types and the guide of `search()` have `is_not`, `none_of`, and `any_record` and `all_records` for a list of records such as a product's variants. The call itself is unchanged.
+
 ### Fixed
 
 - `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent. Nothing is sent while the visitor is opted out, also when clearing the storage failed (INT-9455).

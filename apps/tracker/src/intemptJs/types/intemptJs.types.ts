@@ -265,7 +265,9 @@ export type SearchCondition =
       property: string;
       op:
         | 'is'
+        | 'is_not'
         | 'in'
+        | 'none_of'
         | 'contains'
         | 'gte'
         | 'lte'
@@ -274,6 +276,14 @@ export type SearchCondition =
         | 'empty'
         | 'not_empty';
       value?: string | number | boolean | (string | number)[];
+    }
+  | {
+      /** A list of records, such as `variants`. */
+      property: string;
+      /** One record, or every record, fulfils the whole `where`. */
+      op: 'any_record' | 'all_records';
+      /** Conditions on the record's own fields; the shop opens each as `variants.size`. */
+      where: SearchCondition;
     };
 
 export type SearchParams = {

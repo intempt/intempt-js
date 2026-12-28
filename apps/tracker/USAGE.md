@@ -505,7 +505,28 @@ if (result) renderProducts(result.products, result.facets, result.count);
 - Visitors can use title, description, price, currency, picture, link, category and brand. A shop
   opens further properties, such as `color`, in its catalog search settings; any other name fails.
 - `filters.where` takes `{ property, op, value }`, or `{ all: [...] }` / `{ any: [...] }` of them.
-  `op` is `is`, `in`, `contains`, `gte`, `lte`, `has_any`, `has_all`, `empty` or `not_empty`.
+  `op` is `is`, `is_not`, `in`, `none_of`, `contains`, `gte`, `lte`, `has_any`, `has_all`, `empty`
+  or `not_empty`. A product without the property matches `is_not` and `none_of`.
+- A list of records, such as a product's variants, takes `op: 'any_record'` or `'all_records'` with a
+  `where` that one and the same record, or every record, fulfils:
+
+  ```javascript
+  where: {
+    property: 'variants',
+    op: 'any_record',
+    where: {
+      all: [
+        { property: 'size', op: 'is', value: 'M' },
+        { property: 'inventory_quantity', op: 'gte', value: 1 },
+        { property: 'price', op: 'lte', value: 50 },
+      ],
+    },
+  }
+  ```
+
+  The shop opens each field by its own name, `variants.size`; opening `variants` opens none of them.
+  Use the same names in `facets` and `fields`. A product without records matches neither.
+
 - `like: { text }`, `like: { productId, by: 'text' | 'photo' }` or `like: { imageUrl }` instead of a
   `query` orders products by how alike they are; filters still apply.
 - Search while the shopper types: wait at least 250 ms after the last key, and drop an answer that
