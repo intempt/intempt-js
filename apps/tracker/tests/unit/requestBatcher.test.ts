@@ -2153,6 +2153,28 @@ describe('RequestBatcher', () => {
       expect(sendCalls.flatMap(ids)).toEqual(['evt-503', 'evt-503']);
     });
 
+    it('a page left without a connection sends nothing, and the next page delivers its events once', async () => {
+      const page1 = dyingPage(() =>
+        Promise.resolve({ error: 'network error', httpStatusCode: 0 }),
+      );
+      await page1.enqueue(event('evt-offline'));
+      const onLine = vi
+        .spyOn(navigator, 'onLine', 'get')
+        .mockReturnValue(false);
+
+      await page1.flush({ unloading: true }); // hidden tab
+      await page1.flush({ unloading: true, terminal: true });
+      expect(sendCalls).toHaveLength(0);
+
+      onLine.mockReturnValue(true);
+      const page2 = makeBatcher();
+      await page2.flush();
+      await page2.flush();
+
+      expect(sendCalls.flatMap(ids)).toEqual(['evt-offline']);
+      expect(await (page2 as any).queue.fillBatch(10)).toHaveLength(0);
+    });
+
     it('a transport failure on a page that stays after all is retried by its next regular flush', async () => {
       let n = 0;
       const b = makeBatcher({

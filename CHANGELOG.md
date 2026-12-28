@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- What a visitor did without a connection is no longer lost when they go to another page before it is back. The events stay in the queue and the next page sends them.
 - `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent. Nothing is sent while the visitor is opted out, also when clearing the storage failed (INT-9455).
   - **Warning:** a page that calls `optOut()` and then `optIn()` on every load now discards the events an earlier page could not send yet. Call `optOut()` only when the visitor refuses.
 - An opt-out or opt-in reaches the other open tabs of the same origin, when `localStorage` is available, and a page that comes back from the bfcache. They kept tracking until a reload (INT-9455).

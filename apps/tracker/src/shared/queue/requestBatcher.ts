@@ -886,6 +886,10 @@ export class RequestBatcher {
   flushUnload(terminal: boolean = false): Promise<void> {
     if (terminal) this.pageTerminating = true;
     if (this.isPaused()) return Promise.resolve();
+    // Without a connection nothing can leave. Trying would mark the events as
+    // handed over, and the next page would drop them as delivered: they stay
+    // queued instead. Only `false` is trusted, see `neverReached`.
+    if (navigator.onLine === false) return Promise.resolve();
     if (!this.pageTerminating && this.holdUntilMS > Date.now()) {
       return Promise.resolve();
     }
@@ -1016,7 +1020,7 @@ export class RequestBatcher {
    * decision forced by typing the response: under `any` it fell past every
    * branch and was dequeued as a success having never been confirmed. Keeping
    * it is the safe side, because the alternative is silent loss. `navigator.onLine`
-   * is deliberately not consulted: it is true on a captive portal or a dead VPN
+   * is deliberately not consulted here: it is true on a captive portal or a dead VPN
    * (tests/unit/queueInvariants.test.ts).
    */
   private neverReached(response: BatchSendResult | null): boolean {
