@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- A batch of events refused with 503 or 429 is kept and sent again with backoff for up to 1 hour. It was sent once more and then dropped (INT-9298). `onDeliveryFailure` reports such a batch only when it is given up.
+- After a network error the wait between tries grows from 1 s to 60 s. It was 5 s each time. These events are still kept without a time limit.
+
 ### Fixed
 
 - `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent. Nothing is sent while the visitor is opted out, also when clearing the storage failed (INT-9455).

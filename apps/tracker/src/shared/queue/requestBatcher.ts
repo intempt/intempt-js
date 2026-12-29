@@ -48,7 +48,8 @@ export interface BatchSendResult {
 /**
  * The final outcome of one batch that was not delivered (INT-7444, CONTRACT-R2 §S2).
  * - `transport`: never reached the server; the batch is kept. Fires once per batch.
- * - `terminal`: the server answered a drop status, or the one 503/429 resend failed.
+ * - `terminal`: the server answered a drop status, or still 503/429 for events
+ *   over an hour old.
  * - `dropped`: dropped on this side (timeout after the request was written, queue cap).
  */
 export interface DeliveryFailure {
@@ -83,9 +84,17 @@ export interface RequestBatcherOptions {
   onDeliveryFailure?: (failure: DeliveryFailure) => void;
 }
 
-// CONTRACT-R2 §S1: 503 and 429 get one resend, after Retry-After clamped to this range.
-const MIN_RESEND_WAIT_MS = 1000;
-const MAX_RESEND_WAIT_MS = 60 * 1000;
+// Wait after a 503/429 or a network error: doubles per failure within this range.
+const MIN_RETRY_WAIT_MS = 1000;
+const MAX_RETRY_WAIT_MS = 60 * 1000;
+
+// INT-9298: a 503/429 is resent until the event is this old. A network error has no limit.
+const MAX_REFUSED_AGE_MS = 60 * 60 * 1000;
+
+/** True once a queue item is too old to resend. Its id starts with its creation time. */
+function isExpired(itemId: string): boolean {
+  return !(Date.now() - parseInt(itemId, 10) < MAX_REFUSED_AGE_MS);
+}
 
 /** +/-10% spread applied to the steady-state flush interval. */
 const FLUSH_JITTER_RATIO = 0.1;
@@ -241,17 +250,12 @@ export class RequestBatcher {
   private timeoutID: number | null = null;
   private consecutiveRemovalFailures: number = 0;
   /**
-   * Not before this time does a regular flush send: the Retry-After wait of a
-   * 503/429 resend. Unload sends on a live page respect it too.
+   * Not before this time does a regular flush send: the wait after a 503/429 or
+   * a network error. Unload sends on a live page respect it too.
    */
   private holdUntilMS: number = 0;
-  /**
-   * Queue items already resent once after a 503/429. Per item, not per batch:
-   * `fillBatch` rebuilds from the queue head, so a newcomer joining a resent
-   * batch still has its own resend. In memory only, so a reload can give an
-   * item pending its resend one more attempt.
-   */
-  private resentItemIds: Set<string> = new Set();
+  /** Failed sends in a row, for the backoff. In memory: a reload starts over. */
+  private failedSends: number = 0;
   /** Items whose `transport` failure was already reported (§S2: once per batch). */
   private transportReportedItemIds: Set<string> = new Set();
   private onDeliveryFailure?: (failure: DeliveryFailure) => void;
@@ -1000,7 +1004,8 @@ export class RequestBatcher {
           }
           if (!ctx.unloading) {
             this.requestInProgress = false;
-            this.resetFlush();
+            if (this.isUnknownOutcome(null)) this.resetFlush();
+            else this.scheduleFlush(this.backOff());
           }
         },
       )
@@ -1032,6 +1037,27 @@ export class RequestBatcher {
   ): number | undefined {
     const seconds = parseInt(response?.retryAfter ?? '', 10);
     return Number.isFinite(seconds) ? seconds : undefined;
+  }
+
+  /**
+   * Start the wait before the next send and return its length: exponential with
+   * jitter, never shorter than Retry-After.
+   */
+  private backOff(retryAfterSeconds: number = 0): number {
+    const ceiling = Math.min(
+      MAX_RETRY_WAIT_MS,
+      MIN_RETRY_WAIT_MS * 2 ** this.failedSends++,
+    );
+    const waitMS = Math.min(
+      MAX_RETRY_WAIT_MS,
+      Math.max(
+        MIN_RETRY_WAIT_MS,
+        retryAfterSeconds * 1000,
+        Math.round(ceiling * (0.5 + Math.random() / 2)),
+      ),
+    );
+    this.holdUntilMS = Math.max(this.holdUntilMS, Date.now() + waitMS);
+    return waitMS;
   }
 
   private notifyFailure(failure: DeliveryFailure): void {
@@ -1086,10 +1112,7 @@ export class RequestBatcher {
   }
 
   private forgetItems(itemIds: Iterable<string>): void {
-    for (const id of itemIds) {
-      this.resentItemIds.delete(id);
-      this.transportReportedItemIds.delete(id);
-    }
+    for (const id of itemIds) this.transportReportedItemIds.delete(id);
   }
 
   private async handleResponse(
@@ -1161,7 +1184,8 @@ export class RequestBatcher {
         rollBack();
         // Kept for a retry, unless an opt-out emptied the queue meanwhile.
         if (clears === this.clearCount) this.reportTransportOnce(items);
-        reschedule();
+        // A failed unload send is not waited out: the next flush retries it.
+        reschedule(ctx.unloading ? undefined : this.backOff());
         return;
       }
 
@@ -1178,30 +1202,17 @@ export class RequestBatcher {
 
       if (status === 503 || status === 429) {
         this.metrics.markFlushFailed();
-        const exhausted = itemIds.filter((id) => this.resentItemIds.has(id));
-        const resend = itemIds.filter((id) => !this.resentItemIds.has(id));
-        const exhaustedSet = new Set(exhausted);
-        if (exhausted.length > 0) {
+        const expired = new Set(itemIds.filter(isExpired));
+        if (expired.size > 0) {
           await drop(
-            exhausted,
-            items.filter((item) => exhaustedSet.has(item.id)),
+            [...expired],
+            items.filter((item) => expired.has(item.id)),
             'terminal',
           );
         }
         release();
-        if (resend.length > 0) {
-          for (const id of resend) this.resentItemIds.add(id);
-          rollBack();
-          const seconds = this.retryAfterSeconds(response);
-          const waitMS = Math.min(
-            MAX_RESEND_WAIT_MS,
-            Math.max(MIN_RESEND_WAIT_MS, (seconds ?? 0) * 1000),
-          );
-          this.holdUntilMS = Date.now() + waitMS;
-          reschedule(waitMS);
-        } else {
-          reschedule();
-        }
+        rollBack();
+        reschedule(this.backOff(this.retryAfterSeconds(response)));
         return;
       }
 
@@ -1214,6 +1225,7 @@ export class RequestBatcher {
         return;
       }
 
+      this.failedSends = 0;
       const succeeded = await this.removeItemsFromQueue(itemIds);
       release();
       this.recordDeliveryAttempts(itemIds, succeeded);

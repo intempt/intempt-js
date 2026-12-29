@@ -5,8 +5,8 @@ import {
 } from '../../src/shared/queue/requestBatcher.ts';
 import { QueueStorage } from '../../src/shared/storage/queueStorage.ts';
 
-// INT-7436 (send once; 503/429 one resend after Retry-After; never-reached kept)
-// and INT-7444 (one onDeliveryFailure per batch, on the final outcome).
+// INT-7436 (send once; never-reached kept), INT-9298 (503/429 resent with backoff;
+// see refusedBatchRetry.test.ts) and INT-7444 (one onDeliveryFailure per batch, on the final outcome).
 // Contract: reports/plan2/CONTRACT-R2.md §S1, §S2.
 
 const KEY = '__unit_delivery_policy__';
@@ -124,23 +124,6 @@ describe('delivery policy (INT-7436, INT-7444)', () => {
     expect(sendCalls).toHaveLength(2);
   });
 
-  it('a batch dropped after its one resend sets no new hold for the next event', async () => {
-    responses.push(
-      { httpStatusCode: 503, ok: false },
-      { httpStatusCode: 503, ok: false },
-    );
-    await batcher.enqueue(event('e1'));
-    await batcher.flush();
-    at(1_100);
-    await batcher.flush();
-    await batcher.enqueue(event('e2'));
-    at(1_200);
-    await batcher.flush();
-
-    expect(sendCalls).toHaveLength(3);
-    expect(sentIds(2)).toEqual(['e2']);
-  });
-
   it('a 413 drops the whole batch in one attempt, no halving', async () => {
     responses.push({ httpStatusCode: 413, ok: false });
     for (const id of ['e1', 'e2', 'e3', 'e4']) await batcher.enqueue(event(id));
@@ -175,40 +158,22 @@ describe('delivery policy (INT-7436, INT-7444)', () => {
     ]);
   });
 
-  it('a 503 is resent once after Retry-After, then dropped with ONE report', async () => {
-    responses.push(
-      { httpStatusCode: 503, ok: false, retryAfter: '2' },
-      { httpStatusCode: 503, ok: false, retryAfter: '2' },
-    );
+  it('a 503 is not resent before Retry-After, and is not reported', async () => {
+    responses.push({ httpStatusCode: 503, ok: false, retryAfter: '2' });
+    at(0);
     await batcher.enqueue(event('e1'));
     await batcher.flush();
-    expect(failures).toHaveLength(0);
-
     at(1_500);
     await batcher.flush();
     expect(sendCalls).toHaveLength(1);
 
     at(2_100);
     await batcher.flush();
-    expect(sendCalls).toHaveLength(2);
     expect(sentIds(1)).toEqual(['e1']);
-
-    at(10_000);
-    await batcher.flush();
-    expect(sendCalls).toHaveLength(2);
-    expect(failures).toEqual([
-      {
-        kind: 'terminal',
-        status: 503,
-        eventCount: 1,
-        eventIds: ['e1'],
-        retryAfter: 2,
-        terminal: true,
-      },
-    ]);
+    expect(failures).toEqual([]);
   });
 
-  it('a 429 then a 200 delivers on the one resend, with no report', async () => {
+  it('a 429 then a 200 delivers on the resend, with no report', async () => {
     responses.push({ httpStatusCode: 429, ok: false });
     await batcher.enqueue(event('e1'));
     await batcher.flush();
@@ -237,33 +202,15 @@ describe('delivery policy (INT-7436, INT-7444)', () => {
     expect(sendCalls).toHaveLength(2);
   });
 
-  it('a newcomer that joins a 503ed batch still gets its own resend', async () => {
-    responses.push(
-      { httpStatusCode: 503, ok: false },
-      { httpStatusCode: 503, ok: false },
-    );
-    await batcher.enqueue(event('e1'));
-    await batcher.flush();
-    await batcher.enqueue(event('e2'));
-    at(1_100);
-    await batcher.flush();
-    at(2_200);
-    await batcher.flush();
-
-    expect(sendCalls).toHaveLength(3);
-    expect(sentIds(1)).toEqual(['e1', 'e2']);
-    expect(sentIds(2)).toEqual(['e2']);
-    expect(failures).toHaveLength(1);
-    expect(failures[0].eventIds).toEqual(['e1']);
-  });
-
   it('a batch that never reached the server is kept, and reported once as transport', async () => {
     responses.push(null, null, { httpStatusCode: 0, error: 'network error' });
+    at(0);
     await batcher.enqueue(event('e1'));
     await batcher.flush();
-    await batcher.flush();
-    await batcher.flush();
-    await batcher.flush();
+    for (const ms of [2_000, 5_000, 10_000]) {
+      at(ms);
+      await batcher.flush();
+    }
 
     expect(sendCalls).toHaveLength(4);
     expect(sentIds(3)).toEqual(['e1']);
@@ -440,7 +387,7 @@ describe('flush schedule during the Retry-After hold (R4)', () => {
     batcher.stop();
   });
 
-  it('the flush loop keeps running after a batch is dropped on its resend', async () => {
+  it('the flush loop keeps running through repeated refusals', async () => {
     const responses: any[] = [
       { httpStatusCode: 503, ok: false, retryAfter: '1' },
       { httpStatusCode: 503, ok: false, retryAfter: '1' },
@@ -454,10 +401,9 @@ describe('flush schedule during the Retry-After hold (R4)', () => {
     await vi.advanceTimersByTimeAsync(1_100);
     expect(sendCalls).toHaveLength(2);
 
-    await batcher.enqueue(event('e2'));
-    await vi.advanceTimersByTimeAsync(1_200);
+    await vi.advanceTimersByTimeAsync(2_100);
     expect(sendCalls).toHaveLength(3);
-    expect(ids(2)).toEqual(['e2']);
+    expect(ids(2)).toEqual(['e1']);
     batcher.stop();
   });
 
@@ -466,8 +412,11 @@ describe('flush schedule during the Retry-After hold (R4)', () => {
     await batcher.enqueue(event('e1'));
     await batcher.flush();
     await batcher.enqueue(event('e2'));
+    await vi.advanceTimersByTimeAsync(2_000);
     await batcher.flush();
+    await vi.advanceTimersByTimeAsync(5_000);
     await batcher.flush();
+    expect(sendCalls).toHaveLength(3);
 
     expect(failures).toEqual([
       { kind: 'transport', eventCount: 1, eventIds: ['e1'], terminal: false },

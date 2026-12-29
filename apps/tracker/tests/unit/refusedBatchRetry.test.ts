@@ -1,0 +1,191 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DeliveryFailure,
+  RequestBatcher,
+} from '../../src/shared/queue/requestBatcher.ts';
+import { QueueStorage } from '../../src/shared/storage/queueStorage.ts';
+
+// INT-9298: a batch refused with 503/429 is kept and sent again with backoff
+// until its events are 1 h old.
+
+const KEY = '__unit_refused_retry__';
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const OK = { httpStatusCode: 200, ok: true };
+
+function event(eventId: string) {
+  return { name: 'Test Event', payload: [{ eventId }] };
+}
+
+describe('refused batch retry (INT-9298)', () => {
+  let sent: string[][];
+  let answer: () => any;
+  let failures: DeliveryFailure[];
+  let batcher: RequestBatcher;
+  let now: number;
+
+  function makeBatcher() {
+    return new RequestBatcher({
+      storageKey: KEY,
+      libConfig: {
+        batchSize: 10,
+        batchFlushIntervalMs: 1000,
+        batchRequestTimeoutMs: 5000,
+        batchAutostart: false,
+      },
+      sendRequestFunc: async (data: any[]) => {
+        sent.push(data.map((d) => d.payload[0].eventId));
+        return answer();
+      },
+      onDeliveryFailure: (f) => failures.push(f),
+      usePersistence: true,
+      queueStorage: new QueueStorage(),
+    });
+  }
+
+  const refuse =
+    (status = 503, retryAfter?: string) =>
+    () => ({
+      httpStatusCode: status,
+      ok: false,
+      retryAfter,
+    });
+  const after = async (ms: number) => {
+    now += ms;
+    await batcher.flush();
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sent = [];
+    failures = [];
+    answer = () => OK;
+    now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    vi.spyOn(Math, 'random').mockReturnValue(0.999999);
+    batcher = makeBatcher();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([503, 429])(
+    'keeps a %i-refused batch and delivers it once the server is back, in order',
+    async (status) => {
+      answer = refuse(status, '1');
+      await batcher.enqueue(event('e1'));
+      await batcher.flush();
+      await after(MINUTE);
+      await batcher.enqueue(event('e2'));
+      await after(MINUTE);
+      await after(MINUTE);
+      answer = () => OK;
+      await after(MINUTE);
+      await after(MINUTE);
+
+      expect(sent).toEqual([
+        ['e1'],
+        ['e1'],
+        ['e1', 'e2'],
+        ['e1', 'e2'],
+        ['e1', 'e2'],
+      ]);
+      expect(failures).toEqual([]);
+    },
+  );
+
+  it('doubles the wait between tries, up to 60 s', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    for (const wait of [1, 2, 4, 8, 16, 32, 60, 60]) {
+      const tries = sent.length;
+      await after(wait * 1000 - 10);
+      expect(sent).toHaveLength(tries);
+      await after(20);
+      expect(sent).toHaveLength(tries + 1);
+    }
+  });
+
+  it('gives up on events older than 1 h, with one terminal report', async () => {
+    answer = refuse(503, '1');
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    await after(HOUR - MINUTE);
+    expect(failures).toEqual([]);
+    await batcher.enqueue(event('e2'));
+    await after(2 * MINUTE);
+
+    expect(failures).toEqual([
+      {
+        kind: 'terminal',
+        status: 503,
+        retryAfter: 1,
+        eventCount: 1,
+        eventIds: ['e1'],
+        terminal: true,
+      },
+    ]);
+    answer = () => OK;
+    await after(MINUTE);
+    expect(sent.at(-1)).toEqual(['e2']);
+  });
+
+  it('counts the hour from the event, across a reload', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    now += HOUR + MINUTE;
+    batcher = makeBatcher();
+    await batcher.flush();
+    answer = () => OK;
+    await after(MINUTE);
+
+    expect(sent).toEqual([['e1'], ['e1']]);
+    expect(failures.map((f) => f.eventIds)).toEqual([['e1']]);
+  });
+
+  it('delivers the kept batch before newer events after a reload', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    now += MINUTE;
+    batcher = makeBatcher();
+    await batcher.flush();
+    await batcher.enqueue(event('e2'));
+    answer = () => OK;
+    await after(MINUTE);
+
+    expect(sent.at(-1)).toEqual(['e1', 'e2']);
+  });
+
+  it('an opt-out deletes a refused batch that waits', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    await batcher.clear();
+    answer = () => OK;
+    await after(MINUTE);
+
+    expect(sent).toEqual([['e1']]);
+  });
+
+  it('backs off after a network error and keeps the events past 1 h', async () => {
+    answer = () => null;
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    await after(990);
+    expect(sent).toHaveLength(1);
+    await after(20);
+    expect(sent).toHaveLength(2);
+    await after(1_990);
+    expect(sent).toHaveLength(2);
+    await after(2 * HOUR);
+    answer = () => OK;
+    await after(MINUTE);
+
+    expect(sent).toEqual([['e1'], ['e1'], ['e1'], ['e1']]);
+    expect(failures.map((f) => f.kind)).toEqual(['transport']);
+  });
+});
