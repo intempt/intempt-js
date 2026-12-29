@@ -172,7 +172,8 @@ window.intempt.onFlagError(function (error) {
 `onDeliveryFailure` is called once per lost batch, on its final outcome (INT-7444).
 `transport` means the batch never reached the server and is kept; it is sent again with
 backoff (1 s doubling to 60 s) and reported once per batch. A batch refused with 503 or 429
-is also kept and sent again with the same backoff, never sooner than `Retry-After`, and is
+is also kept and sent again with the same backoff, waiting at least as long as `Retry-After` asks (every wait is capped
+at 60 s), and is
 not reported while it waits. `terminal` means the server rejected the batch, or still
 answered 503/429 for events more than 1 hour old. `dropped` means the browser dropped it: a timeout after the request was
 written, or the queue cap. `onFlagError` is called when a flag call fell back to its default

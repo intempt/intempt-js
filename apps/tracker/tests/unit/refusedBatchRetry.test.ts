@@ -188,4 +188,84 @@ describe('refused batch retry (INT-9298)', () => {
     expect(sent).toEqual([['e1'], ['e1'], ['e1'], ['e1']]);
     expect(failures.map((f) => f.kind)).toEqual(['transport']);
   });
+
+  const neverSettles = () => new Promise(() => {});
+
+  it('keeps refused events when the page leaves while the server still refuses', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    now += MINUTE;
+    answer = neverSettles;
+    void batcher.flush({ unloading: true, terminal: true });
+
+    now += MINUTE;
+    batcher = makeBatcher();
+    answer = () => OK;
+    await batcher.flush();
+
+    expect(sent).toEqual([['e1'], ['e1'], ['e1']]);
+  });
+
+  it('keeps refused events when the next page leaves before its send is answered', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+
+    now += MINUTE;
+    batcher = makeBatcher();
+    answer = neverSettles;
+    void batcher.flush();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+
+    now += MINUTE;
+    batcher = makeBatcher();
+    answer = () => OK;
+    await batcher.flush();
+
+    expect(sent).toEqual([['e1'], ['e1'], ['e1']]);
+  });
+
+  it('marks events as sent before the request again once a send succeeds', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    answer = () => OK;
+    await after(MINUTE);
+
+    await batcher.enqueue(event('e2'));
+    answer = neverSettles;
+    void batcher.flush({ unloading: true, terminal: true });
+    now += MINUTE;
+    batcher = makeBatcher();
+    answer = () => OK;
+    await batcher.flush();
+
+    expect(sent).toEqual([['e1'], ['e1'], ['e2']]);
+  });
+
+  it('holds back other sends while expired events are being removed', async () => {
+    answer = refuse(503, '30');
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    now += HOUR;
+
+    const queue = (batcher as any).queue;
+    const remove = queue.removeItemsByID.bind(queue);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+    vi.spyOn(queue, 'removeItemsByID').mockImplementation(async (ids) => {
+      await gate;
+      return remove(ids);
+    });
+
+    const refused = batcher.flush();
+    await vi.waitFor(() => expect(queue.removeItemsByID).toHaveBeenCalled());
+    await batcher.enqueue(event('e2'));
+    await batcher.flush();
+    expect(sent).toEqual([['e1'], ['e1']]);
+
+    finish();
+    await refused;
+  });
 });

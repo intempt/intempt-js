@@ -271,6 +271,14 @@ export class RequestBatcher {
    */
   private unloadSentKey: string;
   /**
+   * localStorage key set from a 503/429 until the next success. While it is set
+   * no eventId is marked as sent ahead of the answer: a page that leaves before
+   * the answer would otherwise drop the kept event on the next load as already
+   * sent. The price is a resend with the same eventId if the server did accept.
+   * Stored, because the next page starts before it has been refused itself.
+   */
+  private refusedKey: string;
+  /**
    * Items whose send failed at the transport (no HTTP answer) while the page
    * was going away, with their eventIds. That failure is usually the
    * teardown itself, not the request: the browser keeps a keepalive request
@@ -297,6 +305,7 @@ export class RequestBatcher {
     // Initialize sent event IDs tracking
     this.sentEventIdsKey = `${options.storageKey}_sent_event_ids`;
     this.unloadSentKey = `${options.storageKey}_unload_sent`;
+    this.refusedKey = `${options.storageKey}_refused`;
     this.loadSentEventIds();
 
     // The providers are lazy, so referencing `this.queue` before it is assigned
@@ -486,6 +495,24 @@ export class RequestBatcher {
       }
     } catch (error) {
       this.reportError('Error saving sent event IDs', error);
+    }
+  }
+
+  private isRefused(): boolean {
+    try {
+      return localStorage.getItem(this.refusedKey) !== null;
+    } catch {
+      // No storage, so no mark outlives the page either.
+      return false;
+    }
+  }
+
+  private setRefused(refused: boolean): void {
+    try {
+      if (refused) localStorage.setItem(this.refusedKey, '1');
+      else localStorage.removeItem(this.refusedKey);
+    } catch (error) {
+      this.reportError('Error saving the refused state', error);
     }
   }
 
@@ -955,8 +982,11 @@ export class RequestBatcher {
 
     // CRITICAL: Mark eventIds as sent BEFORE sending request
     // This prevents duplicates even if request is canceled during navigation
-    this.markEventIdsSent(eventIds);
-    this.saveSentEventIds(); // Persist immediately
+    // Not while the server refuses: see `refusedKey`.
+    if (!this.isRefused()) {
+      this.markEventIdsSent(eventIds);
+      this.saveSentEventIds(); // Persist immediately
+    }
     // An unload request may outlive this page without it ever seeing the
     // answer; the mark keeps the next page from sending these again meanwhile.
     // A regular send of an item whose window has passed clears its old mark.
@@ -1041,7 +1071,7 @@ export class RequestBatcher {
 
   /**
    * Start the wait before the next send and return its length: exponential with
-   * jitter, never shorter than Retry-After.
+   * jitter, at least Retry-After, and never over `MAX_RETRY_WAIT_MS`.
    */
   private backOff(retryAfterSeconds: number = 0): number {
     const ceiling = Math.min(
@@ -1202,6 +1232,9 @@ export class RequestBatcher {
 
       if (status === 503 || status === 429) {
         this.metrics.markFlushFailed();
+        this.setRefused(true);
+        // The hold starts before the await below, so nothing is sent meanwhile.
+        const waitMS = this.backOff(this.retryAfterSeconds(response));
         const expired = new Set(itemIds.filter(isExpired));
         if (expired.size > 0) {
           await drop(
@@ -1212,7 +1245,7 @@ export class RequestBatcher {
         }
         release();
         rollBack();
-        reschedule(this.backOff(this.retryAfterSeconds(response)));
+        reschedule(waitMS);
         return;
       }
 
@@ -1226,6 +1259,9 @@ export class RequestBatcher {
       }
 
       this.failedSends = 0;
+      this.setRefused(false);
+      this.markEventIdsSent(eventIdsInBatch);
+      this.saveSentEventIds();
       const succeeded = await this.removeItemsFromQueue(itemIds);
       release();
       this.recordDeliveryAttempts(itemIds, succeeded);
