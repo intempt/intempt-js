@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- What a visitor looked at without a connection is sent by the next page. The send on leaving a page marked it as delivered though it could not go out, and the next page dropped it (RT-0330).
+
 ## 8.1.4 — 2026-12-24
 
 ### Fixed

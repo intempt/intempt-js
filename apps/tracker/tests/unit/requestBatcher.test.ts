@@ -2083,6 +2083,27 @@ describe('RequestBatcher', () => {
       expect(sendCalls.flatMap(ids)).toEqual(['evt-leave']);
     });
 
+    it('what was seen without a connection is sent by the next page (RT-0330)', async () => {
+      const onLine = vi
+        .spyOn(navigator, 'onLine', 'get')
+        .mockReturnValue(false);
+      const page1 = dyingPage(() =>
+        Promise.resolve({ error: 'network error', httpStatusCode: 0 }),
+      );
+      await page1.enqueue(event('evt-offline'));
+      await page1.enqueue(event('evt-leave'));
+
+      await page1.flush({ unloading: true, terminal: true });
+      expect(sendCalls).toHaveLength(0);
+
+      onLine.mockReturnValue(true);
+      const page2 = makeBatcher();
+      await page2.flush();
+      await page2.flush();
+
+      expect(sendCalls.flatMap(ids)).toEqual(['evt-offline', 'evt-leave']);
+    });
+
     it('an item without an eventId is skipped by the next page for the grace window, then retried', async () => {
       // Never answered: the page died with the request on the wire.
       const page1 = dyingPage(() => new Promise(() => {}));

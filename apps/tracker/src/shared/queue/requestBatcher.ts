@@ -868,6 +868,14 @@ export class RequestBatcher {
    */
   flushUnload(terminal: boolean = false): Promise<void> {
     if (terminal) this.pageTerminating = true;
+    // Offline the send can only fail, and this page is gone before it hears so:
+    // the pre-send marks would stand, and the next page would evict the events
+    // as delivered. They stay queued for it instead (RT-0330).
+    // shortcut: a dead network that still reads as online keeps the old
+    // behaviour, revisit if such losses show up.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return Promise.resolve();
+    }
     if (!this.pageTerminating && this.holdUntilMS > Date.now()) {
       return Promise.resolve();
     }
