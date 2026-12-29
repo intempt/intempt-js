@@ -26,6 +26,9 @@ shared code without a guard at every call site.
 
 ## 2. Loading the SDK: `next/script` with `beforeInteractive`
 
+> **New site?** Use the token address instead: `<script async src="https://cdn.intempt.com/v1/YOUR_SOURCE_TOKEN"></script>`.
+> `intempt.min.js` with parameters, shown here, is the older, frozen bundle for sites that already load it.
+
 Two script tags, in order, and **the order is the whole point**: the stub must run before the
 SDK so that calls made during hydration are buffered rather than lost.
 

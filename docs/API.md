@@ -34,6 +34,9 @@ they will not change silently.
 
 ## Installing
 
+> **New site?** Use the token address instead: `<script async src="https://cdn.intempt.com/v1/YOUR_SOURCE_TOKEN"></script>`.
+> `intempt.min.js` with parameters, shown here, is the older, frozen bundle for sites that already load it.
+
 The SDK ships as a self-initialising IIFE on the CDN. **There is no module build today**,
 so `npm install intemptjs` followed by `import` will not work: the published package has
 no `main`, `module` or `exports` field and nothing to import. The script tag is the

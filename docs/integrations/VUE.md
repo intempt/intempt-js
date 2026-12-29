@@ -11,6 +11,9 @@ Vue 3, Composition API. Notes for Nuxt are at [the end](#nuxt).
 
 ## 1. Script tags in `index.html`
 
+> **New site?** Use the token address instead: `<script async src="https://cdn.intempt.com/v1/YOUR_SOURCE_TOKEN"></script>`.
+> `intempt.min.js` with parameters, shown here, is the older, frozen bundle for sites that already load it.
+
 ```html
 <!-- index.html -->
 <head>

@@ -33,13 +33,16 @@ project, source id or write key, and a JWT or write key is refused. Both entries
 
 `intempt-launcher.js` is the one script-tag file: the same `init` and `intemptjs/choose`
 entries bundled together, reading the token from its own URL or `window.__INTEMPT_TOKEN__`.
-It is for script-tag sites only.
+It is for script-tag sites only. The token is the last part of the address:
+
+```html
+<script async src="https://cdn.intempt.com/v1/YOUR_SOURCE_TOKEN"></script>
+```
 
 ### Legacy core bundle
 
-The SDK ships as a self-initialising bundle on the CDN. **`npm install` does not work yet** —
-there is no module build and nothing to `import`. The script tag is the install. See
-[Forthcoming](#forthcoming) for what changes.
+**For sites that already load `intempt.min.js`.** That address serves an older, frozen bundle; a new
+site uses the script tag above. The parameters below belong to the old address only.
 
 Add both snippets to your `<head>`, **in this order**. The first is a queue stub so
 `window.intempt.*` works immediately; the second loads the SDK asynchronously and replays
