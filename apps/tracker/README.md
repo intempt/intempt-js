@@ -68,12 +68,13 @@ anything you queued.
       'isOptedIn',
       'hasOptedOut',
       'recommendation',
+      'search',
     ];
     var stub = { _isStub: true, _queue: queue, _pendingPromises: pending };
     methods.forEach(function (m) {
       stub[m] = function () {
         var args = [].slice.call(arguments);
-        if (m === 'recommendation') {
+        if (m === 'recommendation' || m === 'search') {
           return new Promise(function (resolve, reject) {
             pending.push({ resolve: resolve, reject: reject });
             queue.push({ method: m, args: args });
@@ -180,6 +181,7 @@ productOrdered([{ productId, quantity? }, ...])             // an array
 
 logOut()                                                    // reset profile + session
 recommendation({ id, quantity, fields, userId? })                 // async, returns a Promise
+search({ query, filters?, sort?, facets?, limit?, offset? })      // async, the shop's products; null when opted out
 VERSION                                                     // e.g. '6.1.0'
 ```
 

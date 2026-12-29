@@ -640,6 +640,90 @@ describe('IntemptJs — the public API class', () => {
     });
   });
 
+  describe('search', () => {
+    const answer = {
+      products: [{ id: '1', title: 'Red shoe' }],
+      count: 1,
+      facets: {},
+      warnings: [],
+    };
+    const answering = (response: unknown) => {
+      const fetchSpy = vi.fn(async () => response);
+      vi.stubGlobal('fetch', fetchSpy);
+      return fetchSpy;
+    };
+    const ok = () => answering({ ok: true, json: async () => answer });
+    const searched = () => {
+      const events: unknown[] = [];
+      window.addEventListener('intempt:track', (event) =>
+        events.push((event as CustomEvent).detail.eventName),
+      );
+      return events;
+    };
+
+    it('posts the question to the short route with the bare source token', async () => {
+      const fetchSpy = ok();
+      const events = searched();
+      const params = { query: ' shoes ', filters: { priceMax: 100 } };
+
+      expect(await sdk.search(params)).toEqual(answer);
+
+      const [url, init] = fetchSpy.mock.calls[0] as unknown as [
+        string,
+        RequestInit,
+      ];
+      expect(url).toMatch(/\/catalog\/search$/);
+      expect(JSON.parse(init.body as string)).toEqual(params);
+      expect((init.headers as Record<string, string>).Authorization).toMatch(
+        /^Source /,
+      );
+      expect(events).toEqual(['Searched']);
+    });
+
+    it('records no event for a later page or for a plain product list', async () => {
+      ok();
+      const events = searched();
+
+      await sdk.search({ query: 'shoes', offset: 24 });
+      await sdk.search();
+
+      expect(events).toEqual([]);
+    });
+
+    it('asks nothing, records nothing and answers null without consent', async () => {
+      const fetchSpy = ok();
+      const events = searched();
+      sdk.optOut();
+      fetchSpy.mockClear();
+
+      expect(await sdk.search({ query: 'shoes' })).toBeNull();
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(events).toEqual([]);
+    });
+
+    it('answers null and records nothing on a refusal, a dead network or a broken body', async () => {
+      const events = searched();
+      answering({ ok: false, status: 429, json: async () => answer });
+      expect(await sdk.search({ query: 'shoes' })).toBeNull();
+      answering({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('not JSON');
+        },
+      });
+      expect(await sdk.search({ query: 'shoes' })).toBeNull();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          throw new TypeError('offline');
+        }),
+      );
+      expect(await sdk.search({ query: 'shoes' })).toBeNull();
+      expect(events).toEqual([]);
+    });
+  });
+
   describe('recommendation', () => {
     const okResponse = (body: unknown) => ({
       ok: true,

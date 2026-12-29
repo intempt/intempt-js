@@ -135,6 +135,10 @@ export interface IntemptInstance {
   track(params: TrackParams | Record<string, unknown>): boolean;
   record(params: RecordParams | Record<string, unknown>): boolean;
   consent(params: ConsentParams | Record<string, unknown>): void;
+  /** The shop's products; null without consent and on any failure. See USAGE.md, section 7. */
+  search(
+    params?: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null>;
   logOut(): void;
   productAdd(params: ProductParams): void;
   productView(productId: string): void;
