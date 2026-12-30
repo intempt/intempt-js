@@ -251,9 +251,11 @@ export class RequestBatcher {
   private consecutiveRemovalFailures: number = 0;
   /**
    * Not before this time does a regular flush send: the wait after a 503/429 or
-   * a network error. Unload sends on a live page respect it too.
+   * a network error. Unload sends on a live page respect only `refusedUntilMS`.
    */
   private holdUntilMS: number = 0;
+  /** The part of the hold the server asked for (503/429). A network error does not set it. */
+  private refusedUntilMS: number = 0;
   /** Failed sends in a row, for the backoff. In memory: a reload starts over. */
   private failedSends: number = 0;
   /** Items whose `transport` failure was already reported (§S2: once per batch). */
@@ -350,6 +352,12 @@ export class RequestBatcher {
       clearTimeout(this.timeoutID);
       this.timeoutID = null;
     }
+  }
+
+  /** The browser is back online: ends the wait after a network error, not the one after a 503/429. */
+  online(): Promise<void> {
+    this.holdUntilMS = this.refusedUntilMS;
+    return this.stopped ? Promise.resolve() : this.flush();
   }
 
   /** Drop everything that waits, on an opt-out. A request already on the wire is not called back. */
@@ -903,8 +911,8 @@ export class RequestBatcher {
    * persisted for the next flush or the next load.
    *
    * The Retry-After hold: an unload send on a live page (a hidden tab, an SPA
-   * Leave Page) respects it, so a page that stays open does not resend before
-   * the server asked. A **terminal** unload (`beforeunload`, a `pagehide`
+   * Leave Page) respects it (not the wait after a network error), so a page that
+   * stays open does not resend before the server asked. A **terminal** unload (`beforeunload`, a `pagehide`
    * that is not a bfcache entry) bypasses it: that is the last chance these
    * events get, and one keepalive request from a dying page is not the load
    * the hold exists to shed. Terminal stays in force for every unload send
@@ -917,7 +925,7 @@ export class RequestBatcher {
   flushUnload(terminal: boolean = false): Promise<void> {
     if (terminal) this.pageTerminating = true;
     if (this.isPaused()) return Promise.resolve();
-    if (!this.pageTerminating && this.holdUntilMS > Date.now()) {
+    if (!this.pageTerminating && this.refusedUntilMS > Date.now()) {
       return Promise.resolve();
     }
 
@@ -1235,6 +1243,7 @@ export class RequestBatcher {
         this.setRefused(true);
         // The hold starts before the await below, so nothing is sent meanwhile.
         const waitMS = this.backOff(this.retryAfterSeconds(response));
+        this.refusedUntilMS = Date.now() + waitMS;
         const expired = new Set(itemIds.filter(isExpired));
         if (expired.size > 0) {
           await drop(

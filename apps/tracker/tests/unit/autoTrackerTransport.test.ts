@@ -413,6 +413,20 @@ describe('AutoTrackerTransport unload sends (INT-5942)', () => {
       });
     });
 
+    it('tells the batcher when the browser is back online, until disposed', () => {
+      const transport = makeTransport();
+      transport.initialize();
+      const online = vi
+        .spyOn(transport.batcher!, 'online')
+        .mockResolvedValue(undefined);
+
+      window.dispatchEvent(new Event('online'));
+      transport.dispose();
+      window.dispatchEvent(new Event('online'));
+
+      expect(online).toHaveBeenCalledTimes(1);
+    });
+
     it('a visibilitychange after pagehide is the same unload: one flush', () => {
       const { flush, fire } = withFakeBatcher();
       fire('_onPageHide');

@@ -24,14 +24,14 @@ describe('refused batch retry (INT-9298)', () => {
   let batcher: RequestBatcher;
   let now: number;
 
-  function makeBatcher() {
+  function makeBatcher(batchAutostart = false) {
     return new RequestBatcher({
       storageKey: KEY,
       libConfig: {
         batchSize: 10,
         batchFlushIntervalMs: 1000,
         batchRequestTimeoutMs: 5000,
-        batchAutostart: false,
+        batchAutostart,
       },
       sendRequestFunc: async (data: any[]) => {
         sent.push(data.map((d) => d.payload[0].eventId));
@@ -187,6 +187,43 @@ describe('refused batch retry (INT-9298)', () => {
 
     expect(sent).toEqual([['e1'], ['e1'], ['e1'], ['e1']]);
     expect(failures.map((f) => f.kind)).toEqual(['transport']);
+  });
+
+  async function loseNetworkFor(sends: number) {
+    answer = () => null;
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    while (sent.length < sends) await after(MINUTE);
+    answer = () => OK;
+    sent = [];
+  }
+
+  it('sends what waits when the page is hidden after a network error', async () => {
+    await loseNetworkFor(7);
+    now += 10_000;
+    await batcher.flush({ unloading: true });
+
+    expect(sent).toEqual([['e1']]);
+  });
+
+  it('keeps the Retry-After wait for a hidden page, and after the browser comes online', async () => {
+    batcher = makeBatcher(true);
+    answer = refuse(503, '60');
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    await batcher.flush({ unloading: true });
+    await batcher.online();
+
+    expect(sent).toEqual([['e1']]);
+  });
+
+  it('sends at once when the browser is back online', async () => {
+    batcher = makeBatcher(true);
+    await loseNetworkFor(7);
+    now += 10_000;
+    await batcher.online();
+
+    expect(sent).toEqual([['e1']]);
   });
 
   const neverSettles = () => new Promise(() => {});
