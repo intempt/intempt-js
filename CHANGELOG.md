@@ -9,7 +9,7 @@
 
 ### Fixed
 
-- With `localStorage` full, `optOut()` in one tab did not reach another open tab, which went on to send events the server had refused (INT-9298). Each tab now reads the stored opt-out before it sends.
+- `optOut()` did not reach an open tab when no `storage` event could announce it: another tab with `localStorage` full, or a page on another subdomain. That tab went on tracking, and sent events the server had refused (INT-9298). Each tab now reads the stored choice before it sends. A tab that took over an opt-out this way also takes over a later opt-in; an `optOut()` made in the tab itself stays.
 - `optOut()` discards the events that wait in the queue. They were sent on the next flush, also after the opt-out. Events an earlier page left behind are dropped when the visitor is opted out. A `consent()` record is still sent. Nothing is sent while the visitor is opted out, also when clearing the storage failed (INT-9455).
   - **Warning:** a page that calls `optOut()` and then `optIn()` on every load now discards the events an earlier page could not send yet. Call `optOut()` only when the visitor refuses.
 - An opt-out or opt-in reaches the other open tabs of the same origin, when `localStorage` is available, and a page that comes back from the bfcache. They kept tracking until a reload (INT-9455).

@@ -252,7 +252,7 @@ export class AutoTrackerModule {
       this._api,
       // Asked before every send.
       () => {
-        this._consent.followStoredOptOut();
+        this._consent.followStoredChoice();
         return !this.isUserOptIn();
       },
     );

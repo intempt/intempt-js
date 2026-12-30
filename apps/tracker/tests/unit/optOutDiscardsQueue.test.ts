@@ -238,6 +238,31 @@ describe('optOut() in another tab', () => {
     expect(here.hasOptedOut()).toBe(true);
   });
 
+  const otherSubdomain = async (value: '0' | '1') => {
+    document.cookie = `intempt_do_not_track=${value}; path=/`;
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+  };
+
+  it('follows the opt-in again when no event announced either choice', async () => {
+    const here = await startedSdk();
+    await otherSubdomain('1');
+    expect(here.hasOptedOut()).toBe(true);
+
+    await otherSubdomain('0');
+    expect(here.hasOptedOut()).toBe(false);
+    track(here, 'After');
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(sent()).toEqual(['After']);
+  });
+
+  it('keeps an opt-out made in this tab over a stored opt-in', async () => {
+    const here = await startedSdk();
+    await otherSubdomain('1');
+    here.optOut();
+    await otherSubdomain('0');
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
   it('discards what waits here when the opt-in follows at once', async () => {
     const { here, there, tell } = await twoTabs();
     track(here, 'Queued 1');

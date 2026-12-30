@@ -52,6 +52,9 @@ export class AutoTrackerConsent {
 
   private _doNotTrack: boolean = loadDoNotTrack();
 
+  /** The opt-out was taken over from the store, so a stored opt-in ends it too. */
+  private _followedOptOut = false;
+
   /**
    * DNT/GPC, read once at construction.
    *
@@ -106,6 +109,7 @@ export class AutoTrackerConsent {
     // the visitor's stored consent and cannot be cleared by `optIn()` — see the
     // note on `_browserSignalSuppressed`.
     this._doNotTrack = value;
+    this._followedOptOut = false;
     persistDoNotTrack(value);
   }
 
@@ -130,16 +134,19 @@ export class AutoTrackerConsent {
   };
 
   /**
-   * Follow a withdrawal that no event announced: with localStorage full, another tab's `optOut()`
-   * writes the cookie only. An opt-in is not followed here.
+   * Follow a choice that no event announced: another subdomain, or another tab with localStorage
+   * full, writes the cookie only. An opt-in is followed only after a followed opt-out, so a choice
+   * made in this tab wins. A cleared decision changes nothing.
    */
-  followStoredOptOut(): void {
-    if (!this._doNotTrack && loadStoredConsent() === true) this._followStored();
+  followStoredChoice(): void {
+    if (this._doNotTrack && !this._followedOptOut) return;
+    if (loadStoredConsent() === !this._doNotTrack) this._followStored();
   }
 
   private _followStored(withdrawn = false): void {
     const before = this._doNotTrack;
     this._doNotTrack = loadStoredConsent() ?? before;
+    if (!before && this._doNotTrack) this._followedOptOut = true;
     if (!before && (withdrawn || this._doNotTrack)) this._onOptOut();
   }
 
@@ -161,6 +168,7 @@ export class AutoTrackerConsent {
    */
   forgetConsentDecision(): void {
     this._doNotTrack = false;
+    this._followedOptOut = false;
   }
 
   /** Records whose send never reached the server, oldest first. */
