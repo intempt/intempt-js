@@ -1,11 +1,13 @@
 import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import {
+  DO_NOT_TRACK_COOKIE,
   DO_NOT_TRACK_KEY,
   loadDoNotTrack,
   loadStoredConsent,
   persistDoNotTrack,
 } from '../../../shared/consentState.ts';
+import { readConsentCookie } from '../../../shared/privacy/consentCookie.ts';
 import { shouldSuppressForBrowserSignal } from '../../../shared/privacy/doNotTrackSignals.ts';
 import { hasOptedOut } from '../../../shared/privacy/gdpr.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
@@ -140,6 +142,9 @@ export class AutoTrackerConsent {
    */
   followStoredChoice(): void {
     if (this._doNotTrack && !this._followedOptOut) return;
+    // Only the cookie says opted in again: this origin's localStorage may hold an old choice.
+    if (this._doNotTrack && readConsentCookie(DO_NOT_TRACK_COOKIE) !== '0')
+      return;
     if (loadStoredConsent() === !this._doNotTrack) this._followStored();
   }
 

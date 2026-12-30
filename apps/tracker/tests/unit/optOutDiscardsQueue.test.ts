@@ -263,6 +263,15 @@ describe('optOut() in another tab', () => {
     expect(here.hasOptedOut()).toBe(true);
   });
 
+  it('stays opted out when the cookie disappears and localStorage holds an old opt-in', async () => {
+    localStorage.setItem('intempt_do_not_track', 'false');
+    const here = await startedSdk();
+    await otherSubdomain('1');
+    document.cookie = 'intempt_do_not_track=; path=/; max-age=0';
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
   it('discards what waits here when the opt-in follows at once', async () => {
     const { here, there, tell } = await twoTabs();
     track(here, 'Queued 1');
