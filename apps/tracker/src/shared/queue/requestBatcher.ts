@@ -427,19 +427,46 @@ export class RequestBatcher {
    * Load sent event IDs from localStorage
    */
   private loadSentEventIds(): void {
+    this.sentEventIds = this.readSentEventIds();
+  }
+
+  private readSentEventIds(): Set<string> {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         const stored = localStorage.getItem(this.sentEventIdsKey);
         if (stored) {
           const ids = JSON.parse(stored);
           // Trim on load too: an older build may have persisted more than the cap.
-          this.sentEventIds = new Set(
+          return new Set(
             Array.isArray(ids) ? ids.slice(-MAX_SENT_EVENT_IDS) : [],
           );
         }
       }
     } catch (error) {
       this.reportError('Error loading sent event IDs', error);
+    }
+    return new Set();
+  }
+
+  /**
+   * After a failed send another tab may have adopted this tab's events (`flushAfter`) and delivered them, while they
+   * are still in memory here: marks those as sent, so `buildBatch` evicts them. Both signs are needed. The stored
+   * mark alone is also set ahead of an answer that may still be a failure, and a record alone can be gone because
+   * the site cleared its storage.
+   */
+  private async markDeliveredElsewhere(batch: QueueEntry[]): Promise<void> {
+    const now = Date.now();
+    const overdue = batch.filter((item) => now > item.flushAfter);
+    if (overdue.length === 0) return;
+    const stored = this.readSentEventIds();
+    const marked = overdue.filter((item) =>
+      this.extractEventIds(item.payload).some(
+        (id) => stored.has(id) && !this.sentEventIds.has(id),
+      ),
+    );
+    if (marked.length === 0) return;
+    for (const item of await this.queue.removedElsewhere(marked)) {
+      this.markEventIdsSent(this.extractEventIds(item.payload));
     }
   }
 
@@ -790,6 +817,7 @@ export class RequestBatcher {
     try {
       const batch = await this.queue.fillBatch(this.batchSize);
       const attemptSecondaryFlush = batch.length === this.batchSize;
+      await this.markDeliveredElsewhere(batch);
       const built = this.buildBatch(batch);
       // Claimed before the first await below, so an unload send that runs
       // meanwhile does not put the same items into a second request.

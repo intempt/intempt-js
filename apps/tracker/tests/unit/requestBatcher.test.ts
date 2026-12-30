@@ -46,6 +46,60 @@ describe('RequestBatcher', () => {
     batcher = makeBatcher();
   });
 
+  // --- Two tabs on one queue --------------------------------------------
+
+  describe('an event another tab adopted after a failure', () => {
+    const REFUSED = { httpStatusCode: 503, ok: false };
+    const ids = () =>
+      sendCalls.flatMap((c) => c.data.map((d: any) => d.payload[0].eventId));
+    let other: RequestBatcher;
+
+    /** This tab's event is refused once and is then overdue, so the other tab may adopt it. */
+    async function refusedAndOverdue() {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      other = makeBatcher();
+      responses = [REFUSED];
+      await batcher.enqueue(event('evt-shared'));
+      await batcher.flush();
+      vi.setSystemTime(Date.now() + 60_000);
+      sendCalls = [];
+    }
+    afterEach(() => vi.useRealTimers());
+
+    it('is not sent again by the tab that owns it once the other delivered it', async () => {
+      await refusedAndOverdue();
+      await other.flush();
+      expect(ids()).toEqual(['evt-shared']);
+
+      await batcher.enqueue(event('evt-own'));
+      await batcher.flush();
+      expect(ids()).toEqual(['evt-shared', 'evt-own']);
+      expect((batcher as any).queue.getQueueDepth()).toBe(0);
+    });
+
+    it('is sent by its owner when the other tab was refused too', async () => {
+      await refusedAndOverdue();
+      responses = [REFUSED];
+      await other.flush();
+      await batcher.flush();
+      expect(ids()).toEqual(['evt-shared', 'evt-shared']);
+    });
+
+    it('is kept while the other tab only marked it ahead of an answer', async () => {
+      await refusedAndOverdue();
+      localStorage.setItem(SENT_IDS_KEY, JSON.stringify(['evt-shared']));
+      await batcher.flush();
+      expect(ids()).toEqual(['evt-shared']);
+    });
+
+    it('is still sent after the site cleared its storage', async () => {
+      await refusedAndOverdue();
+      localStorage.clear();
+      await batcher.flush();
+      expect(ids()).toEqual(['evt-shared']);
+    });
+  });
+
   // --- Unload send while another request is in flight (INT-5942) ----------
 
   describe('an unload flush that arrives while a request is in flight', () => {
