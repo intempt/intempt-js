@@ -226,6 +226,27 @@ describe('refused batch retry (INT-9298)', () => {
     expect(sent).toEqual([['e1']]);
   });
 
+  it('keeps the longer Retry-After wait when a second send is refused without one', async () => {
+    const answers: ((response: unknown) => void)[] = [];
+    answer = () => new Promise((resolve) => answers.push(resolve));
+    await batcher.enqueue(event('e1'));
+    const first = batcher.flush();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await batcher.enqueue(event('e2'));
+    const second = batcher.flush({ unloading: true });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+
+    answers[0](refuse(503, '60')());
+    await first;
+    answers[1](refuse()());
+    await second;
+    answer = () => OK;
+    now += 10_000;
+    await batcher.flush({ unloading: true });
+
+    expect(sent).toEqual([['e1'], ['e2']]);
+  });
+
   const neverSettles = () => new Promise(() => {});
 
   it('keeps refused events when the page leaves while the server still refuses', async () => {

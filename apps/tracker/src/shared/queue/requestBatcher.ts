@@ -1243,7 +1243,10 @@ export class RequestBatcher {
         this.setRefused(true);
         // The hold starts before the await below, so nothing is sent meanwhile.
         const waitMS = this.backOff(this.retryAfterSeconds(response));
-        this.refusedUntilMS = Date.now() + waitMS;
+        this.refusedUntilMS = Math.max(
+          this.refusedUntilMS,
+          Date.now() + waitMS,
+        );
         const expired = new Set(itemIds.filter(isExpired));
         if (expired.size > 0) {
           await drop(
