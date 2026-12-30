@@ -220,6 +220,24 @@ describe('optOut() in another tab', () => {
     expect(here.hasOptedOut()).toBe(true);
   });
 
+  it('sends nothing refused earlier when full storage hides the opt-out there', async () => {
+    const { here, there } = await twoTabs();
+    answer = async () => ({ ...(await ok()), ok: false, status: 503 });
+    track(here, 'Queued 1');
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(sent()).toContain('Queued 1');
+    // Only the cookie can be written, so no storage event reaches this tab.
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    there.optOut();
+    bodies = [];
+    answer = ok;
+    await vi.advanceTimersByTimeAsync(10 * FLUSH_MS);
+    expect(sent()).toEqual([]);
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
   it('discards what waits here when the opt-in follows at once', async () => {
     const { here, there, tell } = await twoTabs();
     track(here, 'Queued 1');

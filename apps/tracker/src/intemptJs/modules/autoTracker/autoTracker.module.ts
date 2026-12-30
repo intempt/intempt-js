@@ -250,7 +250,11 @@ export class AutoTrackerModule {
     this._transport = new AutoTrackerTransport(
       this._config,
       this._api,
-      () => !this.isUserOptIn(),
+      // Asked before every send.
+      () => {
+        this._consent.followStoredOptOut();
+        return !this.isUserOptIn();
+      },
     );
     this._consent = new AutoTrackerConsent(this._config, this._api, () =>
       this._withdraw(),

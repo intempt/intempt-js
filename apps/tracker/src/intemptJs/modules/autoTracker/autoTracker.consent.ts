@@ -129,6 +129,14 @@ export class AutoTrackerConsent {
     if (event.persisted) this._followStored();
   };
 
+  /**
+   * Follow a withdrawal that no event announced: with localStorage full, another tab's `optOut()`
+   * writes the cookie only. An opt-in is not followed here.
+   */
+  followStoredOptOut(): void {
+    if (!this._doNotTrack && loadStoredConsent() === true) this._followStored();
+  }
+
   private _followStored(withdrawn = false): void {
     const before = this._doNotTrack;
     this._doNotTrack = loadStoredConsent() ?? before;
