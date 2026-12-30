@@ -543,19 +543,9 @@ export class RequestQueue {
     return batch;
   }
 
-  /** Of `items`, those whose stored record is gone: another tab removed it. None when storage cannot be read. */
-  async removedElsewhere(items: QueueEntry[]): Promise<QueueEntry[]> {
-    if (!this.usePersistence) return [];
-    try {
-      const keys = new Set(await this.queueStorage.keys(this.itemPrefix));
-      return items.filter((item) => {
-        const { key } = item as QueueEntry & { key?: string };
-        return key !== undefined && !keys.has(key);
-      });
-    } catch (error) {
-      this.reportError('Error reading queue keys', error);
-      return [];
-    }
+  /** The storage keys of every tab's queued items. */
+  storedKeys(): Promise<string[]> {
+    return this.queueStorage.keys(this.itemPrefix);
   }
 
   async removeItemsByID(ids: string[]): Promise<boolean> {
