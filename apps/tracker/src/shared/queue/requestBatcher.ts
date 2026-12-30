@@ -48,7 +48,8 @@ export interface BatchSendResult {
 /**
  * The final outcome of one batch that was not delivered (INT-7444, CONTRACT-R2 §S2).
  * - `transport`: never reached the server; the batch is kept. Fires once per batch.
- * - `terminal`: the server answered a drop status, or the one 503/429 resend failed.
+ * - `terminal`: the server answered a drop status, or still 503/429 for events
+ *   an hour or more after their first refusal.
  * - `dropped`: dropped on this side (timeout after the request was written, queue cap).
  */
 export interface DeliveryFailure {
@@ -83,9 +84,16 @@ export interface RequestBatcherOptions {
   onDeliveryFailure?: (failure: DeliveryFailure) => void;
 }
 
-// CONTRACT-R2 §S1: 503 and 429 get one resend, after Retry-After clamped to this range.
-const MIN_RESEND_WAIT_MS = 1000;
-const MAX_RESEND_WAIT_MS = 60 * 1000;
+// Wait after a 503/429 or a network error: doubles per failure within this range.
+const MIN_RETRY_WAIT_MS = 1000;
+const MAX_RETRY_WAIT_MS = 60 * 1000;
+
+// INT-9298: a 503/429 is resent until the event is this old. A network error has no limit.
+const MAX_REFUSED_AGE_MS = 60 * 60 * 1000;
+
+/** True once a queue item is too old to resend. Its id starts with its creation time. */
+/** A refusal time older than this belongs to an item that is long gone. */
+const REFUSAL_RECORD_TTL_MS = 24 * MAX_REFUSED_AGE_MS;
 
 /** +/-10% spread applied to the steady-state flush interval. */
 const FLUSH_JITTER_RATIO = 0.1;
@@ -241,17 +249,17 @@ export class RequestBatcher {
   private timeoutID: number | null = null;
   private consecutiveRemovalFailures: number = 0;
   /**
-   * Not before this time does a regular flush send: the Retry-After wait of a
-   * 503/429 resend. Unload sends on a live page respect it too.
+   * Not before this time does a regular flush send: the wait after a 503/429 or
+   * a network error. Unload sends on a live page respect only `refusedUntilMS`.
    */
   private holdUntilMS: number = 0;
-  /**
-   * Queue items already resent once after a 503/429. Per item, not per batch:
-   * `fillBatch` rebuilds from the queue head, so a newcomer joining a resent
-   * batch still has its own resend. In memory only, so a reload can give an
-   * item pending its resend one more attempt.
-   */
-  private resentItemIds: Set<string> = new Set();
+  /** The part of the hold the server asked for (503/429). A network error does not set it. */
+  private refusedUntilMS: number = 0;
+  /** When each refused item was first refused; also in localStorage. */
+  private refusedSince: Record<string, number> = {};
+  private refusedSinceKey: string;
+  /** Failed sends in a row, for the backoff. In memory: a reload starts over. */
+  private failedSends: number = 0;
   /** Items whose `transport` failure was already reported (§S2: once per batch). */
   private transportReportedItemIds: Set<string> = new Set();
   private onDeliveryFailure?: (failure: DeliveryFailure) => void;
@@ -266,6 +274,14 @@ export class RequestBatcher {
    * loads. See `UNLOAD_SENT_GRACE_MS`.
    */
   private unloadSentKey: string;
+  /**
+   * localStorage key set from a 503/429 until the next success. While it is set
+   * no eventId is marked as sent ahead of the answer: a page that leaves before
+   * the answer would otherwise drop the kept event on the next load as already
+   * sent. The price is a resend with the same eventId if the server did accept.
+   * Stored, because the next page starts before it has been refused itself.
+   */
+  private refusedKey: string;
   /**
    * Items whose send failed at the transport (no HTTP answer) while the page
    * was going away, with their eventIds. That failure is usually the
@@ -293,6 +309,8 @@ export class RequestBatcher {
     // Initialize sent event IDs tracking
     this.sentEventIdsKey = `${options.storageKey}_sent_event_ids`;
     this.unloadSentKey = `${options.storageKey}_unload_sent`;
+    this.refusedKey = `${options.storageKey}_refused`;
+    this.refusedSinceKey = `${options.storageKey}_refused_since`;
     this.loadSentEventIds();
 
     // The providers are lazy, so referencing `this.queue` before it is assigned
@@ -339,8 +357,15 @@ export class RequestBatcher {
     }
   }
 
+  /** The browser is back online: ends the wait after a network error, not the one after a 503/429. */
+  online(): Promise<void> {
+    this.holdUntilMS = this.refusedUntilMS;
+    return this.stopped ? Promise.resolve() : this.flush();
+  }
+
   /** Drop everything that waits, on an opt-out. A request already on the wire is not called back. */
   async clear(): Promise<void> {
+    this.saveRefusedSince({});
     return this.queue.clear();
   }
 
@@ -482,6 +507,67 @@ export class RequestBatcher {
       }
     } catch (error) {
       this.reportError('Error saving sent event IDs', error);
+    }
+  }
+
+  private readRefusedSince(): Record<string, number> {
+    try {
+      const stored = localStorage.getItem(this.refusedSinceKey);
+      return { ...this.refusedSince, ...(stored ? JSON.parse(stored) : {}) };
+    } catch (error) {
+      this.reportError('Error loading refusal times', error);
+      return { ...this.refusedSince };
+    }
+  }
+
+  private saveRefusedSince(since: Record<string, number>): void {
+    this.refusedSince = since;
+    try {
+      if (Object.keys(since).length === 0) {
+        localStorage.removeItem(this.refusedSinceKey);
+      } else {
+        localStorage.setItem(this.refusedSinceKey, JSON.stringify(since));
+      }
+    } catch (error) {
+      this.reportError('Error saving refusal times', error);
+    }
+  }
+
+  /**
+   * Notes when each item was first refused and returns those refused for an
+   * hour or more. Kept beside the queue, not in its records: rewriting a record
+   * could bring back one another tab has delivered or cleared.
+   */
+  private refusedTooLong(itemIds: string[]): Set<string> {
+    const now = Date.now();
+    const since = this.readRefusedSince();
+    for (const [id, at] of Object.entries(since)) {
+      if (now - at > REFUSAL_RECORD_TTL_MS) delete since[id];
+    }
+    const expired = new Set<string>();
+    for (const id of itemIds) {
+      if (!since[id]) since[id] = now;
+      else if (now - since[id] >= MAX_REFUSED_AGE_MS) expired.add(id);
+    }
+    this.saveRefusedSince(since);
+    return expired;
+  }
+
+  private isRefused(): boolean {
+    try {
+      return localStorage.getItem(this.refusedKey) !== null;
+    } catch {
+      // No storage, so no mark outlives the page either.
+      return false;
+    }
+  }
+
+  private setRefused(refused: boolean): void {
+    try {
+      if (refused) localStorage.setItem(this.refusedKey, '1');
+      else localStorage.removeItem(this.refusedKey);
+    } catch (error) {
+      this.reportError('Error saving the refused state', error);
     }
   }
 
@@ -872,8 +958,8 @@ export class RequestBatcher {
    * persisted for the next flush or the next load.
    *
    * The Retry-After hold: an unload send on a live page (a hidden tab, an SPA
-   * Leave Page) respects it, so a page that stays open does not resend before
-   * the server asked. A **terminal** unload (`beforeunload`, a `pagehide`
+   * Leave Page) respects it (not the wait after a network error), so a page that
+   * stays open does not resend before the server asked. A **terminal** unload (`beforeunload`, a `pagehide`
    * that is not a bfcache entry) bypasses it: that is the last chance these
    * events get, and one keepalive request from a dying page is not the load
    * the hold exists to shed. Terminal stays in force for every unload send
@@ -886,7 +972,7 @@ export class RequestBatcher {
   flushUnload(terminal: boolean = false): Promise<void> {
     if (terminal) this.pageTerminating = true;
     if (this.isPaused()) return Promise.resolve();
-    if (!this.pageTerminating && this.holdUntilMS > Date.now()) {
+    if (!this.pageTerminating && this.refusedUntilMS > Date.now()) {
       return Promise.resolve();
     }
 
@@ -951,8 +1037,11 @@ export class RequestBatcher {
 
     // CRITICAL: Mark eventIds as sent BEFORE sending request
     // This prevents duplicates even if request is canceled during navigation
-    this.markEventIdsSent(eventIds);
-    this.saveSentEventIds(); // Persist immediately
+    // Not while the server refuses: see `refusedKey`.
+    if (!this.isRefused()) {
+      this.markEventIdsSent(eventIds);
+      this.saveSentEventIds(); // Persist immediately
+    }
     // An unload request may outlive this page without it ever seeing the
     // answer; the mark keeps the next page from sending these again meanwhile.
     // A regular send of an item whose window has passed clears its old mark.
@@ -1000,7 +1089,8 @@ export class RequestBatcher {
           }
           if (!ctx.unloading) {
             this.requestInProgress = false;
-            this.resetFlush();
+            if (this.isUnknownOutcome(null)) this.resetFlush();
+            else this.scheduleFlush(this.backOff());
           }
         },
       )
@@ -1032,6 +1122,27 @@ export class RequestBatcher {
   ): number | undefined {
     const seconds = parseInt(response?.retryAfter ?? '', 10);
     return Number.isFinite(seconds) ? seconds : undefined;
+  }
+
+  /**
+   * Start the wait before the next send and return its length: exponential with
+   * jitter, at least Retry-After, and never over `MAX_RETRY_WAIT_MS`.
+   */
+  private backOff(retryAfterSeconds: number = 0): number {
+    const ceiling = Math.min(
+      MAX_RETRY_WAIT_MS,
+      MIN_RETRY_WAIT_MS * 2 ** this.failedSends++,
+    );
+    const waitMS = Math.min(
+      MAX_RETRY_WAIT_MS,
+      Math.max(
+        MIN_RETRY_WAIT_MS,
+        retryAfterSeconds * 1000,
+        Math.round(ceiling * (0.5 + Math.random() / 2)),
+      ),
+    );
+    this.holdUntilMS = Math.max(this.holdUntilMS, Date.now() + waitMS);
+    return waitMS;
   }
 
   private notifyFailure(failure: DeliveryFailure): void {
@@ -1086,10 +1197,14 @@ export class RequestBatcher {
   }
 
   private forgetItems(itemIds: Iterable<string>): void {
+    const since = this.readRefusedSince();
+    let noted = false;
     for (const id of itemIds) {
-      this.resentItemIds.delete(id);
       this.transportReportedItemIds.delete(id);
+      noted = noted || id in since;
+      delete since[id];
     }
+    if (noted) this.saveRefusedSince(since);
   }
 
   private async handleResponse(
@@ -1161,7 +1276,8 @@ export class RequestBatcher {
         rollBack();
         // Kept for a retry, unless an opt-out emptied the queue meanwhile.
         if (clears === this.clearCount) this.reportTransportOnce(items);
-        reschedule();
+        // A failed unload send is not waited out: the next flush retries it.
+        reschedule(ctx.unloading ? undefined : this.backOff());
         return;
       }
 
@@ -1178,30 +1294,28 @@ export class RequestBatcher {
 
       if (status === 503 || status === 429) {
         this.metrics.markFlushFailed();
-        const exhausted = itemIds.filter((id) => this.resentItemIds.has(id));
-        const resend = itemIds.filter((id) => !this.resentItemIds.has(id));
-        const exhaustedSet = new Set(exhausted);
-        if (exhausted.length > 0) {
+        this.setRefused(true);
+        // The hold starts before the await below, so nothing is sent meanwhile.
+        const waitMS = this.backOff(this.retryAfterSeconds(response));
+        this.refusedUntilMS = Math.max(
+          this.refusedUntilMS,
+          Date.now() + waitMS,
+        );
+        // An opt-out meanwhile emptied the queue: nothing to note.
+        const expired =
+          clears === this.clearCount
+            ? this.refusedTooLong(itemIds)
+            : new Set<string>();
+        if (expired.size > 0) {
           await drop(
-            exhausted,
-            items.filter((item) => exhaustedSet.has(item.id)),
+            [...expired],
+            items.filter((item) => expired.has(item.id)),
             'terminal',
           );
         }
         release();
-        if (resend.length > 0) {
-          for (const id of resend) this.resentItemIds.add(id);
-          rollBack();
-          const seconds = this.retryAfterSeconds(response);
-          const waitMS = Math.min(
-            MAX_RESEND_WAIT_MS,
-            Math.max(MIN_RESEND_WAIT_MS, (seconds ?? 0) * 1000),
-          );
-          this.holdUntilMS = Date.now() + waitMS;
-          reschedule(waitMS);
-        } else {
-          reschedule();
-        }
+        rollBack();
+        reschedule(waitMS);
         return;
       }
 
@@ -1214,6 +1328,10 @@ export class RequestBatcher {
         return;
       }
 
+      this.failedSends = 0;
+      this.setRefused(false);
+      this.markEventIdsSent(eventIdsInBatch);
+      this.saveSentEventIds();
       const succeeded = await this.removeItemsFromQueue(itemIds);
       release();
       this.recordDeliveryAttempts(itemIds, succeeded);

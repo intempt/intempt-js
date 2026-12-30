@@ -145,6 +145,10 @@ export class AutoTrackerTransport {
     this._pageLiveAgain();
   };
 
+  private readonly _onOnline = (): void => {
+    void this._requestBatcher?.online();
+  };
+
   private readonly _onVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
       // A hidden tab is still a live page: not terminal.
@@ -220,6 +224,7 @@ export class AutoTrackerTransport {
         window.addEventListener('pagehide', this._onPageHide);
         window.addEventListener('pageshow', this._onPageShow);
         window.addEventListener('visibilitychange', this._onVisibilityChange);
+        window.addEventListener('online', this._onOnline);
       }
     } catch (error) {
       log.error(
@@ -241,6 +246,7 @@ export class AutoTrackerTransport {
       window.removeEventListener('pagehide', this._onPageHide);
       window.removeEventListener('pageshow', this._onPageShow);
       window.removeEventListener('visibilitychange', this._onVisibilityChange);
+      window.removeEventListener('online', this._onOnline);
     }
     this._unloadHook = null;
 

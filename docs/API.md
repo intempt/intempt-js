@@ -170,9 +170,12 @@ window.intempt.onFlagError(function (error) {
 - **A listener that throws is caught and logged.** Tracking keeps working.
 
 `onDeliveryFailure` is called once per lost batch, on its final outcome (INT-7444).
-`transport` means the batch never reached the server and is kept for the next flush; it is
-reported once per batch. `terminal` means the server rejected the batch, or its one 503/429
-resend failed. `dropped` means the browser dropped it: a timeout after the request was
+`transport` means the batch never reached the server and is kept; it is sent again with
+backoff (1 s doubling to 60 s) and reported once per batch. A batch refused with 503 or 429
+is also kept and sent again with the same backoff, waiting at least as long as `Retry-After` asks (every wait is capped
+at 60 s), and is
+not reported while it waits. `terminal` means the server rejected the batch, or still
+answered 503/429 1 hour or more after it first refused an event. `dropped` means the browser dropped it: a timeout after the request was
 written, or the queue cap. `onFlagError` is called when a flag call fell back to its default
 because the request failed (INT-7454). The default is still returned.
 
@@ -410,7 +413,7 @@ call that omits it succeeds and sends the event without it. Do not rely on the S
 catch that.
 
 Delivery: the record goes straight to the consent endpoint, not through the event queue,
-under the same send-once rules as events. A 503 or 429 gets one resend after `Retry-After`
+under its own send-once rules. A 503 or 429 gets one resend after `Retry-After`
 (1–60 s); any other error status drops it. A record that never reached the server is kept in
 memory and retried every 5 s, so a page that closes first loses it. Every lost record is
 logged at error level and reported to the
