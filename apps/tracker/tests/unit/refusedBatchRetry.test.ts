@@ -6,7 +6,7 @@ import {
 import { QueueStorage } from '../../src/shared/storage/queueStorage.ts';
 
 // INT-9298: a batch refused with 503/429 is kept and sent again with backoff
-// until its events are 1 h old.
+// for 1 h from the first refusal.
 
 const KEY = '__unit_refused_retry__';
 const MINUTE = 60_000;
@@ -108,7 +108,7 @@ describe('refused batch retry (INT-9298)', () => {
     }
   });
 
-  it('gives up on events older than 1 h, with one terminal report', async () => {
+  it('gives up 1 h after the first refusal, with one terminal report', async () => {
     answer = refuse(503, '1');
     await batcher.enqueue(event('e1'));
     await batcher.flush();
@@ -132,7 +132,7 @@ describe('refused batch retry (INT-9298)', () => {
     expect(sent.at(-1)).toEqual(['e2']);
   });
 
-  it('counts the hour from the event, across a reload', async () => {
+  it('counts the hour from the first refusal, across a reload', async () => {
     answer = refuse();
     await batcher.enqueue(event('e1'));
     await batcher.flush();
@@ -245,6 +245,45 @@ describe('refused batch retry (INT-9298)', () => {
     await batcher.flush({ unloading: true });
 
     expect(sent).toEqual([['e1'], ['e2']]);
+  });
+
+  const terminalIds = () =>
+    failures.filter((f) => f.kind === 'terminal').map((f) => f.eventIds);
+
+  it('keeps an event that was already old when it was first refused', async () => {
+    answer = () => null;
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    answer = refuse();
+    await after(2 * HOUR);
+    expect(terminalIds()).toEqual([]);
+    answer = () => OK;
+    await after(MINUTE);
+
+    expect(sent).toEqual([['e1'], ['e1'], ['e1']]);
+  });
+
+  it('gives an old event a full hour from its first refusal, also after a reload', async () => {
+    await batcher.enqueue(event('e1'));
+    now += 2 * HOUR;
+    answer = refuse();
+    await batcher.flush();
+    batcher = makeBatcher();
+    await after(HOUR - MINUTE);
+    expect(terminalIds()).toEqual([]);
+    await after(2 * MINUTE);
+
+    expect(terminalIds()).toEqual([['e1']]);
+  });
+
+  it('an opt-out deletes the stored refusal times', async () => {
+    answer = refuse();
+    await batcher.enqueue(event('e1'));
+    await batcher.flush();
+    expect(localStorage.getItem(`${KEY}_refused_since`)).not.toBeNull();
+    await batcher.clear();
+
+    expect(localStorage.getItem(`${KEY}_refused_since`)).toBeNull();
   });
 
   const neverSettles = () => new Promise(() => {});

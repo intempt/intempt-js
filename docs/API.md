@@ -175,7 +175,7 @@ backoff (1 s doubling to 60 s) and reported once per batch. A batch refused with
 is also kept and sent again with the same backoff, waiting at least as long as `Retry-After` asks (every wait is capped
 at 60 s), and is
 not reported while it waits. `terminal` means the server rejected the batch, or still
-answered 503/429 for events more than 1 hour old. `dropped` means the browser dropped it: a timeout after the request was
+answered 503/429 1 hour or more after it first refused an event. `dropped` means the browser dropped it: a timeout after the request was
 written, or the queue cap. `onFlagError` is called when a flag call fell back to its default
 because the request failed (INT-7454). The default is still returned.
 

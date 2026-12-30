@@ -49,7 +49,7 @@ export interface BatchSendResult {
  * The final outcome of one batch that was not delivered (INT-7444, CONTRACT-R2 §S2).
  * - `transport`: never reached the server; the batch is kept. Fires once per batch.
  * - `terminal`: the server answered a drop status, or still 503/429 for events
- *   over an hour old.
+ *   an hour or more after their first refusal.
  * - `dropped`: dropped on this side (timeout after the request was written, queue cap).
  */
 export interface DeliveryFailure {
@@ -92,9 +92,8 @@ const MAX_RETRY_WAIT_MS = 60 * 1000;
 const MAX_REFUSED_AGE_MS = 60 * 60 * 1000;
 
 /** True once a queue item is too old to resend. Its id starts with its creation time. */
-function isExpired(itemId: string): boolean {
-  return !(Date.now() - parseInt(itemId, 10) < MAX_REFUSED_AGE_MS);
-}
+/** A refusal time older than this belongs to an item that is long gone. */
+const REFUSAL_RECORD_TTL_MS = 24 * MAX_REFUSED_AGE_MS;
 
 /** +/-10% spread applied to the steady-state flush interval. */
 const FLUSH_JITTER_RATIO = 0.1;
@@ -256,6 +255,9 @@ export class RequestBatcher {
   private holdUntilMS: number = 0;
   /** The part of the hold the server asked for (503/429). A network error does not set it. */
   private refusedUntilMS: number = 0;
+  /** When each refused item was first refused; also in localStorage. */
+  private refusedSince: Record<string, number> = {};
+  private refusedSinceKey: string;
   /** Failed sends in a row, for the backoff. In memory: a reload starts over. */
   private failedSends: number = 0;
   /** Items whose `transport` failure was already reported (§S2: once per batch). */
@@ -308,6 +310,7 @@ export class RequestBatcher {
     this.sentEventIdsKey = `${options.storageKey}_sent_event_ids`;
     this.unloadSentKey = `${options.storageKey}_unload_sent`;
     this.refusedKey = `${options.storageKey}_refused`;
+    this.refusedSinceKey = `${options.storageKey}_refused_since`;
     this.loadSentEventIds();
 
     // The providers are lazy, so referencing `this.queue` before it is assigned
@@ -362,6 +365,7 @@ export class RequestBatcher {
 
   /** Drop everything that waits, on an opt-out. A request already on the wire is not called back. */
   async clear(): Promise<void> {
+    this.saveRefusedSince({});
     return this.queue.clear();
   }
 
@@ -504,6 +508,49 @@ export class RequestBatcher {
     } catch (error) {
       this.reportError('Error saving sent event IDs', error);
     }
+  }
+
+  private readRefusedSince(): Record<string, number> {
+    try {
+      const stored = localStorage.getItem(this.refusedSinceKey);
+      return { ...this.refusedSince, ...(stored ? JSON.parse(stored) : {}) };
+    } catch (error) {
+      this.reportError('Error loading refusal times', error);
+      return { ...this.refusedSince };
+    }
+  }
+
+  private saveRefusedSince(since: Record<string, number>): void {
+    this.refusedSince = since;
+    try {
+      if (Object.keys(since).length === 0) {
+        localStorage.removeItem(this.refusedSinceKey);
+      } else {
+        localStorage.setItem(this.refusedSinceKey, JSON.stringify(since));
+      }
+    } catch (error) {
+      this.reportError('Error saving refusal times', error);
+    }
+  }
+
+  /**
+   * Notes when each item was first refused and returns those refused for an
+   * hour or more. Kept beside the queue, not in its records: rewriting a record
+   * could bring back one another tab has delivered or cleared.
+   */
+  private refusedTooLong(itemIds: string[]): Set<string> {
+    const now = Date.now();
+    const since = this.readRefusedSince();
+    for (const [id, at] of Object.entries(since)) {
+      if (now - at > REFUSAL_RECORD_TTL_MS) delete since[id];
+    }
+    const expired = new Set<string>();
+    for (const id of itemIds) {
+      if (!since[id]) since[id] = now;
+      else if (now - since[id] >= MAX_REFUSED_AGE_MS) expired.add(id);
+    }
+    this.saveRefusedSince(since);
+    return expired;
   }
 
   private isRefused(): boolean {
@@ -1150,7 +1197,14 @@ export class RequestBatcher {
   }
 
   private forgetItems(itemIds: Iterable<string>): void {
-    for (const id of itemIds) this.transportReportedItemIds.delete(id);
+    const since = this.readRefusedSince();
+    let noted = false;
+    for (const id of itemIds) {
+      this.transportReportedItemIds.delete(id);
+      noted = noted || id in since;
+      delete since[id];
+    }
+    if (noted) this.saveRefusedSince(since);
   }
 
   private async handleResponse(
@@ -1247,7 +1301,11 @@ export class RequestBatcher {
           this.refusedUntilMS,
           Date.now() + waitMS,
         );
-        const expired = new Set(itemIds.filter(isExpired));
+        // An opt-out meanwhile emptied the queue: nothing to note.
+        const expired =
+          clears === this.clearCount
+            ? this.refusedTooLong(itemIds)
+            : new Set<string>();
         if (expired.size > 0) {
           await drop(
             [...expired],
