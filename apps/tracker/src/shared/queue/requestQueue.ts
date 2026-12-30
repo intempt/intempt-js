@@ -543,9 +543,17 @@ export class RequestQueue {
     return batch;
   }
 
-  /** The storage keys of every tab's queued items. */
-  storedKeys(): Promise<string[]> {
-    return this.queueStorage.keys(this.itemPrefix);
+  /**
+   * Of `items`, those whose stored record is gone: another tab removed it, or the storage was cleared. Looked up only
+   * when one is overdue, since no other tab touches an item before.
+   */
+  async gone(
+    items: Array<QueueEntry & { key?: string }>,
+  ): Promise<QueueEntry[]> {
+    const keys =
+      items.some((item) => Date.now() > item.flushAfter) &&
+      (await this.queueStorage.keys(this.itemPrefix));
+    return items.filter(({ key }) => keys && key && !keys.includes(key));
   }
 
   async removeItemsByID(ids: string[]): Promise<boolean> {

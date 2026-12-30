@@ -13,9 +13,9 @@
     "brotli": true
   },
   {
-    "name": "intempt-launcher.js — raw (measured 121.56 kB with the two-tab check)",
+    "name": "intempt-launcher.js — raw (measured 121.14 kB with the refused-batch resend)",
     "path": "dist/intempt-launcher.js",
-    "limit": "121.6 kB",
+    "limit": "121.5 kB",
     "gzip": false,
     "brotli": false
   },

@@ -444,34 +444,6 @@ export class RequestBatcher {
   }
 
   /**
-   * After a failed send another tab may have adopted this tab's events (`flushAfter`) and delivered them, while they
-   * are still in memory here: marks those as sent, so `buildBatch` evicts them. Both signs are needed. The stored
-   * mark alone is also set ahead of an answer that may still be a failure, and a record alone can be gone because
-   * the site cleared its storage.
-   */
-  private async markDelivered(batch: QueueEntry[]): Promise<void> {
-    const overdue: Array<QueueEntry & { key?: string }> = batch.filter(
-      (item) => Date.now() > item.flushAfter,
-    );
-    if (!overdue.length) return;
-    try {
-      const keys = await this.queue.storedKeys();
-      const sent = localStorage.getItem(this.sentEventIdsKey) ?? '';
-      for (const { key, payload } of overdue) {
-        const ids = this.extractEventIds(payload);
-        if (
-          key &&
-          !keys.includes(key) &&
-          ids.some((id) => sent.includes(`"${id}"`))
-        )
-          this.markEventIdsSent(ids);
-      }
-    } catch {
-      // Storage cannot be read: nothing is known to be delivered, so all is sent.
-    }
-  }
-
-  /**
    * Record event IDs as sent, keeping the in-memory Set bounded.
    *
    * Persistence was already capped at MAX_SENT_EVENT_IDS, but the in-memory Set
@@ -818,7 +790,21 @@ export class RequestBatcher {
     try {
       const batch = await this.queue.fillBatch(this.batchSize);
       const attemptSecondaryFlush = batch.length === this.batchSize;
-      await this.markDelivered(batch);
+      // Another tab may have adopted and delivered an overdue item that is still in memory here: marked as sent, it is
+      // evicted below. Both signs are needed: the stored mark is also set ahead of an answer that may be a failure, and
+      // a record is also gone when the site cleared its storage.
+      try {
+        const sent = localStorage.getItem(this.sentEventIdsKey) || '';
+        for (const item of await this.queue.gone(batch)) {
+          this.markEventIdsSent(
+            this.extractEventIds(item.payload).filter((id) =>
+              sent.includes(`"${id}"`),
+            ),
+          );
+        }
+      } catch {
+        // Storage cannot be read: nothing is known to be delivered, so all is sent.
+      }
       const built = this.buildBatch(batch);
       // Claimed before the first await below, so an unload send that runs
       // meanwhile does not put the same items into a second request.
