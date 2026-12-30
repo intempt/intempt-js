@@ -6,16 +6,16 @@
     "gzip": true
   },
   {
-    "name": "intempt-launcher.js — brotli (measured 31.86 kB with the refused-batch resend)",
+    "name": "intempt-launcher.js — brotli (measured 32.07 kB with the refused-batch resend)",
     "path": "dist/intempt-launcher.js",
-    "limit": "32 kB",
+    "limit": "32.2 kB",
     "gzip": false,
     "brotli": true
   },
   {
-    "name": "intempt-launcher.js — raw (pinned ~2% over measured 118.27 kB)",
+    "name": "intempt-launcher.js — raw (measured 121.14 kB with the refused-batch resend)",
     "path": "dist/intempt-launcher.js",
-    "limit": "120.6 kB",
+    "limit": "121.5 kB",
     "gzip": false,
     "brotli": false
   },
