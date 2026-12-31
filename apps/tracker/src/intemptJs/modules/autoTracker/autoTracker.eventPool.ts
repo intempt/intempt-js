@@ -112,7 +112,11 @@ export class AutoTrackerEventPool {
   private _clears = 0;
   private _retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(config: IntemptConfig, api: string) {
+  constructor(
+    config: IntemptConfig,
+    api: string,
+    private readonly _optedOut: () => boolean = () => false,
+  ) {
     this._config = config;
     this._api = api;
   }
@@ -175,7 +179,8 @@ export class AutoTrackerEventPool {
    * the 64 KiB budget) and puts back whichever chunks failed transiently.
    */
   async flush(unloading = false): Promise<void> {
-    if (this._pool.length === 0) return;
+    // A followed opt-out clears the pool from inside this call.
+    if (this._pool.length === 0 || this._optedOut()) return;
     const waitLeftMS = this._waitUntil - Date.now();
     if (!unloading && waitLeftMS > 0) {
       this._armRetry(waitLeftMS);
@@ -214,7 +219,7 @@ export class AutoTrackerEventPool {
     }
 
     for (let i = 0; i < chunks.length; i++) {
-      if (clears !== this._clears) return;
+      if (this._optedOut() || clears !== this._clears) return;
       try {
         await this._post(chunks[i]);
       } catch (error) {

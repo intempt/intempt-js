@@ -282,8 +282,9 @@ While opted out, every tracking call (automatic and manual) quietly does nothing
 discards the events that still wait to be sent; a request already on its way is not called back.
 Other open tabs of the same origin follow at once when `localStorage` is available. The decision
 survives reloads and covers your subdomains, see
-[below](#consent-now-follows-the-visitor-across-your-subdomains); a tab already open on another
-subdomain follows on its next page load.
+[below](#consent-now-follows-the-visitor-across-your-subdomains). A tab already open on another
+subdomain reads the stored choice before it next sends: it follows an opt-out, and a later opt-in if
+it took that opt-out over.
 
 > **Do not call `optOut()` and then `optIn()` on every page load.** Each `optOut()` discards the
 > events that still wait, also those an earlier page could not send yet. Call `optOut()` only when
