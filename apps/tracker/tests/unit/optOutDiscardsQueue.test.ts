@@ -272,6 +272,15 @@ describe('optOut() in another tab', () => {
     expect(here.hasOptedOut()).toBe(true);
   });
 
+  it('follows an old stored opt-out when the cookie is gone', async () => {
+    localStorage.setItem('intempt_do_not_track', 'true');
+    document.cookie = 'intempt_do_not_track=0; path=/';
+    const here = await startedSdk();
+    document.cookie = 'intempt_do_not_track=; path=/; max-age=0';
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
   it('discards what waits here when the opt-in follows at once', async () => {
     const { here, there, tell } = await twoTabs();
     track(here, 'Queued 1');
@@ -468,6 +477,30 @@ describe('RequestBatcher.clear()', () => {
 });
 
 describe('the other senders', () => {
+  it.each([
+    ['before the first send', ok, []],
+    ['before the resend of a refused event', 503, ['Queued 1']],
+  ])(
+    'asks for the stored choice in the fallback sender, %s',
+    async (_when, first, expected) => {
+      vi.spyOn(AutoTrackerTransport.prototype, 'initialize').mockImplementation(
+        () => {},
+      );
+      const here = await startedSdk();
+      if (first === 503) {
+        answer = async () => ({ ...(await ok()), ok: false, status: 503 });
+      }
+      track(here, 'Queued 1');
+      await vi.advanceTimersByTimeAsync(first === 503 ? 1100 : 50);
+      // Another subdomain: only the cookie, no storage event.
+      document.cookie = 'intempt_do_not_track=1; path=/';
+      answer = ok;
+      await vi.advanceTimersByTimeAsync(10 * FLUSH_MS);
+      expect(sent()).toEqual(expected);
+      expect(here.hasOptedOut()).toBe(true);
+    },
+  );
+
   it('does not try XHR for a request that failed after the opt-out', async () => {
     const transport = new AutoTrackerTransport(
       CONFIG,

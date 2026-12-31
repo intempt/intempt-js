@@ -363,7 +363,8 @@ reloads. `optIn()` writes too, so an opt-out is not a one-way door.
 `optOut()` also discards the events that wait to be sent, as the Node, Python and Java SDKs do.
 A request already on its way is not called back, and a `consent()` record is still sent.
 Other open tabs of the same origin follow an opt-out or opt-in at once when `localStorage` is
-available.
+available. An open tab that this does not reach, such as one on another subdomain, reads the stored
+choice before it next sends. It follows an opt-out, and a later opt-in if it took that opt-out over.
 
 > **Do not call `optOut()` and then `optIn()` on every page load.** Each `optOut()` discards the
 > events that still wait, also those an earlier page could not send yet. Call `optOut()` only when
@@ -374,8 +375,8 @@ banner's click handler even in Safari private mode or under a full quota. In tha
 flag still holds for the current page but is lost on reload.
 
 The cookie covers every subdomain: an opt-out on `www.example.com` also holds on
-`shop.example.com` from its next page load. For a visitor who blocks cookies only `localStorage` is
-left, which each origin has to itself.
+`shop.example.com`, in an open tab before it next sends. For a visitor who blocks cookies only
+`localStorage` is left, which each origin has to itself.
 
 ### `consent(params)`
 

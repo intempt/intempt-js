@@ -282,8 +282,9 @@ While opted out, every tracking call (automatic and manual) quietly does nothing
 discards the events that still wait to be sent; a request already on its way is not called back.
 Other open tabs of the same origin follow at once when `localStorage` is available. The decision
 survives reloads and covers your subdomains, see
-[below](#consent-now-follows-the-visitor-across-your-subdomains); a tab already open on another
-subdomain follows on its next page load.
+[below](#consent-now-follows-the-visitor-across-your-subdomains). A tab already open on another
+subdomain reads the stored choice before it next sends: it follows an opt-out, and a later opt-in if
+it took that opt-out over.
 
 > **Do not call `optOut()` and then `optIn()` on every page load.** Each `optOut()` discards the
 > events that still wait, also those an earlier page could not send yet. Call `optOut()` only when
@@ -336,6 +337,11 @@ asked"_ — so your banner shows again — clear the decision:
 window.intempt.clearConsent(); // forget the stored decision entirely
 window.intempt.hasExplicitlyOptedIn(); // -> true only after an explicit optIn()
 ```
+
+`clearConsent()` clears the cookie and the `localStorage` of the origin that calls it. Another
+subdomain can still hold an older opt-out in its own `localStorage`. A page or open tab there then
+opts out again and writes the cookie for every subdomain, because a cleared cookie looks the same
+as an expired one.
 
 `hasExplicitlyOptedIn()` is **not** the inverse of `isUserOptIn()`. Tracking is on by
 default, so a visitor who has never been asked reports `isUserOptIn() === true` and
