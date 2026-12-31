@@ -1,11 +1,13 @@
 import { authorizationHeader } from '../../../modification/shared/sourceAuth.ts';
 import { IntemptConfig } from '../../types/intemptJs.types.ts';
 import {
+  DO_NOT_TRACK_COOKIE,
   DO_NOT_TRACK_KEY,
   loadDoNotTrack,
   loadStoredConsent,
   persistDoNotTrack,
 } from '../../../shared/consentState.ts';
+import { readConsentCookie } from '../../../shared/privacy/consentCookie.ts';
 import { shouldSuppressForBrowserSignal } from '../../../shared/privacy/doNotTrackSignals.ts';
 import { hasOptedOut } from '../../../shared/privacy/gdpr.ts';
 import { createLogger } from '../../../shared/logger/logger.ts';
@@ -51,6 +53,9 @@ export class AutoTrackerConsent {
   private readonly _api: string;
 
   private _doNotTrack: boolean = loadDoNotTrack();
+
+  /** The opt-out was taken over from the store, so a stored opt-in ends it too. */
+  private _followedOptOut = false;
 
   /**
    * DNT/GPC, read once at construction.
@@ -106,6 +111,7 @@ export class AutoTrackerConsent {
     // the visitor's stored consent and cannot be cleared by `optIn()` — see the
     // note on `_browserSignalSuppressed`.
     this._doNotTrack = value;
+    this._followedOptOut = false;
     persistDoNotTrack(value);
   }
 
@@ -129,9 +135,23 @@ export class AutoTrackerConsent {
     if (event.persisted) this._followStored();
   };
 
+  /**
+   * Follow a choice that no event announced: another subdomain, or another tab with localStorage
+   * full, writes the cookie only. An opt-in is followed only after a followed opt-out, so a choice
+   * made in this tab wins. A cleared decision changes nothing.
+   */
+  followStoredChoice(): void {
+    if (this._doNotTrack && !this._followedOptOut) return;
+    // Only the cookie says opted in again: this origin's localStorage may hold an old choice.
+    if (this._doNotTrack && readConsentCookie(DO_NOT_TRACK_COOKIE) !== '0')
+      return;
+    if (loadStoredConsent() === !this._doNotTrack) this._followStored();
+  }
+
   private _followStored(withdrawn = false): void {
     const before = this._doNotTrack;
     this._doNotTrack = loadStoredConsent() ?? before;
+    if (!before && this._doNotTrack) this._followedOptOut = true;
     if (!before && (withdrawn || this._doNotTrack)) this._onOptOut();
   }
 
@@ -153,6 +173,7 @@ export class AutoTrackerConsent {
    */
   forgetConsentDecision(): void {
     this._doNotTrack = false;
+    this._followedOptOut = false;
   }
 
   /** Records whose send never reached the server, oldest first. */

@@ -220,6 +220,58 @@ describe('optOut() in another tab', () => {
     expect(here.hasOptedOut()).toBe(true);
   });
 
+  it('sends nothing refused earlier when full storage hides the opt-out there', async () => {
+    const { here, there } = await twoTabs();
+    answer = async () => ({ ...(await ok()), ok: false, status: 503 });
+    track(here, 'Queued 1');
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(sent()).toContain('Queued 1');
+    // Only the cookie can be written, so no storage event reaches this tab.
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    there.optOut();
+    bodies = [];
+    answer = ok;
+    await vi.advanceTimersByTimeAsync(10 * FLUSH_MS);
+    expect(sent()).toEqual([]);
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
+  const otherSubdomain = async (value: '0' | '1') => {
+    document.cookie = `intempt_do_not_track=${value}; path=/`;
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+  };
+
+  it('follows the opt-in again when no event announced either choice', async () => {
+    const here = await startedSdk();
+    await otherSubdomain('1');
+    expect(here.hasOptedOut()).toBe(true);
+
+    await otherSubdomain('0');
+    expect(here.hasOptedOut()).toBe(false);
+    track(here, 'After');
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(sent()).toEqual(['After']);
+  });
+
+  it('keeps an opt-out made in this tab over a stored opt-in', async () => {
+    const here = await startedSdk();
+    await otherSubdomain('1');
+    here.optOut();
+    await otherSubdomain('0');
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
+  it('stays opted out when the cookie disappears and localStorage holds an old opt-in', async () => {
+    localStorage.setItem('intempt_do_not_track', 'false');
+    const here = await startedSdk();
+    await otherSubdomain('1');
+    document.cookie = 'intempt_do_not_track=; path=/; max-age=0';
+    await vi.advanceTimersByTimeAsync(FLUSH_MS);
+    expect(here.hasOptedOut()).toBe(true);
+  });
+
   it('discards what waits here when the opt-in follows at once', async () => {
     const { here, there, tell } = await twoTabs();
     track(here, 'Queued 1');
