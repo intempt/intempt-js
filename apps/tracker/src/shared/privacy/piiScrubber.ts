@@ -122,6 +122,47 @@ const ALWAYS_EXEMPT_KEYS: readonly string[] = [
 ];
 
 /**
+ * The ids `identify()` and `group()` put on an event record. They are the key of the
+ * person or account: masked, every email id would become the same one, and `/handshake`,
+ * `/expose` and feeds send them as given. Kept on the record only — the same key inside
+ * `data` or attributes is ordinary customer text.
+ */
+const RECORD_ID_KEYS = ['userId', 'accountId'] as const;
+
+/**
+ * The attributes ingest identifies a person by, whether or not one is the primary. The
+ * redaction text in one of them would join everybody who was masked into one person.
+ */
+const IDENTIFIER_ATTRIBUTE_KEY = /^(email|phone(_?[nN]umber)?)$/;
+
+type EventRecord = Record<string, unknown> & {
+  userAttributes?: Record<string, unknown>;
+};
+
+/** Restores the record ids and leaves out the identifier attributes that were masked. */
+function keepIdentities(original: unknown, scrubbed: unknown): void {
+  const records = (original as { payload?: unknown } | null)?.payload;
+  if (!Array.isArray(records)) return;
+
+  records.forEach((record: EventRecord | null, index) => {
+    const target = (scrubbed as { payload: EventRecord[] }).payload[index];
+    for (const key of RECORD_ID_KEYS) {
+      if (record?.[key] !== undefined) target![key] = record[key];
+    }
+    const sent = target!.userAttributes;
+    for (const key in sent) {
+      // As text: a nested object is rebuilt by the scrub, which is not masking.
+      if (
+        IDENTIFIER_ATTRIBUTE_KEY.test(key) &&
+        '' + sent[key] !== '' + record!.userAttributes![key]
+      ) {
+        delete sent[key];
+      }
+    }
+  });
+}
+
+/**
  * Field names redacted by name. Kept short and unambiguous on purpose — a name
  * like `user` or `contact` is far too common to redact blind, and the pattern
  * rules cover its contents anyway.
@@ -353,7 +394,9 @@ export function createPiiScrubber(
 
   return (<T>(payload: T): T => {
     try {
-      return scrub(payload, 0) as T;
+      const scrubbed = scrub(payload, 0);
+      keepIdentities(payload, scrubbed);
+      return scrubbed as T;
     } catch (error) {
       options.onFailure?.(
         'PII scrubbing failed; payload sent unmodified',

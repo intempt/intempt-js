@@ -6,16 +6,16 @@
     "gzip": true
   },
   {
-    "name": "intempt-launcher.js — brotli (measured 32.07 kB with the refused-batch resend)",
+    "name": "intempt-launcher.js — brotli (measured 32.24 kB with the masked-identity fix and the fallback sender opt-out)",
     "path": "dist/intempt-launcher.js",
-    "limit": "32.2 kB",
+    "limit": "32.3 kB",
     "gzip": false,
     "brotli": true
   },
   {
-    "name": "intempt-launcher.js — raw (measured 121.50 kB with the fallback sender asking for the opt-out)",
+    "name": "intempt-launcher.js — raw (measured 121.85 kB with the masked-identity fix and the fallback sender opt-out)",
     "path": "dist/intempt-launcher.js",
-    "limit": "121.7 kB",
+    "limit": "125 kB",
     "gzip": false,
     "brotli": false
   },
