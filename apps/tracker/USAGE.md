@@ -338,6 +338,11 @@ window.intempt.clearConsent(); // forget the stored decision entirely
 window.intempt.hasExplicitlyOptedIn(); // -> true only after an explicit optIn()
 ```
 
+`clearConsent()` clears the cookie and the `localStorage` of the origin that calls it. Another
+subdomain can still hold an older opt-out in its own `localStorage`. A page or open tab there then
+opts out again and writes the cookie for every subdomain, because a cleared cookie looks the same
+as an expired one.
+
 `hasExplicitlyOptedIn()` is **not** the inverse of `isUserOptIn()`. Tracking is on by
 default, so a visitor who has never been asked reports `isUserOptIn() === true` and
 `hasExplicitlyOptedIn() === false`. That third state is what tells your banner whether

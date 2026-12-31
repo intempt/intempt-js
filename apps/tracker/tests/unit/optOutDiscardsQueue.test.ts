@@ -272,19 +272,13 @@ describe('optOut() in another tab', () => {
     expect(here.hasOptedOut()).toBe(true);
   });
 
-  it('changes nothing when the decision is cleared and localStorage holds an old opt-out', async () => {
+  it('follows an old stored opt-out when the cookie is gone', async () => {
     localStorage.setItem('intempt_do_not_track', 'true');
     document.cookie = 'intempt_do_not_track=0; path=/';
     const here = await startedSdk();
     document.cookie = 'intempt_do_not_track=; path=/; max-age=0';
     await vi.advanceTimersByTimeAsync(FLUSH_MS);
-    const back = new Event('pageshow') as PageTransitionEvent;
-    Object.defineProperty(back, 'persisted', { value: true });
-    window.dispatchEvent(back);
-    expect(here.hasOptedOut()).toBe(false);
-    track(here, 'After');
-    await vi.advanceTimersByTimeAsync(FLUSH_MS);
-    expect(sent()).toEqual(['After']);
+    expect(here.hasOptedOut()).toBe(true);
   });
 
   it('discards what waits here when the opt-in follows at once', async () => {

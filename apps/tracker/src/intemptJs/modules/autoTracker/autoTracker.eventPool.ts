@@ -179,8 +179,7 @@ export class AutoTrackerEventPool {
    * the 64 KiB budget) and puts back whichever chunks failed transiently.
    */
   async flush(unloading = false): Promise<void> {
-    // A followed opt-out clears the pool from inside this call.
-    if (this._pool.length === 0 || this._optedOut()) return;
+    if (this._pool.length === 0) return;
     const waitLeftMS = this._waitUntil - Date.now();
     if (!unloading && waitLeftMS > 0) {
       this._armRetry(waitLeftMS);
@@ -219,7 +218,7 @@ export class AutoTrackerEventPool {
     }
 
     for (let i = 0; i < chunks.length; i++) {
-      if (this._optedOut() || clears !== this._clears) return;
+      if (clears !== this._clears) return;
       try {
         await this._post(chunks[i]);
       } catch (error) {
@@ -333,6 +332,9 @@ export class AutoTrackerEventPool {
 
   /** One POST. Throws on a thrown fetch or a non-OK response. `fetch` is issued before the first await. */
   private async _post(events: PooledEvent[], keepalive = true): Promise<void> {
+    // Before every request. A followed opt-out clears the pool from inside this call.
+    if (this._optedOut()) return;
+
     /**
      * Make deep copy of the eventPool
      * */

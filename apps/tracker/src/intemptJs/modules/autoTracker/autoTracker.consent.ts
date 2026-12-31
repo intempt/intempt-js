@@ -57,9 +57,6 @@ export class AutoTrackerConsent {
   /** The opt-out was taken over from the store, so a stored opt-in ends it too. */
   private _followedOptOut = false;
 
-  /** A consent cookie was there, so a missing one means the decision was cleared. */
-  private _sawCookie = false;
-
   /**
    * DNT/GPC, read once at construction.
    *
@@ -85,7 +82,6 @@ export class AutoTrackerConsent {
   ) {
     this._config = config;
     this._api = api;
-    this._decisionCleared();
 
     this._browserSignalSuppressed = shouldSuppressForBrowserSignal(
       config.ignore_dnt,
@@ -117,7 +113,6 @@ export class AutoTrackerConsent {
     this._doNotTrack = value;
     this._followedOptOut = false;
     persistDoNotTrack(value);
-    this._decisionCleared();
   }
 
   listen(): void {
@@ -143,11 +138,10 @@ export class AutoTrackerConsent {
   /**
    * Follow a choice that no event announced: another subdomain, or another tab with localStorage
    * full, writes the cookie only. An opt-in is followed only after a followed opt-out, so a choice
-   * made in this tab wins. A cleared decision changes nothing.
+   * made in this tab wins. A missing cookie may be cleared or expired, so localStorage then counts:
+   * an old opt-out there opts the tab out.
    */
   followStoredChoice(): void {
-    // Asked first: what localStorage still holds is older than the cleared decision.
-    if (this._decisionCleared()) return;
     if (this._doNotTrack && !this._followedOptOut) return;
     // Only the cookie says opted in again: this origin's localStorage may hold an old choice.
     if (this._doNotTrack && readConsentCookie(DO_NOT_TRACK_COOKIE) !== '0')
@@ -156,18 +150,10 @@ export class AutoTrackerConsent {
   }
 
   private _followStored(withdrawn = false): void {
-    // `withdrawn` is a write another tab made just now, not an old value.
-    if (!withdrawn && this._decisionCleared()) return;
     const before = this._doNotTrack;
     this._doNotTrack = loadStoredConsent() ?? before;
     if (!before && this._doNotTrack) this._followedOptOut = true;
     if (!before && (withdrawn || this._doNotTrack)) this._onOptOut();
-  }
-
-  private _decisionCleared(): boolean {
-    if (readConsentCookie(DO_NOT_TRACK_COOKIE) === null) return this._sawCookie;
-    this._sawCookie = true;
-    return false;
   }
 
   get storedOptOut(): boolean {
