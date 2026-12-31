@@ -133,13 +133,7 @@ const RECORD_ID_KEYS = ['userId', 'accountId'] as const;
  * The attributes ingest identifies a person by, whether or not one is the primary. The
  * redaction text in one of them would join everybody who was masked into one person.
  */
-const IDENTIFIER_ATTRIBUTE_KEYS = [
-  'email',
-  'phone',
-  'phone_number',
-  'phonenumber',
-  'phoneNumber',
-] as const;
+const IDENTIFIER_ATTRIBUTE_KEY = /^(email|phone(_?[nN]umber)?)$/;
 
 type EventRecord = Record<string, unknown> & {
   userAttributes?: Record<string, unknown>;
@@ -155,10 +149,14 @@ function keepIdentities(original: unknown, scrubbed: unknown): void {
     for (const key of RECORD_ID_KEYS) {
       if (record?.[key] !== undefined) target![key] = record[key];
     }
-    for (const key of IDENTIFIER_ATTRIBUTE_KEYS) {
-      const sent = target?.userAttributes?.[key];
-      if (typeof sent === 'string' && sent !== record?.userAttributes?.[key]) {
-        delete target!.userAttributes![key];
+    const sent = target!.userAttributes;
+    for (const key in sent) {
+      // As text: a nested object is rebuilt by the scrub, which is not masking.
+      if (
+        IDENTIFIER_ATTRIBUTE_KEY.test(key) &&
+        '' + sent[key] !== '' + record!.userAttributes![key]
+      ) {
+        delete sent[key];
       }
     }
   });
