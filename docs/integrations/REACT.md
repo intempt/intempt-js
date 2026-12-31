@@ -191,7 +191,7 @@ export function useConsent() {
 ```
 
 The decision is kept in a cookie at the registrable domain, so it covers your subdomains. An opt-out on
-`www.example.com` also holds on `shop.example.com` from its next page load.
+`www.example.com` also holds on `shop.example.com`, in an open tab before it next sends.
 
 ## 7. Events from components
 

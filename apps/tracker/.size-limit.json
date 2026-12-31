@@ -1,8 +1,8 @@
 [
   {
-    "name": "intempt-launcher.js — gzip (page-start launcher: tracker + hide stub; pinned ~2% over measured 35.95 kB)",
+    "name": "intempt-launcher.js — gzip (page-start launcher: tracker + hide stub; measured 36.71 kB with the fallback sender asking for the opt-out)",
     "path": "dist/intempt-launcher.js",
-    "limit": "36.7 kB",
+    "limit": "36.8 kB",
     "gzip": true
   },
   {
@@ -13,7 +13,7 @@
     "brotli": true
   },
   {
-    "name": "intempt-launcher.js — raw (measured 121.79 kB with the masked-identity fix)",
+    "name": "intempt-launcher.js — raw (measured 121.85 kB with the masked-identity fix and the fallback sender opt-out)",
     "path": "dist/intempt-launcher.js",
     "limit": "125 kB",
     "gzip": false,

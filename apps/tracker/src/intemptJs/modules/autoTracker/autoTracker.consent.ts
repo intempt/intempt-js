@@ -138,7 +138,8 @@ export class AutoTrackerConsent {
   /**
    * Follow a choice that no event announced: another subdomain, or another tab with localStorage
    * full, writes the cookie only. An opt-in is followed only after a followed opt-out, so a choice
-   * made in this tab wins. A cleared decision changes nothing.
+   * made in this tab wins. A missing cookie may be cleared or expired, so localStorage then counts:
+   * an old opt-out there opts the tab out.
    */
   followStoredChoice(): void {
     if (this._doNotTrack && !this._followedOptOut) return;

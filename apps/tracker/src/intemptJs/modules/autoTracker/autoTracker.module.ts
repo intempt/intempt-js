@@ -247,19 +247,24 @@ export class AutoTrackerModule {
     this._config = { ...intemptConfig };
     this._api = api;
     this._autocapture = enabledAutocaptureFamilies(intemptConfig.autocapture);
+    // Asked before every send, by both senders.
+    const optedOut = () => {
+      this._consent.followStoredChoice();
+      return !this.isUserOptIn();
+    };
     this._transport = new AutoTrackerTransport(
       this._config,
       this._api,
-      // Asked before every send.
-      () => {
-        this._consent.followStoredChoice();
-        return !this.isUserOptIn();
-      },
+      optedOut,
     );
     this._consent = new AutoTrackerConsent(this._config, this._api, () =>
       this._withdraw(),
     );
-    this._eventPool = new AutoTrackerEventPool(this._config, this._api);
+    this._eventPool = new AutoTrackerEventPool(
+      this._config,
+      this._api,
+      optedOut,
+    );
 
     // D-2: constructing a new instance retires whichever one is currently
     // live, so two never end up listening on the same document/window at

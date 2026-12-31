@@ -112,7 +112,11 @@ export class AutoTrackerEventPool {
   private _clears = 0;
   private _retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(config: IntemptConfig, api: string) {
+  constructor(
+    config: IntemptConfig,
+    api: string,
+    private readonly _optedOut: () => boolean = () => false,
+  ) {
     this._config = config;
     this._api = api;
   }
@@ -328,6 +332,9 @@ export class AutoTrackerEventPool {
 
   /** One POST. Throws on a thrown fetch or a non-OK response. `fetch` is issued before the first await. */
   private async _post(events: PooledEvent[], keepalive = true): Promise<void> {
+    // Before every request. A followed opt-out clears the pool from inside this call.
+    if (this._optedOut()) return;
+
     /**
      * Make deep copy of the eventPool
      * */
