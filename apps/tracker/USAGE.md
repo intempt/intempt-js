@@ -407,6 +407,15 @@ payloads only:
 > phone numbers are matched, but a bare digit run like `4155552671` is not, because that
 > shape is indistinguishable from an order number.
 >
+> A masked `email` or phone attribute (`phone`, `phone_number`, `phonenumber`,
+> `phoneNumber`) in `userAttributes` is left out of the event, not sent as the redaction
+> text: these attributes identify a person, and one shared text would merge everybody.
+> Other masked values are sent as the redaction text.
+>
+> The `userId` given to `identify()` and the `accountId` given to `group()` are **not**
+> masked, also when they are email addresses: they are what tells one person or account
+> from another. If an address must not leave the browser, use a different id.
+>
 > Records created by `consent()` are **never** scrubbed — the email in a consent record
 > is the proof of consent.
 
