@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 8.2.0 — 2027-01-01
+
+### Added
+
+- `search()` searches the shop's products and returns a Promise. It resolves to `null` without consent and on any failure. The first page of a query is recorded as one Searched event.
 
 ### Changed
 
