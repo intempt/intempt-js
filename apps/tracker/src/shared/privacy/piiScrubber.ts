@@ -129,16 +129,37 @@ const ALWAYS_EXEMPT_KEYS: readonly string[] = [
  */
 const RECORD_ID_KEYS = ['userId', 'accountId'] as const;
 
-function keepRecordIds(original: unknown, scrubbed: unknown): void {
+/**
+ * The attributes ingest identifies a person by, whether or not one is the primary. The
+ * redaction text in one of them would join everybody who was masked into one person.
+ */
+const IDENTIFIER_ATTRIBUTE_KEYS = [
+  'email',
+  'phone',
+  'phone_number',
+  'phonenumber',
+  'phoneNumber',
+] as const;
+
+type EventRecord = Record<string, unknown> & {
+  userAttributes?: Record<string, unknown>;
+};
+
+/** Restores the record ids and leaves out the identifier attributes that were masked. */
+function keepIdentities(original: unknown, scrubbed: unknown): void {
   const records = (original as { payload?: unknown } | null)?.payload;
   if (!Array.isArray(records)) return;
 
-  records.forEach((record: Record<string, unknown> | null, index) => {
-    const target = (scrubbed as { payload: Record<string, unknown>[] }).payload[
-      index
-    ];
+  records.forEach((record: EventRecord | null, index) => {
+    const target = (scrubbed as { payload: EventRecord[] }).payload[index];
     for (const key of RECORD_ID_KEYS) {
       if (record?.[key] !== undefined) target![key] = record[key];
+    }
+    for (const key of IDENTIFIER_ATTRIBUTE_KEYS) {
+      const sent = target?.userAttributes?.[key];
+      if (typeof sent === 'string' && sent !== record?.userAttributes?.[key]) {
+        delete target!.userAttributes![key];
+      }
     }
   });
 }
@@ -376,7 +397,7 @@ export function createPiiScrubber(
   return (<T>(payload: T): T => {
     try {
       const scrubbed = scrub(payload, 0);
-      keepRecordIds(payload, scrubbed);
+      keepIdentities(payload, scrubbed);
       return scrubbed as T;
     } catch (error) {
       options.onFailure?.(

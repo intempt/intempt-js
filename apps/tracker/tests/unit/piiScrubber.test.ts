@@ -574,7 +574,7 @@ describe('user and account ids that are email addresses (INT-10829)', () => {
 
       expect(sent.payload[0]).toMatchObject({
         userId,
-        userAttributes: { email: DEFAULT_REDACTION },
+        userAttributes: {},
         data: {
           userId: DEFAULT_REDACTION,
           note: `mail ${DEFAULT_REDACTION}`,
@@ -595,6 +595,45 @@ describe('user and account ids that are email addresses (INT-10829)', () => {
     expect(sent.payload[0]).toMatchObject({
       accountId: 'acct@example.com',
       accountAttributes: { billing: DEFAULT_REDACTION },
+    });
+  });
+});
+
+describe('a masked email or phone attribute is left out (INT-10829)', () => {
+  const ids = { profileId: 'p', sessionId: 's', pageId: 'g', userId: 'u1' };
+
+  const sentAttributes = (
+    scrubber: ReturnType<typeof createPiiScrubber>,
+    userAttributes: Record<string, unknown>,
+  ) =>
+    scrubber(new IdentifyModel({ ...ids, userAttributes })).payload[0]!
+      .userAttributes;
+
+  it('leaves out email and phone, by name or by pattern', () => {
+    expect(
+      sentAttributes(scrub, {
+        email: 'a@example.com',
+        phone: '4155552671',
+        phonenumber: '4155552671',
+        phoneNumber: '4155552671',
+        phone_number: '+1 415 555 2671',
+        password: 'x',
+        plan: 'pro',
+      }),
+    ).toStrictEqual({ password: DEFAULT_REDACTION, plan: 'pro' });
+  });
+
+  it('leaves them out with a custom redaction text too', () => {
+    const custom = createPiiScrubber({ enabled: true, redaction: '***' });
+
+    expect(sentAttributes(custom, { email: 'a@example.com' })).toStrictEqual(
+      {},
+    );
+  });
+
+  it('keeps a phone_number that no rule masks', () => {
+    expect(sentAttributes(scrub, { phone_number: '12' })).toStrictEqual({
+      phone_number: '12',
     });
   });
 });
