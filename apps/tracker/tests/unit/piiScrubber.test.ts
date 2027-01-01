@@ -650,4 +650,45 @@ describe('INT-10829: search text and the other free-text gaps', () => {
   ])('masks a %%40 address in %s', (value, sent) => {
     expect(scrub({ note: value })).toEqual({ note: sent });
   });
+
+  it('masks name, source, type and action inside data and attributes', () => {
+    const inside = {
+      name: 'a@x.test',
+      source: 'a@x.test',
+      type: 'a@x.test',
+      action: 'a@x.test',
+      eventId: 'a@x.test',
+    };
+    const masked = {
+      name: DEFAULT_REDACTION,
+      source: DEFAULT_REDACTION,
+      type: DEFAULT_REDACTION,
+      action: DEFAULT_REDACTION,
+      eventId: 'a@x.test',
+    };
+
+    const sent = scrub({
+      name: 'a@x.test',
+      payload: [
+        {
+          type: 'a@x.test',
+          data: inside,
+          userAttributes: inside,
+          accountAttributes: { nested: inside },
+        },
+      ],
+    });
+
+    expect(sent).toEqual({
+      name: 'a@x.test',
+      payload: [
+        {
+          type: 'a@x.test',
+          data: masked,
+          userAttributes: masked,
+          accountAttributes: { nested: masked },
+        },
+      ],
+    });
+  });
 });

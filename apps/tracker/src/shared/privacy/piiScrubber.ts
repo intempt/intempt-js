@@ -113,13 +113,23 @@ const ALWAYS_EXEMPT_KEYS: readonly string[] = [
   'pageid',
   'sourceid',
   'eventid',
+  'timestamp',
+  'validuntil',
+];
+
+/** Exempt on the event and its records only: inside {@link VISITOR_DATA_KEYS} they are the site's text. */
+const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'type',
   'name',
   'action',
   'source',
-  'timestamp',
-  'validuntil',
-];
+]);
+
+const VISITOR_DATA_KEYS: ReadonlySet<string> = new Set([
+  'data',
+  'userattributes',
+  'accountattributes',
+]);
 
 /**
  * The ids `identify()` and `group()` put on an event record. They are the key of the
@@ -334,7 +344,7 @@ export function createPiiScrubber(
     return result;
   }
 
-  function scrub(value: unknown, depth: number): unknown {
+  function scrub(value: unknown, depth: number, inData = false): unknown {
     if (depth > MAX_DEPTH) {
       return value;
     }
@@ -344,7 +354,7 @@ export function createPiiScrubber(
     }
 
     if (Array.isArray(value)) {
-      return value.map((entry) => scrub(entry, depth + 1));
+      return value.map((entry) => scrub(entry, depth + 1, inData));
     }
 
     // Only plain-ish objects are walked. Dates, RegExps and class instances are
@@ -365,7 +375,12 @@ export function createPiiScrubber(
 
         const normalized = key.toLowerCase();
 
-        if (exemptKeys.has(normalized)) {
+        const within = inData || VISITOR_DATA_KEYS.has(normalized);
+
+        if (
+          exemptKeys.has(normalized) ||
+          (!inData && ENVELOPE_KEYS.has(normalized))
+        ) {
           output[key] = source[key];
           continue;
         }
@@ -377,14 +392,14 @@ export function createPiiScrubber(
           const current = source[key];
           output[key] =
             current !== null && typeof current === 'object'
-              ? scrub(current, depth + 1)
+              ? scrub(current, depth + 1, within)
               : current === undefined
                 ? current
                 : redaction;
           continue;
         }
 
-        output[key] = scrub(source[key], depth + 1);
+        output[key] = scrub(source[key], depth + 1, within);
       }
 
       return output;
