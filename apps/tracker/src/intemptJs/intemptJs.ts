@@ -42,6 +42,10 @@ import {
 import { EnvConfig } from '../shared/envConfig.ts';
 import { SDK_VERSION } from '../shared/version.ts';
 import { resolveIngestBaseUrl } from '../shared/privacy/dataResidency.ts';
+import {
+  emptySearchResult,
+  maskSearchParams,
+} from '../shared/privacy/searchMasking.ts';
 import { clearOptInOut, hasOptedIn } from '../shared/privacy/gdpr.ts';
 import { configureLogger, createLogger } from '../shared/logger/logger.ts';
 import { MetricsSnapshot } from '../shared/logger/metrics.ts';
@@ -770,22 +774,29 @@ export class IntemptJs extends IntemptJsGuard {
     if (!this.isUserOptIn()) return null;
 
     try {
-      const response = await fetch(
-        buildRouteUrl(this._api, '/catalog/search'),
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: authorizationHeader(this._config.token),
+      const body = maskSearchParams(this._config.piiScrubbing, params);
+      let result: SearchResult;
+      if (body === null) {
+        log.warn('search text held only personal data; not sent');
+        result = emptySearchResult(params);
+      } else {
+        const response = await fetch(
+          buildRouteUrl(this._api, '/catalog/search'),
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: authorizationHeader(this._config.token),
+            },
+            body: JSON.stringify(body),
           },
-          body: JSON.stringify(params),
-        },
-      );
-      if (!response?.ok) {
-        log.warn('search failed', { status: response?.status });
-        return null;
+        );
+        if (!response?.ok) {
+          log.warn('search failed', { status: response?.status });
+          return null;
+        }
+        result = (await response.json()) as SearchResult;
       }
-      const result = (await response.json()) as SearchResult;
       if (params.query?.trim() && !params.offset) {
         this.track({
           eventTitle: 'Searched',

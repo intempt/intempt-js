@@ -392,7 +392,7 @@ search-engine render triggers — add `&allow_bots=1` to the script URL:
 ### Redacting PII before it leaves the browser
 
 Off by default. Add `&pii_scrubbing=1` to the script URL and the SDK redacts, in event
-payloads only:
+payloads and catalog searches (see below):
 
 - values of obviously sensitive field names (`email`, `phone`, `password`, `ssn`,
   `cardNumber`, `cvv`, `dob`, and similar);
@@ -423,11 +423,17 @@ payloads only:
 > masked, also when they are email addresses: they are what tells one person or account
 > from another. If an address must not leave the browser, use a different id.
 >
+> In `search()` only **email addresses** are masked. Phone and card numbers typed into a search
+> are sent readable, because barcodes and SKUs look like them and are looked up exactly. An
+> address is removed from `query` and `like.text`, and replaced by the redaction text in filter
+> values. If nothing is left of the search text, no request is sent and the result is empty.
+> Image addresses and product ids are not masked.
+>
 > Records created by `consent()` are **never** scrubbed — the email in a consent record
 > is the proof of consent.
 
 This is a different mechanism from `doNotCapture` above: `doNotCapture` hides one
-element's on-screen text, while PII scrubbing filters every outbound payload.
+element's on-screen text, while PII scrubbing filters event payloads and catalog searches.
 
 ### Server-side geolocation
 
@@ -524,6 +530,8 @@ if (result) renderProducts(result.products, result.facets, result.count);
   `op` is `is`, `in`, `contains`, `gte`, `lte`, `has_any`, `has_all`, `empty` or `not_empty`.
 - `like: { text }`, `like: { productId, by: 'text' | 'photo' }` or `like: { imageUrl }` instead of a
   `query` orders products by how alike they are; filters still apply.
+- With [PII masking](#redacting-pii-before-it-leaves-the-browser) on, email addresses are kept out
+  of the search request.
 - Search while the shopper types: wait at least 250 ms after the last key, and drop an answer that
   is older than the last question.
 

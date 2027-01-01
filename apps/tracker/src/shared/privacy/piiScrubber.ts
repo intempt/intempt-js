@@ -292,6 +292,15 @@ const UNSAFE_KEYS: ReadonlySet<string> = new Set([
   'prototype',
 ]);
 
+/** The `piiScrubbing` setting as options: an object switches masking on unless it says otherwise. */
+export function piiOptions(
+  setting: boolean | PiiScrubberOptions | undefined,
+): PiiScrubberOptions {
+  return typeof setting === 'object'
+    ? { ...setting, enabled: setting.enabled !== false }
+    : { enabled: setting === true };
+}
+
 /**
  * Build a scrubber. When `enabled` is not `true` the returned function is the
  * identity function — the disabled path costs one closure call and no traversal,
