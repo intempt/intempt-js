@@ -6,6 +6,7 @@
 
 - With PII masking on, an email address written with `%40` (as in a page URL) was not masked. The encoded text in front of it is masked with it (INT-10829).
 - With PII masking on, properties and attributes called `name`, `source`, `type` or `action` were never masked (INT-10829).
+- With PII masking on and a custom redaction text, a masked attribute in `userAttributes` was sent as that text. Used as the primary attribute, it merged unrelated visitors. Masked attributes are now left out in this setup (INT-10829).
 
 ## 8.2.0 — 2027-01-01
 

@@ -416,7 +416,8 @@ payloads only:
 > A masked `email` or phone attribute (`phone`, `phone_number`, `phonenumber`,
 > `phoneNumber`) in `userAttributes` is left out of the event, not sent as the redaction
 > text: these attributes identify a person, and one shared text would merge everybody.
-> Other masked values are sent as the redaction text.
+> Other masked values are sent as the redaction text. With a custom redaction text, every
+> masked attribute is left out.
 >
 > The `userId` given to `identify()` and the `accountId` given to `group()` are **not**
 > masked, also when they are email addresses: they are what tells one person or account

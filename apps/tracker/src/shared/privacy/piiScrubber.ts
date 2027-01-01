@@ -149,8 +149,16 @@ type EventRecord = Record<string, unknown> & {
   userAttributes?: Record<string, unknown>;
 };
 
-/** Restores the record ids and leaves out the identifier attributes that were masked. */
-function keepIdentities(original: unknown, scrubbed: unknown): void {
+/**
+ * Restores the record ids and leaves out the identifier attributes that were masked.
+ * Ingest only recognises the default redaction text, and any attribute can be the
+ * primary one: with another text every masked attribute is left out.
+ */
+function keepIdentities(
+  original: unknown,
+  scrubbed: unknown,
+  customRedaction: boolean,
+): void {
   const records = (original as { payload?: unknown } | null)?.payload;
   if (!Array.isArray(records)) return;
 
@@ -161,10 +169,11 @@ function keepIdentities(original: unknown, scrubbed: unknown): void {
     }
     const sent = target!.userAttributes;
     for (const key in sent) {
-      // As text: a nested object is rebuilt by the scrub, which is not masking.
+      // As JSON: a nested object is rebuilt by the scrub, which is not masking.
       if (
-        IDENTIFIER_ATTRIBUTE_KEY.test(key) &&
-        '' + sent[key] !== '' + record!.userAttributes![key]
+        (customRedaction || IDENTIFIER_ATTRIBUTE_KEY.test(key)) &&
+        JSON.stringify(sent[key]) !==
+          JSON.stringify(record!.userAttributes![key])
       ) {
         delete sent[key];
       }
@@ -411,7 +420,7 @@ export function createPiiScrubber(
   return (<T>(payload: T): T => {
     try {
       const scrubbed = scrub(payload, 0);
-      keepIdentities(payload, scrubbed);
+      keepIdentities(payload, scrubbed, redaction !== DEFAULT_REDACTION);
       return scrubbed as T;
     } catch (error) {
       options.onFailure?.(

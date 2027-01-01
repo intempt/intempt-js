@@ -691,4 +691,35 @@ describe('INT-10829: search text and the other free-text gaps', () => {
       ],
     });
   });
+
+  it('drops a masked custom attribute when the redaction text is custom', () => {
+    const custom = createPiiScrubber({ enabled: true, redaction: '***' });
+    const attributes = {
+      contact: 'a@x.test',
+      nested: { contact: 'a@x.test' },
+      list: ['a@x.test'],
+      plan: 'pro',
+      kept: { plan: 'pro' },
+    };
+    const model = () =>
+      new IdentifyModel({
+        profileId: 'p',
+        sessionId: 's',
+        pageId: 'g',
+        userId: 'u1',
+        userAttributes: attributes,
+      });
+
+    expect(custom(model()).payload[0]!.userAttributes).toStrictEqual({
+      plan: 'pro',
+      kept: { plan: 'pro' },
+    });
+    expect(scrub(model()).payload[0]!.userAttributes).toStrictEqual({
+      contact: DEFAULT_REDACTION,
+      nested: { contact: DEFAULT_REDACTION },
+      list: [DEFAULT_REDACTION],
+      plan: 'pro',
+      kept: { plan: 'pro' },
+    });
+  });
 });
