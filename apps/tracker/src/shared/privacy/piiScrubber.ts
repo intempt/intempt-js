@@ -113,13 +113,23 @@ const ALWAYS_EXEMPT_KEYS: readonly string[] = [
   'pageid',
   'sourceid',
   'eventid',
+  'timestamp',
+  'validuntil',
+];
+
+/** Exempt on the event and its records only: inside {@link VISITOR_DATA_KEYS} they are the site's text. */
+const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'type',
   'name',
   'action',
   'source',
-  'timestamp',
-  'validuntil',
-];
+]);
+
+const VISITOR_DATA_KEYS: ReadonlySet<string> = new Set([
+  'data',
+  'userattributes',
+  'accountattributes',
+]);
 
 /**
  * The ids `identify()` and `group()` put on an event record. They are the key of the
@@ -139,8 +149,16 @@ type EventRecord = Record<string, unknown> & {
   userAttributes?: Record<string, unknown>;
 };
 
-/** Restores the record ids and leaves out the identifier attributes that were masked. */
-function keepIdentities(original: unknown, scrubbed: unknown): void {
+/**
+ * Restores the record ids and leaves out the identifier attributes that were masked.
+ * Ingest only recognises the default redaction text, and any attribute can be the
+ * primary one: with another text every masked attribute is left out.
+ */
+function keepIdentities(
+  original: unknown,
+  scrubbed: unknown,
+  customRedaction: boolean,
+): void {
   const records = (original as { payload?: unknown } | null)?.payload;
   if (!Array.isArray(records)) return;
 
@@ -151,10 +169,11 @@ function keepIdentities(original: unknown, scrubbed: unknown): void {
     }
     const sent = target!.userAttributes;
     for (const key in sent) {
-      // As text: a nested object is rebuilt by the scrub, which is not masking.
+      // As JSON: a nested object is rebuilt by the scrub, which is not masking.
       if (
-        IDENTIFIER_ATTRIBUTE_KEY.test(key) &&
-        '' + sent[key] !== '' + record!.userAttributes![key]
+        (customRedaction || IDENTIFIER_ATTRIBUTE_KEY.test(key)) &&
+        JSON.stringify(sent[key]) !==
+          JSON.stringify(record!.userAttributes![key])
       ) {
         delete sent[key];
       }
@@ -232,7 +251,8 @@ export const DEFAULT_PII_PATTERNS: readonly PiiPattern[] = [
     // over-narrow email rule is the classic way a scrubber misses real
     // addresses, and a false positive here is a string that looked like an
     // address, which is worth redacting anyway.
-    pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+    // `%40` is the `@` of an address inside a URL. The run in front of it goes too.
+    pattern: /[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
   },
   {
     name: 'credit-card',
@@ -271,6 +291,15 @@ const UNSAFE_KEYS: ReadonlySet<string> = new Set([
   'constructor',
   'prototype',
 ]);
+
+/** The `piiScrubbing` setting as options: an object switches masking on unless it says otherwise. */
+export function piiOptions(
+  setting: boolean | PiiScrubberOptions | undefined,
+): PiiScrubberOptions {
+  return typeof setting === 'object'
+    ? { ...setting, enabled: setting.enabled !== false }
+    : { enabled: setting === true };
+}
 
 /**
  * Build a scrubber. When `enabled` is not `true` the returned function is the
@@ -333,7 +362,7 @@ export function createPiiScrubber(
     return result;
   }
 
-  function scrub(value: unknown, depth: number): unknown {
+  function scrub(value: unknown, depth: number, inData = false): unknown {
     if (depth > MAX_DEPTH) {
       return value;
     }
@@ -343,7 +372,7 @@ export function createPiiScrubber(
     }
 
     if (Array.isArray(value)) {
-      return value.map((entry) => scrub(entry, depth + 1));
+      return value.map((entry) => scrub(entry, depth + 1, inData));
     }
 
     // Only plain-ish objects are walked. Dates, RegExps and class instances are
@@ -364,7 +393,12 @@ export function createPiiScrubber(
 
         const normalized = key.toLowerCase();
 
-        if (exemptKeys.has(normalized)) {
+        const within = inData || VISITOR_DATA_KEYS.has(normalized);
+
+        if (
+          exemptKeys.has(normalized) ||
+          (!inData && ENVELOPE_KEYS.has(normalized))
+        ) {
           output[key] = source[key];
           continue;
         }
@@ -376,14 +410,14 @@ export function createPiiScrubber(
           const current = source[key];
           output[key] =
             current !== null && typeof current === 'object'
-              ? scrub(current, depth + 1)
+              ? scrub(current, depth + 1, within)
               : current === undefined
                 ? current
                 : redaction;
           continue;
         }
 
-        output[key] = scrub(source[key], depth + 1);
+        output[key] = scrub(source[key], depth + 1, within);
       }
 
       return output;
@@ -395,7 +429,7 @@ export function createPiiScrubber(
   return (<T>(payload: T): T => {
     try {
       const scrubbed = scrub(payload, 0);
-      keepIdentities(payload, scrubbed);
+      keepIdentities(payload, scrubbed, redaction !== DEFAULT_REDACTION);
       return scrubbed as T;
     } catch (error) {
       options.onFailure?.(

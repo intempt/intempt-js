@@ -29,6 +29,7 @@ import { AutoTrackerEventPool } from './autoTracker.eventPool.ts';
 import { isSegmentRelevant, SegmentFlush } from './autoTracker.segmentFlush.ts';
 import {
   createPiiScrubber,
+  piiOptions,
   PiiScrubber,
 } from '../../../shared/privacy/piiScrubber.ts';
 
@@ -274,14 +275,7 @@ export class AutoTrackerModule {
     }
     AutoTrackerModule._activeInstance = this;
 
-    this._scrubPii = createPiiScrubber(
-      typeof intemptConfig.piiScrubbing === 'object'
-        ? {
-            ...intemptConfig.piiScrubbing,
-            enabled: intemptConfig.piiScrubbing.enabled !== false,
-          }
-        : { enabled: intemptConfig.piiScrubbing === true },
-    );
+    this._scrubPii = createPiiScrubber(piiOptions(intemptConfig.piiScrubbing));
 
     this._shopifyTrackerModule = intemptConfig.shopify
       ? new ShopifyTrackerModule()
