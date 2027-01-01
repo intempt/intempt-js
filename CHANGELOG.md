@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With PII masking on, an email address written with `%40` (as in a page URL) was not masked. The encoded text in front of it is masked with it (INT-10829).
+
 ## 8.2.0 — 2027-01-01
 
 ### Added

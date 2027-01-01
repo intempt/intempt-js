@@ -637,3 +637,17 @@ describe('a masked email or phone attribute is left out (INT-10829)', () => {
     });
   });
 });
+
+describe('INT-10829: search text and the other free-text gaps', () => {
+  it.each([
+    ['jane%40x.com', '[REDACTED]'],
+    ['?q=hello%20jane%40x.com&page=2', '?q=[REDACTED]&page=2'],
+    [
+      '?next=https%3A%2F%2Fa.test%2F%3Femail%3Djane%40x.com%26ref%3Dmail',
+      '?next=[REDACTED]%26ref%3Dmail',
+    ],
+    ['img/logo%402x.png', 'img/[REDACTED]'],
+  ])('masks a %%40 address in %s', (value, sent) => {
+    expect(scrub({ note: value })).toEqual({ note: sent });
+  });
+});

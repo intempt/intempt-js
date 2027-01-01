@@ -232,7 +232,8 @@ export const DEFAULT_PII_PATTERNS: readonly PiiPattern[] = [
     // over-narrow email rule is the classic way a scrubber misses real
     // addresses, and a false positive here is a string that looked like an
     // address, which is worth redacting anyway.
-    pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+    // `%40` is the `@` of an address inside a URL. The run in front of it goes too.
+    pattern: /[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
   },
   {
     name: 'credit-card',
