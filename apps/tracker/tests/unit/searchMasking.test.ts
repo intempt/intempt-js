@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PiiScrubberOptions } from '../../src/shared/privacy/piiScrubber.ts';
 import type { SearchParams } from '../../src/intemptJs/types/intemptJs.types.ts';
+import type { TrackModel } from '../../src/intemptJs/models/track.model.ts';
 
 vi.mock(
   '../../src/intemptJs/modules/autoTracker/autoTracker.module.ts',
@@ -24,9 +25,9 @@ const answer = { products: [], count: 7, facets: {}, warnings: [] };
 
 describe('search with PII masking on (INT-10829)', () => {
   const fetchSpy = vi.fn(async () => ({ ok: true, json: async () => answer }));
-  const searched: Array<{ eventName: string; data: unknown }> = [];
+  const searched: TrackModel[] = [];
   const listener = (event: Event) =>
-    searched.push((event as CustomEvent).detail);
+    searched.push((event as CustomEvent<{ event: TrackModel }>).detail.event);
 
   const sdk = (piiScrubbing: boolean | PiiScrubberOptions = true) =>
     new IntemptJs({
@@ -46,11 +47,11 @@ describe('search with PII masking on (INT-10829)', () => {
   beforeEach(() => {
     searched.length = 0;
     vi.stubGlobal('fetch', fetchSpy);
-    window.addEventListener('intempt:track', listener);
+    window.addEventListener('intempt:event', listener);
   });
 
   afterEach(() => {
-    window.removeEventListener('intempt:track', listener);
+    window.removeEventListener('intempt:event', listener);
     vi.unstubAllGlobals();
   });
 
@@ -91,8 +92,11 @@ describe('search with PII masking on (INT-10829)', () => {
     });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(searched).toHaveLength(1);
-    expect(searched[0]).toMatchObject({ eventName: 'Searched' });
-    expect(JSON.stringify(searched[0])).toContain('"results_count":0');
+    expect(searched[0]!.name).toBe('Searched');
+    expect(searched[0]!.payload[0]!.data).toEqual({
+      query: 'a@x.test',
+      results_count: 0,
+    });
   });
 
   it('masks category, brand, attribute and where values, not property names', async () => {

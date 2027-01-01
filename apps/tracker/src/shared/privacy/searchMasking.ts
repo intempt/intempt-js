@@ -1,5 +1,4 @@
 import type {
-  SearchCondition,
   SearchParams,
   SearchResult,
 } from '../../intemptJs/types/intemptJs.types.ts';
@@ -41,19 +40,12 @@ export function maskSearchParams(
     if (!rest.trim()) emptied = true;
     return rest.trim();
   };
-  const filterValue = <T>(value: T): T => {
-    if (typeof value === 'string') {
-      return value.replace(EMAIL, () => redaction) as T;
-    }
-    return Array.isArray(value) ? (value.map(filterValue) as T) : value;
-  };
-  const condition = (where: SearchCondition): SearchCondition => {
-    if ('all' in where) return { all: where.all.map(condition) };
-    if ('any' in where) return { any: where.any.map(condition) };
-    return where.value === undefined
-      ? where
-      : { ...where, value: filterValue(where.value) };
-  };
+  // `property` on a where condition is a catalog name: masked, it would match nothing.
+  function mask(this: object, key: string, value: unknown) {
+    return typeof value === 'string' && !(key === 'property' && 'op' in this)
+      ? value.replace(EMAIL, () => redaction)
+      : value;
+  }
 
   const masked: SearchParams = { ...params };
   if (typeof masked.query === 'string') masked.query = text(masked.query);
@@ -61,19 +53,9 @@ export function maskSearchParams(
     masked.like = { ...masked.like, text: text(masked.like.text) };
   }
   if (masked.filters) {
-    const filters: Filters = { ...masked.filters };
-    if (filters.category) filters.category = filterValue(filters.category);
-    if (filters.brand) filters.brand = filterValue(filters.brand);
-    if (filters.attributes) {
-      filters.attributes = Object.fromEntries(
-        Object.entries(filters.attributes).map(([key, value]) => [
-          key,
-          filterValue(value),
-        ]),
-      );
-    }
-    if (filters.where) filters.where = condition(filters.where);
-    masked.filters = filters;
+    masked.filters = JSON.parse(
+      JSON.stringify(masked.filters, mask),
+    ) as Filters;
   }
 
   return emptied ? null : masked;
