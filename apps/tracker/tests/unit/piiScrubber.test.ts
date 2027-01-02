@@ -637,3 +637,89 @@ describe('a masked email or phone attribute is left out (INT-10829)', () => {
     });
   });
 });
+
+describe('INT-10829: search text and the other free-text gaps', () => {
+  it.each([
+    ['jane%40x.com', '[REDACTED]'],
+    ['?q=hello%20jane%40x.com&page=2', '?q=[REDACTED]&page=2'],
+    [
+      '?next=https%3A%2F%2Fa.test%2F%3Femail%3Djane%40x.com%26ref%3Dmail',
+      '?next=[REDACTED]%26ref%3Dmail',
+    ],
+    ['img/logo%402x.png', 'img/[REDACTED]'],
+  ])('masks a %%40 address in %s', (value, sent) => {
+    expect(scrub({ note: value })).toEqual({ note: sent });
+  });
+
+  it('masks name, source, type and action inside data and attributes', () => {
+    const inside = {
+      name: 'a@x.test',
+      source: 'a@x.test',
+      type: 'a@x.test',
+      action: 'a@x.test',
+      eventId: 'a@x.test',
+    };
+    const masked = {
+      name: DEFAULT_REDACTION,
+      source: DEFAULT_REDACTION,
+      type: DEFAULT_REDACTION,
+      action: DEFAULT_REDACTION,
+      eventId: 'a@x.test',
+    };
+
+    const sent = scrub({
+      name: 'a@x.test',
+      payload: [
+        {
+          type: 'a@x.test',
+          data: inside,
+          userAttributes: inside,
+          accountAttributes: { nested: inside },
+        },
+      ],
+    });
+
+    expect(sent).toEqual({
+      name: 'a@x.test',
+      payload: [
+        {
+          type: 'a@x.test',
+          data: masked,
+          userAttributes: masked,
+          accountAttributes: { nested: masked },
+        },
+      ],
+    });
+  });
+
+  it('drops a masked custom attribute when the redaction text is custom', () => {
+    const custom = createPiiScrubber({ enabled: true, redaction: '***' });
+    const attributes = {
+      contact: 'a@x.test',
+      nested: { contact: 'a@x.test' },
+      list: ['a@x.test'],
+      plan: 'pro',
+      kept: { plan: 'pro' },
+    };
+    const model = () =>
+      new IdentifyModel({
+        profileId: 'p',
+        sessionId: 's',
+        pageId: 'g',
+        userId: 'u1',
+        userAttributes: attributes,
+      });
+
+    expect(custom(model()).payload[0]!.userAttributes).toStrictEqual({
+      plan: 'pro',
+      kept: { plan: 'pro' },
+    });
+    expect(scrub(model()).payload[0]!.userAttributes).toStrictEqual({
+      contact: DEFAULT_REDACTION,
+      nested: { contact: DEFAULT_REDACTION },
+      list: [DEFAULT_REDACTION],
+      plan: 'pro',
+      kept: { plan: 'pro' },
+    });
+  });
+});
