@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 8.2.1 — 2027-01-02
 
 ### Fixed
 
